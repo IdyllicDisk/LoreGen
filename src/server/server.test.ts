@@ -151,7 +151,10 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     spectator.send({ type: "hello" })
     const first = await spectator.next("state")
     assert.equal(first.info, null)
-    assert.equal(first.homelandsOpen, 4)
+    const slots = server.world.playerStarts!.length
+    assert.equal(first.homelandsOpen, slots)
+    assert.equal(first.homelandsTotal, slots)
+    assert.ok(slots >= 3 && slots <= 10, `${slots} places on a map of ${server.world.regions.length} regions`)
 
     spectator.send({ type: "command", text: "develop farm at region 1 with 10 workers" })
     assert.equal((await spectator.next("result")).ok, false, "orders need a nation")
@@ -159,7 +162,7 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     const { client } = await join(server)
     const claimedState = await client.next("state", (m) => m.info !== null)
     assert.equal(claimedState.info.status.name, "Test Realm")
-    assert.equal((await spectator.next("state", (m) => m.homelandsOpen === 3)).homelandsOpen, 3)
+    assert.equal((await spectator.next("state", (m) => m.homelandsOpen === slots - 1)).homelandsOpen, slots - 1)
 
     const home = claimedState.info.ownRegions[0] as { id: number; name: string }
     client.send({ type: "command", text: `develop farm at ${home.name} with 10 workers` })
@@ -210,7 +213,7 @@ test("a player founds their nation on the region they clicked", async () => {
     await client.next("claimed")
     const state = await client.next("state", (m) => m.info !== null)
     assert.equal(state.info.ownRegions[0].id, pick.id)
-    assert.equal(state.homelandsOpen, 3)
+    assert.equal(state.homelandsOpen, server.world.playerStarts!.length - 1)
     await client.close()
   } finally {
     await t.cleanup()

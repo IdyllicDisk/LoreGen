@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  MAX_PLAYERS,
   PLAYER_STARTS,
+  REGIONS_PER_PLAYER,
   ALLIANCE_ACCEPT_BONUS,
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_DECLINE_PENALTY,
@@ -29,6 +31,7 @@ import {
   mineYieldAmount,
   nationSize,
   normalizeWorld,
+  playerSlotsFor,
   skillForRegions,
   slotLimit,
   slotsUsed,
@@ -166,7 +169,7 @@ test("homelands and bot realms start far apart on settleable land", () => {
   for (let seed = 1; seed <= 40; seed++) {
     const world = createWorld({ seed: seed * 104729 })
     const starts = playerStartsOf(world)
-    assert.equal(starts.length, PLAYER_STARTS.length)
+    assert.equal(starts.length, playerSlotsFor(world.regions.length), `seed ${seed}: one place per ${REGIONS_PER_PLAYER} regions, up to ${MAX_PLAYERS}`)
     assert.equal(new Set(starts).size, starts.length)
     for (const id of starts) {
       const region = regionById(world, id)
@@ -512,11 +515,44 @@ test("claiming a nation enforces name rules and the number of homelands", () => 
   assert.equal(claimNation(world, "<script>").ok, false)
   assert.equal(claimNation(world, "alpha realm").ok, false, "names are unique ignoring case")
 
-  claim(world, "Beta Realm")
-  claim(world, "Gamma Realm")
-  claim(world, "Delta Realm")
-  const fifth = claimNation(world, "Epsilon Realm")
-  assert.equal(fifth.ok, false)
+  const slots = playerSlotsFor(world.regions.length)
+  for (let i = 2; i <= slots; i++) claim(world, `Realm ${i}`)
+  assert.equal(homelandsOpen(world), 0)
+  const extra = claimNation(world, "One Too Many")
+  assert.equal(extra.ok, false)
+  if (!extra.ok) assert.match(extra.message, /Every homeland is already claimed/)
+})
+
+test("a place for one player per 6 regions, up to 10, so small maps are not crowded", () => {
+  assert.equal(MAX_PLAYERS, 10)
+  assert.equal(REGIONS_PER_PLAYER, 6)
+  assert.deepEqual([20, 24, 29, 30, 59, 60, 100].map(playerSlotsFor), [3, 4, 4, 5, 9, 10, 10])
+  assert.equal(playerSlotsFor(0), 1, "never fewer than one place")
+})
+
+test("a full world gives every nation its own colour", () => {
+  const world = createWorld({ seed: 5, regionCount: 100, randomEvents: false })
+  for (let i = 1; i <= MAX_PLAYERS; i++) assert.ok(claimNation(world, `Nation ${i}`).ok)
+  assert.equal(world.nations.length, 2 + MAX_PLAYERS)
+  assert.equal(new Set(world.nations.map((nation) => nation.color)).size, world.nations.length)
+})
+
+test("a big map has room for ten players, spread out, and an eleventh is turned away", () => {
+  for (const seed of [1, 7, 42, 99, 2024]) {
+    const world = createWorld({ seed, regionCount: 100, randomEvents: false, botsEnabled: false })
+    const starts = playerStartsOf(world)
+    assert.equal(starts.length, 10, `seed ${seed}`)
+    assert.equal(homelandsOpen(world), 10)
+    for (let i = 0; i < starts.length; i++) {
+      for (let j = i + 1; j < starts.length; j++) assert.ok(hops(world.regions, starts[i]!, starts[j]!) >= 2, `seed ${seed}: homelands ${starts[i]} and ${starts[j]} touch`)
+    }
+    for (let i = 1; i <= 10; i++) assert.ok(claimNation(world, `Nation ${i}`).ok, `player ${i}`)
+    assert.equal(homelandsOpen(world), 0)
+    assert.equal(claimNation(world, "Nation 11").ok, false)
+    assert.equal(world.nations.filter((nation) => !nation.isBot).length, 10)
+    const reloaded = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
+    assert.equal(playerStartsOf(reloaded).length, 10, "the places survive a save and reload")
+  }
 })
 
 test("worlds saved before the generated map existed still load their original homelands", () => {
@@ -1072,7 +1108,7 @@ test("a player may found their nation on any unclaimed region they choose", () =
   assert.equal(pick.workers, 40)
   assert.equal(pick.soldiers, 28)
   assert.equal(pick.popMax, 68)
-  assert.equal(homelandsOpen(world), 3)
+  assert.equal(homelandsOpen(world), playerSlotsFor(world.regions.length) - 1)
 
   const taken = claimNation(world, "Latecomer", pick.id)
   assert.equal(taken.ok, false, "someone else's homeland")
@@ -1081,16 +1117,17 @@ test("a player may found their nation on any unclaimed region they choose", () =
   assert.equal(claimNation(world, "Latecomer", botLand.id).ok, false, "bot land")
   assert.equal(claimNation(world, "Latecomer", 9999).ok, false, "unknown region")
   assert.equal(claimNation(world, "Latecomer", 1.5).ok, false, "not a region number")
-  assert.equal(homelandsOpen(world), 3, "failed claims use no slot")
+  assert.equal(homelandsOpen(world), playerSlotsFor(world.regions.length) - 1, "failed claims use no slot")
 })
 
 test("only as many players as homeland slots, wherever they settle", () => {
   const world = quietWorld()
   const free = world.regions.filter((region) => region.ownerId === null)
-  for (let i = 0; i < 4; i++) assert.ok(claimNation(world, `Player ${i + 1}`, free[i]!.id).ok)
+  const slots = playerSlotsFor(world.regions.length)
+  for (let i = 0; i < slots; i++) assert.ok(claimNation(world, `Player ${i + 1}`, free[i]!.id).ok)
   assert.equal(homelandsOpen(world), 0)
-  const fifth = claimNation(world, "Player 5", free[4]!.id)
-  assert.equal(fifth.ok, false)
+  const extra = claimNation(world, `Player ${slots + 1}`, free[slots]!.id)
+  assert.equal(extra.ok, false)
 })
 
 // ---- alliance proposals ----------------------------------------------------------------------------------------------

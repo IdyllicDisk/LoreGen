@@ -2,9 +2,10 @@ import { POP_MAX_CAP, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
 import { hashRandom } from "./rng.js"
 import type { Nation, Region, World } from "./types.js"
-import { PLAYER_STARTS } from "./types.js"
+import { MAX_PLAYERS, PLAYER_STARTS, REGIONS_PER_PLAYER } from "./types.js"
 
-const COLORS = ["#8c3a32", "#1f6f5b", "#2d4a8a", "#a15c07", "#6d3b66", "#3e6b2e", "#8a3e5b", "#3d6d8a"]
+// One per nation at full capacity: 2 bot realms and MAX_PLAYERS players, so no two share a colour.
+const COLORS = ["#8c3a32", "#1f6f5b", "#2d4a8a", "#a15c07", "#6d3b66", "#3e6b2e", "#8a3e5b", "#3d6d8a", "#7d7a2a", "#1b8a9a", "#a0359a", "#5e5448"]
 
 export interface WorldOptions {
   seed?: number
@@ -19,6 +20,11 @@ export interface WorldOptions {
 /** Homeland regions, in the order players are given them. Older saved worlds fall back to the original four. */
 export function playerStartsOf(world: World): number[] {
   return world.playerStarts ?? PLAYER_STARTS
+}
+
+/** How many players a map of this size has room for: up to MAX_PLAYERS, fewer on small maps. */
+export function playerSlotsFor(regionCount: number): number {
+  return Math.max(1, Math.min(MAX_PLAYERS, Math.floor(regionCount / REGIONS_PER_PLAYER)))
 }
 
 export function createWorld(options: WorldOptions = {}): World {
@@ -39,7 +45,7 @@ export function createWorld(options: WorldOptions = {}): World {
   }
 
   // Two bot realms and the player homelands start as far apart as the map allows.
-  const anchors = pickAnchors(world, 2 + PLAYER_STARTS.length)
+  const anchors = pickAnchors(world, 2 + playerSlotsFor(world.regions.length))
   world.playerStarts = anchors.slice(2)
   const taken = new Set(anchors)
   foundBot(world, "Ashen Compact", cluster(world, anchors[0]!, 3, taken), 90, 22, 30, 38)

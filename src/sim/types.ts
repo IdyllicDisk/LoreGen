@@ -172,5 +172,10 @@ export interface OrderDraft {
 
 export const SLOT_CAP = 6
 
+/** How many players a new world has room for: each gets a homeland chosen when the world is made (see World.playerStarts). */
+export const MAX_PLAYERS = 10
+/** A small map cannot hold ten homelands without them crowding each other and the bot realms, so it offers one place per this many regions. */
+export const REGIONS_PER_PLAYER = 6
+
 /** Homelands on the original fixed map. New worlds choose their own (see World.playerStarts). */
 export const PLAYER_STARTS = [15, 10, 19, 14]
