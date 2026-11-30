@@ -13,6 +13,7 @@ export {
   workerGrowth,
   foodUpkeep,
   FOOD_PER_BIRTH,
+  STARVATION_MORALE_LOSS,
   mineYieldAmount,
   workDurationTicks,
   enlistDurationTicks,

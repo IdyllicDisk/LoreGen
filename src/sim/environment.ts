@@ -139,7 +139,7 @@ export function recoverQuietRegions(world: World): void {
       (conflict) => conflict.regionId === region.id && (conflict.kind === "riot" || conflict.kind === "bandits"),
     )
     if (troubled) continue
-    if (region.morale < 70) region.morale = Math.min(70, region.morale + 1)
+    if (region.morale < 70 && region.resources.food > 0) region.morale = Math.min(70, region.morale + 1)
     if (region.health < 80) region.health = Math.min(80, region.health + 1)
   }
 }

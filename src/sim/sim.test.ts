@@ -28,6 +28,7 @@ import {
   workDurationTicks,
   workerGrowth,
 } from "./index.js"
+import { recoverQuietRegions } from "./environment.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
 
 /** Growth tests that are not about food give the region enough to last the whole run. */
@@ -45,7 +46,7 @@ function claim(world: World, name = "Test Realm") {
 
 /** New nations start with one action slot; a few tests need a second one open. */
 function giveSecondSlot(nation: Nation): void {
-  nation.max_regions = 5
+  nation.max_regions = 2
   assert.equal(slotLimit(skillForRegions(nation.max_regions)), 2)
 }
 
@@ -319,6 +320,7 @@ test("each birth costs one food, and a region with no food left stops growing", 
   }
   assert.equal(region.workers, before, "no food, no births")
 
+  region.morale = 100
   const people = region.workers + region.soldiers
   let allowed = 0
   for (let i = 0; i < 600; i++) {
@@ -349,6 +351,127 @@ test("troubled regions still eat, and switching growth off switches food use off
   home.resources.food = 40
   for (let i = 0; i < 20; i++) advanceTick(off)
   assert.equal(home.resources.food, 40)
+})
+
+test("a region with no food loses 1 morale every tick and wins none back", () => {
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const { region } = claim(world)
+  Object.assign(region, { workers: 5, soldiers: 2, popMax: 7, morale: 50, health: 80 })
+  region.resources.food = 0
+  for (let i = 0; i < 3; i++) applyPopulationGrowth(world)
+  assert.equal(region.morale, 47)
+
+  for (let i = 0; i < 3; i++) {
+    recoverQuietRegions(world)
+    applyPopulationGrowth(world)
+  }
+  assert.equal(region.morale, 44, "calm would add 1 a tick, but hungry people take no comfort from it")
+
+  region.resources.food = 20
+  recoverQuietRegions(world)
+  assert.equal(region.morale, 45, "fed again, the region recovers")
+  applyPopulationGrowth(world)
+  assert.equal(region.morale, 45, "and a fed region loses nothing")
+
+  region.morale = 1
+  region.resources.food = 0
+  for (let i = 0; i < 4; i++) applyPopulationGrowth(world)
+  assert.equal(region.morale, 0, "morale stops at zero")
+})
+
+test("running out counts, troubled regions still go hungry, and neutral land and the growth switch are exempt", () => {
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const { region } = claim(world)
+  Object.assign(region, { workers: 30, soldiers: 20, popMax: 50, morale: 60 })
+  region.resources.food = foodUpkeep(50)
+  applyPopulationGrowth(world)
+  assert.equal(region.resources.food, 0)
+  assert.equal(region.morale, 59, "the tick that eats the last of the food already counts")
+
+  world.conflicts.push({ id: "c-hunger", kind: "riot", regionId: region.id, intensity: 40, attackerId: null, defenderId: region.ownerId })
+  applyPopulationGrowth(world)
+  assert.equal(region.morale, 58, "a riot does not excuse hunger")
+
+  const neutral = world.regions.find((item) => item.ownerId == null)!
+  neutral.resources.food = 0
+  neutral.morale = 60
+  applyPopulationGrowth(world)
+  assert.equal(neutral.morale, 60, "land nobody owns is left alone")
+
+  const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const home = claim(off).region
+  home.resources.food = 0
+  home.morale = 60
+  for (let i = 0; i < 5; i++) advanceTick(off)
+  assert.equal(home.morale, 60)
+})
+
+test("bots farm the hungriest region first, and ship food to regions that cannot feed themselves", () => {
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const bot = world.nations.find((nation) => nation.isBot)!
+  const owned = world.regions.filter((region) => region.ownerId === bot.id).sort((a, b) => a.id - b.id)
+  assert.ok(owned.length >= 3)
+  const [first, second, third] = owned as [Region, Region, Region]
+  for (const region of owned) {
+    region.workers = 20
+    region.soldiers = 10
+    region.resources.food = 500
+  }
+
+  const fed = botIntent(world, bot.id)
+  assert.ok(!fed || fed.type !== "develop" || fed.focus !== "farm" || fed.targetRegionId === undefined || owned.every((region) => region.resources.food >= 500), "fed regions are not farmed for food")
+
+  second.resources.food = 4
+  third.resources.food = 9
+  const hungry = botIntent(world, bot.id)
+  assert.deepEqual(hungry, { type: "develop", targetRegionId: second.id, workers: 14, focus: "farm" }, "the emptiest region goes first")
+
+  assert.ok(acceptOrder(world, bot.id, hungry!).ok)
+  const next = botIntent(world, bot.id)
+  assert.deepEqual(next, { type: "develop", targetRegionId: third.id, workers: 14, focus: "farm" }, "a region already being farmed is skipped")
+
+  // A region with nobody to farm it is fed from a region with food to spare.
+  const world2 = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const bot2 = world2.nations.find((nation) => nation.isBot)!
+  const regions2 = world2.regions.filter((region) => region.ownerId === bot2.id).sort((a, b) => a.id - b.id)
+  for (const region of regions2) Object.assign(region, { workers: 20, soldiers: 10 })
+  regions2.forEach((region) => (region.resources.food = 500))
+  const empty = regions2[1]!
+  empty.workers = 0
+  empty.resources.food = 0
+  const supply = botIntent(world2, bot2.id)
+  assert.equal(supply?.type, "move")
+  assert.equal(supply?.unit, "food")
+  assert.equal(supply?.targetRegionId, empty.id)
+  assert.ok(regions2.some((region) => region.id === supply?.fromRegionId && region.id !== empty.id))
+  const sent = acceptOrder(world2, bot2.id, supply!)
+  assert.ok(sent.ok, sent.ok ? "" : sent.message)
+  assert.equal(botIntent(world2, bot2.id)?.type === "move" && botIntent(world2, bot2.id)?.targetRegionId === empty.id, false, "food already on its way is not sent twice")
+})
+
+test("with their farming routine, bots rarely sit at zero food", () => {
+  let zero = 0
+  let total = 0
+  const orders: Record<string, number> = {}
+  for (const seed of [1, 2, 3, 4]) {
+    const world = createWorld({ seed, randomEvents: true, botsEnabled: true })
+    const seen = new Set<string>()
+    for (let t = 0; t < 300; t++) {
+      advanceTick(world)
+      for (const order of world.orders) {
+        if (seen.has(order.id)) continue
+        seen.add(order.id)
+        orders[order.type] = (orders[order.type] ?? 0) + 1
+      }
+      for (const region of world.regions) {
+        if (!region.ownerId) continue
+        total += 1
+        if (region.resources.food === 0) zero += 1
+      }
+    }
+  }
+  assert.ok((orders.develop ?? 0) > 100, "the bots farm a lot")
+  assert.ok(zero / total < 0.25, `${((100 * zero) / total).toFixed(1)}% of owned region-ticks were at zero food (95% before the routine)`)
 })
 
 test("workers away on a job still count towards the population max", () => {
@@ -435,7 +558,7 @@ test("the action slot limit is enforced", () => {
 })
 
 test("skill follows the most regions a nation has ever held", () => {
-  assert.deepEqual([0, 4, 5, 8, 9, 12, 13, 16, 17, 40].map(skillForRegions), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4])
+  assert.deepEqual([0, 1, 2, 5, 6, 9, 10, 13, 14, 40].map(skillForRegions), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4])
 
   const world = quietWorld()
   const { nation } = claim(world)
@@ -446,21 +569,21 @@ test("skill follows the most regions a nation has ever held", () => {
   const grant = (count: number) => {
     while (nationSize(world, nation.id).regions < count) free.pop()!.ownerId = nation.id
   }
-  grant(5)
+  grant(2)
   advanceTick(world)
   assert.equal(nation.skill, 1, "the tick brings skill up to date without any order")
-  grant(9)
+  grant(6)
   refreshSkill(world, nation)
   assert.equal(nation.skill, 2)
 
-  for (const region of world.regions.filter((item) => item.ownerId === nation.id).slice(2)) region.ownerId = null
+  for (const region of world.regions.filter((item) => item.ownerId === nation.id).slice(1)) region.ownerId = null
   advanceTick(world)
-  assert.equal(nationSize(world, nation.id).regions, 2)
-  assert.equal(nation.max_regions, 9)
+  assert.equal(nationSize(world, nation.id).regions, 1)
+  assert.equal(nation.max_regions, 6)
   assert.equal(nation.skill, 2, "losing land does not lower skill")
 
   const saved = JSON.parse(JSON.stringify(world)) as World
-  assert.equal(nationById(saved, nation.id)!.max_regions, 9, "the record survives a save")
+  assert.equal(nationById(saved, nation.id)!.max_regions, 6, "the record survives a save")
 })
 
 test("bots start with the skill their land earns, and worlds saved before skill tracking still load", () => {

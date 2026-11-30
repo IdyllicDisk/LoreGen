@@ -382,7 +382,7 @@ test("a narrator adds faithful flavour text to the log and bad narration is drop
     const server = await t.start({
       narrator: async (input) => {
         calls += 1
-        return calls % 2 === 1 ? "The fields were gold that season." : `The harvest brought ${input.numbers.yield! + 1000} wealth.`
+        return calls % 2 === 1 ? "The fields were gold that season." : `The harvest brought ${(input.numbers.yield ?? 0) + 1000} wealth.`
       },
     })
     const { client } = await join(server)

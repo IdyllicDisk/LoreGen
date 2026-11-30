@@ -34,7 +34,7 @@ export function slotLimit(skill: number): number {
 
 /** Skill earned by the most regions a nation has ever held. */
 export function skillForRegions(maxRegions: number): number {
-  return maxRegions > 16 ? 4 : maxRegions > 12 ? 3 : maxRegions > 8 ? 2 : maxRegions > 4 ? 1 : 0
+  return maxRegions >= 14 ? 4 : maxRegions >= 10 ? 3 : maxRegions >= 6 ? 2 : maxRegions >= 2 ? 1 : 0
 }
 
 export function terrainCost(terrain: Terrain): number {
@@ -259,6 +259,9 @@ export function workerGrowth(population: number, popMax: number, morale: number,
   const born = whole + (roll < expected - whole ? 1 : 0)
   return Math.min(born, popMax - population)
 }
+
+/** Morale a region loses each tick while it has no food. */
+export const STARVATION_MORALE_LOSS = 1
 
 /** Food each newborn worker costs. */
 export const FOOD_PER_BIRTH = 1

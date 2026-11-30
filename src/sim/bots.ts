@@ -1,7 +1,12 @@
 import { acceptOrder, atWar, slotsUsed } from "./orders.js"
-import { slotLimit } from "./formulas.js"
+import { foodUpkeep, movementCost, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
-import type { OrderDraft, World } from "./types.js"
+import type { OrderDraft, Region, World } from "./types.js"
+
+/** A bot farms a region whose food would not last this many ticks of upkeep (its "need"). */
+const FOOD_RUNWAY_TICKS = 8
+/** Food below which a bot farms regardless of how few people eat it. */
+const FOOD_FLOOR = 10
 
 /** One scripted order per bot per tick, using the same rules as a player. */
 export function issueBotOrders(world: World): void {
@@ -20,6 +25,37 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
   const owned = world.regions
     .filter((region) => region.ownerId === nationId)
     .sort((a, b) => a.id - b.id)
+
+  // Keep every region fed first: farm wherever the food on hand will not last, hungriest region first.
+  const farming = new Set(
+    world.orders
+      .filter((order) => order.status === "active" && order.type === "develop" && order.focus === "farm")
+      .map((order) => order.targetRegionId),
+  )
+  const need = (region: Region) => Math.max(FOOD_FLOOR, foodUpkeep(region.workers + region.soldiers) * FOOD_RUNWAY_TICKS)
+  const hungry = owned
+    .filter((region) => region.workers >= 1 && !farming.has(region.id))
+    .filter((region) => region.resources.food < need(region))
+    .sort((a, b) => a.resources.food - b.resources.food || a.id - b.id)
+  if (hungry[0]) {
+    return { type: "develop", targetRegionId: hungry[0].id, workers: Math.min(14, hungry[0].workers), focus: "farm" }
+  }
+
+  // Poor land and too few workers cannot always feed themselves, so fed regions send food to regions about to run dry.
+  const supplied = new Set(world.orders.filter((order) => order.status === "active" && order.type === "move" && order.unit === "food").map((order) => order.targetRegionId))
+  const starving = owned
+    .filter((region) => !supplied.has(region.id) && region.resources.food < foodUpkeep(region.workers + region.soldiers) * 3 + 1)
+    .sort((a, b) => a.resources.food - b.resources.food || a.id - b.id)
+  for (const target of starving) {
+    const donors = owned
+      .filter((region) => region.id !== target.id && region.resources.food - need(region) >= FOOD_FLOOR)
+      .sort((a, b) => b.resources.food - need(b) - (a.resources.food - need(a)) || a.id - b.id)
+    for (const donor of donors) {
+      if (movementCost(world.regions, donor.id, target.id, nationId, false) == null) continue
+      const amount = Math.min(donor.resources.food - need(donor), need(target))
+      return { type: "move", fromRegionId: donor.id, targetRegionId: target.id, unit: "food", amount }
+    }
+  }
 
   for (const region of owned) {
     if (region.soldiers < 24) continue
