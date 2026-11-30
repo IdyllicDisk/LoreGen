@@ -2,9 +2,8 @@ import { POP_MAX_CAP } from "./formulas.js"
 import { hashRandom } from "./rng.js"
 import type { Region, Terrain } from "./types.js"
 
-export const DEFAULT_REGION_COUNT = 40
-const MIN_REGIONS = 8
-const MAX_REGIONS = 80
+export const MIN_REGIONS = 20
+export const MAX_REGIONS = 100
 const START_SPACING = 135
 /** Region boxes are drawn about 104 by 60 units, so centres this far apart can never overlap. */
 const MIN_SPACING = 120
@@ -50,12 +49,17 @@ interface Wave {
   weight: number
 }
 
+/** A region count from MIN_REGIONS to MAX_REGIONS inclusive, drawn from the seed so the same seed always gives the same map. */
+export function regionCountFor(seed: number): number {
+  return MIN_REGIONS + Math.floor(hashRandom(seed, 0, "region-count") * (MAX_REGIONS - MIN_REGIONS + 1))
+}
+
 /**
  * Builds an irregular landmass of `count` regions from a seed: the same seed always gives the same map.
  * Regions are scattered with blue-noise spacing inside a lumpy outline, joined by a planar neighbour graph
  * (with some routes severed to leave passes and chokepoints), then given terrain, names and rough starting populations.
  */
-export function generateRegions(seed: number, count: number = DEFAULT_REGION_COUNT): Region[] {
+export function generateRegions(seed: number, count: number = regionCountFor(seed)): Region[] {
   const n = Math.max(MIN_REGIONS, Math.min(MAX_REGIONS, Math.floor(count)))
   const rand = (key: string, index = 0): number => hashRandom(seed, index, key)
 

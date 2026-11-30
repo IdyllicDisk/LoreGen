@@ -124,7 +124,7 @@ test("serves the health check, the map and static files, and refuses anything sn
     assert.equal(((await health.json()) as { ok: boolean }).ok, true)
 
     const map = (await (await fetch(`${root}/api/map`)).json()) as { regions: unknown[] }
-    assert.equal(map.regions.length, 40)
+    assert.equal(map.regions.length, server.world.regions.length, "the map endpoint serves the world's own map")
 
     const page = await fetch(`${root}/`)
     assert.equal(page.status, 200)

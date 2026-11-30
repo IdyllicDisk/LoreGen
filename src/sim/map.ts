@@ -1,5 +1,5 @@
 import { POP_MAX_CAP, skillForRegions } from "./formulas.js"
-import { DEFAULT_REGION_COUNT, generateRegions } from "./mapgen.js"
+import { generateRegions } from "./mapgen.js"
 import { hashRandom } from "./rng.js"
 import type { Nation, Region, World } from "./types.js"
 import { PLAYER_STARTS } from "./types.js"
@@ -30,7 +30,7 @@ export function createWorld(options: WorldOptions = {}): World {
     randomEvents: options.randomEvents ?? true,
     botsEnabled: options.botsEnabled ?? true,
     populationGrowth: options.populationGrowth ?? true,
-    regions: generateRegions(seed, options.regionCount ?? DEFAULT_REGION_COUNT),
+    regions: generateRegions(seed, options.regionCount),
     nations: [],
     orders: [],
     conflicts: [],

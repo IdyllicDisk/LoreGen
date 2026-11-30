@@ -39,6 +39,7 @@ import {
   workerGrowth,
 } from "./index.js"
 import { recoverQuietRegions } from "./environment.js"
+import { MAX_REGIONS, MIN_REGIONS, regionCountFor } from "./mapgen.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
 
 /** Growth tests that are not about food give the region enough to last the whole run. */
@@ -115,7 +116,8 @@ test("every seed makes a connected, symmetric, spread-out map with unique names"
   for (let seed = 1; seed <= 60; seed++) {
     const world = createWorld({ seed: seed * 7919 })
     const regions = world.regions
-    assert.equal(regions.length, 40, `seed ${seed}`)
+    assert.equal(regions.length, regionCountFor(world.seed), `seed ${seed}: the size comes from the seed`)
+    assert.ok(regions.length >= MIN_REGIONS && regions.length <= MAX_REGIONS, `seed ${seed}: ${regions.length} regions`)
     regions.forEach((region, index) => assert.equal(region.id, index, "ids are sequential"))
     assert.equal(new Set(regions.map((region) => region.name)).size, regions.length, `seed ${seed}: names are unique`)
 
@@ -156,8 +158,8 @@ test("the map is irregular, not a grid, and differs between seeds", () => {
 
 test("the region count option is honoured and clamped", () => {
   assert.equal(createWorld({ seed: 3, regionCount: 20 }).regions.length, 20)
-  assert.equal(createWorld({ seed: 3, regionCount: 1 }).regions.length, 8)
-  assert.equal(createWorld({ seed: 3, regionCount: 500 }).regions.length, 80)
+  assert.equal(createWorld({ seed: 3, regionCount: 1 }).regions.length, 20)
+  assert.equal(createWorld({ seed: 3, regionCount: 500 }).regions.length, 100)
 })
 
 test("homelands and bot realms start far apart on settleable land", () => {
