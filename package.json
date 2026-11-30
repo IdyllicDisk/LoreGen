@@ -11,12 +11,12 @@
     "start": "npm run build:client && tsx src/server/index.ts"
   },
   "dependencies": {
-    "ws": "^8.18.3"
+    "ws": "^8.18.3",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
   },
   "devDependencies": {
     "@types/node": "^22.19.1",
-    "@types/ws": "^8.18.1",
-    "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "@types/ws": "^8.18.1"
   }
 }
