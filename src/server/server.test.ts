@@ -247,6 +247,35 @@ test("the new commands work over the wire", async () => {
   }
 })
 
+test("move orders keep a resource unit over the wire and still refuse anything else", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const { client } = await join(server)
+    const state = await client.next("state", (m) => m.info !== null)
+    const home = state.info.ownRegions[0] as { id: number }
+    const other = home.id === 0 ? 1 : 0
+
+    client.send({ type: "order", draft: { type: "move", fromRegionId: home.id, targetRegionId: other, unit: "timber", amount: 5 } })
+    const kept = await client.next("result")
+    assert.equal(kept.ok, false)
+    assert.match(kept.message, /only travels between regions you own/, "the resource unit reached the sim")
+
+    client.send({ type: "order", draft: { type: "move", fromRegionId: home.id, targetRegionId: other, unit: "gold", amount: 5 } })
+    const dropped = await client.next("result")
+    assert.equal(dropped.ok, false)
+    assert.match(dropped.message, /Move requires workers, soldiers, food, timber, ore or stone/)
+
+    client.send({ type: "command", text: `move 5 stone from ${home.id} to ${other}` })
+    const typed = await client.next("result")
+    assert.equal(typed.ok, false)
+    assert.match(typed.message, /only travels between regions you own/, "the typed command parses too")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
 test("the world, and each player's login, survive a restart", async () => {
   const t = await rig()
   try {

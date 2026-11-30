@@ -10,7 +10,7 @@ export interface WorldOptions {
   seed?: number
   randomEvents?: boolean
   botsEnabled?: boolean
-  /** Workers multiply slowly while land, food and morale allow. Defaults to on. */
+  /** Workers multiply slowly (each birth costs food) and everyone eats each tick. Defaults to on. */
   populationGrowth?: boolean
   /** Number of regions on the generated map (8 to 80). Defaults to 40. */
   regionCount?: number

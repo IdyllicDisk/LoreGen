@@ -260,6 +260,14 @@ export function workerGrowth(population: number, popMax: number, morale: number,
   return Math.min(born, popMax - population)
 }
 
+/** Food each newborn worker costs. */
+export const FOOD_PER_BIRTH = 1
+
+/** Food a region's people eat each tick: a tenth of them, rounded down (48 people eat 4). */
+export function foodUpkeep(population: number): number {
+  return Math.floor(Math.max(0, population) / 10)
+}
+
 export const TRAINING_CAP = 100
 export const DEFENSE_CAP = 100
 export const POP_MAX_CAP = 100

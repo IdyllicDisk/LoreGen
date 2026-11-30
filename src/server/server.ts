@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, normalizeWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
@@ -293,7 +293,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     const soldiers = finite(d.soldiers)
     if (soldiers !== undefined) draft.soldiers = soldiers
     if (typeof d.focus === "string" && (FOCI as readonly string[]).includes(d.focus)) draft.focus = d.focus as (typeof FOCI)[number]
-    if (d.unit === "workers" || d.unit === "soldiers") draft.unit = d.unit
+    if (d.unit === "workers" || d.unit === "soldiers" || isResource(d.unit)) draft.unit = d.unit
     if (typeof d.allyNationId === "string" && d.allyNationId.length <= 64) draft.allyNationId = d.allyNationId
     return draft
   }

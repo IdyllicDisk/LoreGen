@@ -1,4 +1,4 @@
-import type { OrderDraft, World } from "../sim/types.js"
+import type { OrderDraft, Resource, World } from "../sim/types.js"
 
 export type ParseResult = { ok: true; draft: OrderDraft } | { ok: false; message: string }
 
@@ -9,7 +9,7 @@ export const COMMAND_HELP: readonly string[] = [
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
-  "move <n> <workers|soldiers> from <region> to <region>",
+  "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "ally <nation>",
 ]
@@ -40,16 +40,18 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     }
   }
 
-  m = /^move (\d{1,6}) (workers?|soldiers?) from (.+?) to (.+)$/i.exec(input)
+  m = /^move (\d{1,6}) (workers?|soldiers?|food|timber|ore|stone) from (.+?) to (.+)$/i.exec(input)
   if (m) {
     const from = regionRef(world, m[3]!)
     if (!from.ok) return from
     const to = regionRef(world, m[4]!)
     if (!to.ok) return to
-    const unit = m[2]!.toLowerCase().startsWith("w") ? "workers" : "soldiers"
+    const word = m[2]!.toLowerCase()
+    const unit = word.startsWith("worker") ? "workers" : word.startsWith("soldier") ? "soldiers" : (word as Resource)
     const draft: OrderDraft = { type: "move", targetRegionId: to.id, fromRegionId: from.id, unit }
     if (unit === "workers") draft.workers = Number(m[1])
-    else draft.soldiers = Number(m[1])
+    else if (unit === "soldiers") draft.soldiers = Number(m[1])
+    else draft.amount = Number(m[1])
     return { ok: true, draft }
   }
 

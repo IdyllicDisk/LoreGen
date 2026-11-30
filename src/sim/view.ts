@@ -1,6 +1,7 @@
 import { slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import { nationSize, slotsUsed } from "./orders.js"
+import { isResource } from "./types.js"
 import type { LogEntry, Region, World } from "./types.js"
 
 export interface RegionPublic {
@@ -217,7 +218,7 @@ function orderLine(
   if (type === "enlist") return `enlist ${workers} workers at ${target}`
   if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
   if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`
-  if (type === "move") return `move ${unit === "workers" ? workers : soldiers} ${unit} to ${target}`
+  if (type === "move") return `move ${isResource(unit) ? amount ?? 0 : unit === "workers" ? workers : soldiers} ${unit} to ${target}`
   const from = fromRegionId == null ? "" : ` from region ${fromRegionId}`
   return `attack ${target}${from} with ${soldiers} soldiers`
 }

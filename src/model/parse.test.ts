@@ -53,6 +53,22 @@ test("alliance commands resolve nations by name and refuse self-alliance", () =>
   assert.equal(self.ok, false)
 })
 
+test("move carries resources as well as people", () => {
+  const { world, nationId, home } = setup()
+  const a = world.regions.find((region) => region.id !== home.id)!
+  for (const kind of ["food", "timber", "ore", "stone"] as const) {
+    assert.deepEqual(parseCommand(`move 12 ${kind} from ${home.name} to ${a.name}`, world, nationId), {
+      ok: true,
+      draft: { type: "move", targetRegionId: a.id, fromRegionId: home.id, unit: kind, amount: 12 },
+    })
+  }
+  assert.deepEqual(parseCommand(`MOVE 3 Stone from ${home.id} to ${a.id}`, world, nationId), {
+    ok: true,
+    draft: { type: "move", targetRegionId: a.id, fromRegionId: home.id, unit: "stone", amount: 3 },
+  })
+  assert.equal(parseCommand(`move 5 gold from ${home.name} to ${a.name}`, world, nationId).ok, false)
+})
+
 test("enlist, mine, train, expand and bolster parse, with materials checked", () => {
   const { world, nationId, home } = setup()
   assert.deepEqual(parseCommand(`enlist 5 workers at ${home.name}`, world, nationId), {

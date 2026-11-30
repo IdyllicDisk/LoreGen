@@ -24,6 +24,7 @@ import {
   weatherPacePercent,
 } from "./formulas.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
+import { isResource } from "./types.js"
 import type { DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
 
 export type AcceptResult =
@@ -74,6 +75,28 @@ export function nationSize(world: World, nationId: string): { regions: number; p
     }
   }
   return { regions, population }
+}
+
+/**
+ * People who count towards a region's population without standing in it right now: workers away on a job
+ * there, people travelling towards it, and people travelling out of it (they come home if their route is cut).
+ * Births and arrivals both leave this room free, so a returning group can never overfill a region.
+ */
+export function reservedHeadcount(world: World): Map<number, number> {
+  const reserved = new Map<number, number>()
+  const add = (regionId: number | null, count: number) => {
+    if (regionId != null && count > 0) reserved.set(regionId, (reserved.get(regionId) ?? 0) + count)
+  }
+  for (const order of world.orders) {
+    if (order.status !== "active") continue
+    if (isWorkOrder(order.type)) add(order.targetRegionId, order.lockedWorkers)
+    else if (order.type === "move") {
+      const travelling = order.lockedWorkers + order.lockedSoldiers
+      add(order.targetRegionId, travelling)
+      add(order.fromRegionId, travelling)
+    }
+  }
+  return reserved
 }
 
 /** Skill follows the most regions a nation has ever held, so losing land never lowers it. */
@@ -151,10 +174,11 @@ function acceptDevelop(world: World, nation: Nation, draft: OrderDraft, used: nu
 
 function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const unit = draft.unit
-  if (unit !== "workers" && unit !== "soldiers") {
-    return { ok: false, message: "Move requires workers or soldiers." }
+  const carrying = isResource(unit)
+  if (unit !== "workers" && unit !== "soldiers" && !carrying) {
+    return { ok: false, message: "Move requires workers, soldiers, food, timber, ore or stone." }
   }
-  const count = whole(unit === "workers" ? draft.workers : draft.soldiers)
+  const count = whole(carrying ? draft.amount : unit === "workers" ? draft.workers : draft.soldiers)
   if (count == null || count < 1) return { ok: false, message: "Move requires a count of at least 1." }
   if (draft.fromRegionId == null) return { ok: false, message: "Move requires an origin region." }
   const from = findRegion(world, draft.fromRegionId)
@@ -163,12 +187,23 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
   if (from.ownerId !== nation.id || to.ownerId !== nation.id) {
     return { ok: false, message: "Move only travels between regions you own. Use attack to enter foreign land." }
   }
-  const available = unit === "workers" ? from.workers : from.soldiers
-  if (available < count) return { ok: false, message: `${from.name} has ${available} idle ${unit}, not ${count}.` }
+  const available = carrying ? from.resources[unit] : unit === "workers" ? from.workers : from.soldiers
+  if (available < count) {
+    return { ok: false, message: carrying ? `${from.name} has ${available} ${unit}, not ${count}.` : `${from.name} has ${available} idle ${unit}, not ${count}.` }
+  }
   const cost = movementCost(world.regions, from.id, to.id, nation.id, false)
   if (cost == null) return { ok: false, message: `No owned route from ${from.name} to ${to.name}.` }
-  const duration = travelDuration(cost, from.training, harshest(from.condition, to.condition), unit)
-  if (unit === "workers") from.workers -= count
+  const room = to.popMax - (to.workers + to.soldiers + (reservedHeadcount(world).get(to.id) ?? 0))
+  if (!carrying && count > room) {
+    return {
+      ok: false,
+      message: room > 0 ? `${to.name} has room for only ${room} more people (population max ${to.popMax}).` : `${to.name} is full (population max ${to.popMax}).`,
+    }
+  }
+  // Carried goods travel at a worker's pace.
+  const duration = travelDuration(cost, from.training, harshest(from.condition, to.condition), carrying ? "workers" : unit)
+  if (carrying) from.resources[unit] -= count
+  else if (unit === "workers") from.workers -= count
   else from.soldiers -= count
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -180,6 +215,7 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
     unit,
     lockedWorkers: unit === "workers" ? count : 0,
     lockedSoldiers: unit === "soldiers" ? count : 0,
+    ...(carrying ? { amount: count } : {}),
     training: from.training,
     health: from.health,
     morale: from.morale,
@@ -609,8 +645,9 @@ function resolveMove(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   if (!dest || dest.ownerId !== order.nationId) return finishMoveInterrupt(world, order)
-  const count = order.lockedWorkers + order.lockedSoldiers
-  if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
+  const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
+  if (isResource(order.unit)) dest.resources[order.unit] += count
+  else if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
   else dest.workers += order.lockedWorkers
   order.lockedWorkers = 0
   order.lockedSoldiers = 0
@@ -637,11 +674,12 @@ function resolveMove(world: World, order: GameOrder): Outcome {
 function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   const dest = findRegion(world, order.targetRegionId)
-  const count = order.lockedWorkers + order.lockedSoldiers
+  const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   let returned = 0
   if (from && from.ownerId === order.nationId) {
     returned = count
-    if (order.unit === "soldiers") addSoldiers(from, order.lockedSoldiers, order)
+    if (isResource(order.unit)) from.resources[order.unit] += count
+    else if (order.unit === "soldiers") addSoldiers(from, order.lockedSoldiers, order)
     else from.workers += order.lockedWorkers
   }
   order.lockedWorkers = 0

@@ -8,6 +8,13 @@ export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 
 /** Building materials. Mine produces them; train, expand and bolster spend them. */
 export type Material = "timber" | "ore" | "stone"
+/** Everything a region stores, and so everything a move order can carry besides people. */
+export type Resource = "food" | Material
+export const RESOURCE_KINDS: readonly Resource[] = ["food", "timber", "ore", "stone"]
+
+export function isResource(value: unknown): value is Resource {
+  return typeof value === "string" && (RESOURCE_KINDS as readonly string[]).includes(value)
+}
 
 export type ConflictKind = "war" | "skirmish" | "bandits" | "riot"
 
@@ -66,7 +73,7 @@ export interface GameOrder {
   fromRegionId: number | null
   allyNationId: string | null
   focus: DevelopFocus | null
-  unit: "workers" | "soldiers" | null
+  unit: "workers" | "soldiers" | Resource | null
   lockedWorkers: number
   lockedSoldiers: number
   training: number
@@ -75,7 +82,7 @@ export interface GameOrder {
   startedTick: number
   duration: number
   resolvesAtTick: number
-  /** Materials committed up front by train, expand and bolster. */
+  /** Materials committed up front by train, expand and bolster, or the load of a move that carries a resource. */
   amount?: number
 }
 
@@ -113,7 +120,7 @@ export interface World {
   nextId: number
   randomEvents: boolean
   botsEnabled: boolean
-  /** Workers multiply slowly where land and morale allow. Absent in older saves, which count as on. */
+  /** Workers multiply slowly (each birth costs food) and everyone eats each tick. Absent in older saves, which count as on. */
   populationGrowth?: boolean
   /** Region ids offered to players as homelands, in order. Absent in older saves, which use PLAYER_STARTS. */
   playerStarts?: number[]
@@ -132,8 +139,8 @@ export interface OrderDraft {
   soldiers?: number
   focus?: DevelopFocus
   allyNationId?: string
-  unit?: "workers" | "soldiers"
-  /** Materials to spend: ore for train, timber for expand, stone for bolster. */
+  unit?: "workers" | "soldiers" | Resource
+  /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */
   amount?: number
 }
 

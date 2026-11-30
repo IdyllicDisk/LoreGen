@@ -2,7 +2,7 @@ export { advanceTick } from "./tick.js"
 export type { TickReport } from "./tick.js"
 export { createWorld, claimNation, regionById, findRegion, nationById, playerStartsOf, normalizeWorld, homelandsOpen } from "./map.js"
 export type { WorldOptions } from "./map.js"
-export { acceptOrder, refreshSkill, slotsUsed, nationSize, atWar, chooseFromRegion, isWorkOrder } from "./orders.js"
+export { acceptOrder, refreshSkill, reservedHeadcount, slotsUsed, nationSize, atWar, chooseFromRegion, isWorkOrder } from "./orders.js"
 export type { AcceptResult } from "./orders.js"
 export { botIntent } from "./bots.js"
 export { buildInfo, formatInfo, publicMap, statusFor, visibleLog } from "./view.js"
@@ -11,6 +11,8 @@ export { generateRegions } from "./mapgen.js"
 export { applyPopulationGrowth } from "./population.js"
 export {
   workerGrowth,
+  foodUpkeep,
+  FOOD_PER_BIRTH,
   mineYieldAmount,
   workDurationTicks,
   enlistDurationTicks,
@@ -24,5 +26,5 @@ export {
 } from "./formulas.js"
 export { slotLimit, skillForRegions, battleOutcome, allianceStrengthValue, developDurationTicks, farmQuality, farmYieldAmount, movementCost, travelDuration } from "./formulas.js"
 export { hashRandom } from "./rng.js"
-export { SLOT_CAP, PLAYER_STARTS } from "./types.js"
-export type { World, OrderDraft, OrderType, Outcome, Region, Nation, GameOrder, DevelopFocus, Material } from "./types.js"
+export { SLOT_CAP, PLAYER_STARTS, RESOURCE_KINDS, isResource } from "./types.js"
+export type { World, OrderDraft, OrderType, Outcome, Region, Nation, GameOrder, DevelopFocus, Material, Resource } from "./types.js"

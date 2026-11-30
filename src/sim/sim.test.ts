@@ -17,6 +17,7 @@ import {
   regionById,
   refreshSkill,
   enlistDurationTicks,
+  foodUpkeep,
   mineYieldAmount,
   nationSize,
   normalizeWorld,
@@ -28,6 +29,9 @@ import {
   workerGrowth,
 } from "./index.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
+
+/** Growth tests that are not about food give the region enough to last the whole run. */
+const PLENTY_OF_FOOD = 1_000_000
 
 function quietWorld(): World {
   return createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false })
@@ -219,6 +223,7 @@ test("settled regions regrow up to their population max and no further", () => {
   const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
   const { region } = claim(world)
   Object.assign(region, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
+  region.resources.food = PLENTY_OF_FOOD
   const unclaimed = world.regions.find((item) => item.ownerId === null)!
   const unclaimedBefore = unclaimed.workers
 
@@ -236,6 +241,7 @@ test("a new homeland starts full, so it only grows after losses or an expansion"
   const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
   const { region } = claim(world)
   assert.equal(region.popMax, 68, "40 workers plus 28 soldiers")
+  region.resources.food = PLENTY_OF_FOOD
   for (let i = 0; i < 200; i++) advanceTick(world)
   assert.equal(region.workers, 40)
   region.workers = 30
@@ -253,6 +259,7 @@ test("growth can be switched off, and troubled regions do not grow", () => {
   const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
   const { region } = claim(world)
   Object.assign(region, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
+  region.resources.food = PLENTY_OF_FOOD
   world.conflicts.push({ id: "c-test", kind: "riot", regionId: region.id, intensity: 90, attackerId: null, defenderId: region.ownerId })
   for (let i = 0; i < 50; i++) applyPopulationGrowth(world)
   assert.equal(region.workers, 10, "a riot stops growth")
@@ -262,6 +269,86 @@ test("growth can be switched off, and troubled regions do not grow", () => {
     applyPopulationGrowth(world)
   }
   assert.ok(region.workers > 10, "growth resumes once calm returns")
+})
+
+test("a tenth of a region's people, rounded down, eat that much food every tick", () => {
+  assert.deepEqual([0, 9, 10, 19, 30, 48, 68, 99, 100].map(foodUpkeep), [0, 0, 1, 1, 3, 4, 6, 9, 10])
+
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const { region } = claim(world)
+  Object.assign(region, { workers: 30, soldiers: 18, popMax: 48 })
+  region.resources.food = 100
+  const neutral = world.regions.find((item) => item.ownerId == null)!
+  const neutralFood = neutral.resources.food
+
+  advanceTick(world)
+  assert.equal(region.resources.food, 96, "48 people eat 4")
+  advanceTick(world)
+  assert.equal(region.resources.food, 92)
+  assert.equal(neutral.resources.food, neutralFood, "land nobody owns eats nothing")
+
+  region.resources.food = 3
+  advanceTick(world)
+  assert.equal(region.resources.food, 0, "food never goes below zero")
+  advanceTick(world)
+  assert.equal(region.resources.food, 0)
+  assert.equal(region.workers + region.soldiers, 48, "nobody starves: running dry only stops births")
+})
+
+test("each birth costs one food, and a region with no food left stops growing", () => {
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const { region } = claim(world)
+  Object.assign(region, { workers: 12, soldiers: 8, popMax: 60, morale: 100, health: 100 })
+  region.resources.food = PLENTY_OF_FOOD
+
+  let births = 0
+  for (let i = 0; i < 400; i++) {
+    const food = region.resources.food
+    const people = region.workers + region.soldiers
+    advanceTick(world)
+    const born = region.workers + region.soldiers - people
+    births += born
+    assert.equal(food - region.resources.food, foodUpkeep(people) + born, `tick ${world.tick}: upkeep plus one food per birth`)
+  }
+  assert.ok(births > 0, "the region did grow")
+
+  const before = region.workers
+  for (let i = 0; i < 300; i++) {
+    region.resources.food = 0
+    advanceTick(world)
+  }
+  assert.equal(region.workers, before, "no food, no births")
+
+  const people = region.workers + region.soldiers
+  let allowed = 0
+  for (let i = 0; i < 600; i++) {
+    region.resources.food = foodUpkeep(region.workers + region.soldiers) + 1
+    const was = region.workers
+    advanceTick(world)
+    const born = region.workers - was
+    allowed += born
+    assert.ok(born <= 1, "one spare food pays for at most one birth")
+    assert.equal(region.resources.food, 1 - born)
+  }
+  assert.ok(region.workers + region.soldiers >= people)
+  assert.ok(allowed > 0, "the spare food was used")
+})
+
+test("troubled regions still eat, and switching growth off switches food use off too", () => {
+  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const { region } = claim(world)
+  Object.assign(region, { workers: 30, soldiers: 20, popMax: 100, morale: 100, health: 100 })
+  region.resources.food = 40
+  world.conflicts.push({ id: "c-food", kind: "bandits", regionId: region.id, intensity: 50, attackerId: null, defenderId: region.ownerId })
+  applyPopulationGrowth(world)
+  assert.equal(region.resources.food, 35, "50 people eat 5 even while bandits hold the roads")
+  assert.equal(region.workers, 30, "but nobody is born")
+
+  const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const home = claim(off).region
+  home.resources.food = 40
+  for (let i = 0; i < 20; i++) advanceTick(off)
+  assert.equal(home.resources.food, 40)
 })
 
 test("workers away on a job still count towards the population max", () => {
@@ -386,6 +473,182 @@ test("bots start with the skill their land earns, and worlds saved before skill 
   for (const nation of old.nations) delete nation.max_regions
   advanceTick(old)
   for (const nation of old.nations) assert.equal(nation.max_regions, nationSize(old, nation.id).regions)
+})
+
+/** Two adjacent regions owned by one new nation, for the population-max tests. */
+function twoOwnedRegions(world: World) {
+  const { nation, region: a } = claim(world)
+  const b = regionById(world, a.neighbors[0]!)
+  b.ownerId = nation.id
+  return { nation, a, b }
+}
+
+test("people cannot move into a region that has no room, and travellers keep their room reserved", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  const send = (workers: number) => acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: "workers", workers })
+
+  b.workers = 10
+  b.soldiers = 5
+  b.popMax = 15
+  const full = send(5)
+  assert.equal(full.ok, false, "a full region takes nobody")
+  if (!full.ok) assert.match(full.message, /is full/)
+  assert.equal(a.workers, 40, "a refused move takes nobody out of the origin")
+
+  b.popMax = 25
+  const tooMany = send(11)
+  assert.equal(tooMany.ok, false)
+  if (!tooMany.ok) assert.match(tooMany.message, /only 10 more/)
+
+  const fits = send(10)
+  assert.ok(fits.ok, fits.ok ? "" : fits.message)
+  giveSecondSlot(nation)
+  const second = send(1)
+  assert.equal(second.ok, false, "the 10 already on the road have taken the last of the room")
+  if (!second.ok) assert.match(second.message, /is full/)
+
+  while (world.tick < (fits.ok ? fits.order.resolvesAtTick : 0)) advanceTick(world)
+  assert.equal(b.workers + b.soldiers, 25)
+  assert.ok(b.workers + b.soldiers <= b.popMax)
+})
+
+test("births leave room for people who are away, so a returning group never overfills its region", () => {
+  const world = createWorld({ seed: 11, randomEvents: false, botsEnabled: false })
+  const { nation, a, b } = twoOwnedRegions(world)
+  b.workers = 1
+  b.soldiers = 1
+  b.popMax = 100
+  a.morale = 100
+  a.health = 100
+  assert.equal(a.workers + a.soldiers, a.popMax, "the home region starts full")
+
+  const sent = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: "workers", workers: 20 })
+  assert.ok(sent.ok, sent.ok ? "" : sent.message)
+  const away = a.workers + a.soldiers
+  assert.equal(away, a.popMax - 20)
+  for (let i = 0; i < 80; i++) {
+    world.tick += 1
+    applyPopulationGrowth(world)
+  }
+  assert.equal(a.workers + a.soldiers, away, "no births take the room the travellers will need")
+
+  b.ownerId = null // the route is cut, so the travellers turn back
+  advanceTick(world)
+  while (world.tick < sent.order.resolvesAtTick) advanceTick(world)
+  assert.ok(a.workers + a.soldiers <= a.popMax, `back home: ${a.workers + a.soldiers}/${a.popMax}`)
+})
+
+test("no owned region ever ends up past its population max through moves or births", () => {
+  for (const seed of [1, 2, 3]) {
+    const world = createWorld({ seed, randomEvents: false, botsEnabled: false })
+    const { nation, region: home } = claim(world, `Realm ${seed}`)
+    const owned = [home]
+    for (let i = 0; i < owned.length && owned.length < 6; i++) {
+      for (const id of owned[i]!.neighbors) {
+        const next = regionById(world, id)
+        if (next.ownerId == null && owned.length < 6) {
+          next.ownerId = nation.id
+          next.workers = 8
+          next.soldiers = 2
+          next.popMax = 30
+          owned.push(next)
+        }
+      }
+    }
+    giveSecondSlot(nation)
+    nation.max_regions = 17
+    for (let t = 0; t < 200; t++) {
+      const from = owned[t % owned.length]!
+      const to = regionById(world, from.neighbors.find((id) => owned.some((region) => region.id === id)) ?? from.id)
+      if (to.id !== from.id) acceptOrder(world, nation.id, { type: "move", fromRegionId: from.id, targetRegionId: to.id, unit: "workers", workers: 1 + (t % 9) })
+      advanceTick(world)
+      for (const region of owned) {
+        assert.ok(region.workers + region.soldiers <= region.popMax, `seed ${seed} tick ${world.tick} region ${region.id}: ${region.workers + region.soldiers}/${region.popMax}`)
+      }
+    }
+  }
+})
+
+test("move carries food, timber, ore and stone between owned regions", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  a.resources.timber = 50
+  b.resources.timber = 5
+  const send = (unit: string, amount: number) =>
+    acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: unit as "timber", amount })
+
+  const sent = send("timber", 20)
+  assert.ok(sent.ok, sent.ok ? "" : sent.message)
+  assert.equal(a.resources.timber, 30, "the load leaves the origin up front")
+  assert.equal(b.resources.timber, 5, "and has not arrived yet")
+  assert.equal(slotsUsed(world, nation.id), 1)
+  if (sent.ok) assert.match(sent.message, /Move 20 timber from/)
+  assert.equal(a.workers + a.soldiers, a.popMax, "no people travel with it, so population is untouched")
+
+  while (world.tick < (sent.ok ? sent.order.resolvesAtTick : 0)) advanceTick(world)
+  assert.equal(b.resources.timber, 25)
+  assert.equal(a.resources.timber + b.resources.timber, 55, "nothing is created or lost")
+
+  for (const kind of ["food", "ore", "stone"] as const) {
+    a.resources[kind] = 9
+    const before = b.resources[kind]
+    const trip = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: kind, amount: 9 })
+    assert.ok(trip.ok, trip.ok ? "" : trip.message)
+    while (world.tick < (trip.ok ? trip.order.resolvesAtTick : 0)) advanceTick(world)
+    assert.equal(b.resources[kind], before + 9, kind)
+    assert.equal(a.resources[kind], 0, kind)
+  }
+})
+
+test("resource moves are validated, and travel at a worker's pace", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  a.resources.ore = 30
+  const draft = (unit: string, amount: number) => ({ type: "move" as const, fromRegionId: a.id, targetRegionId: b.id, unit: unit as "ore", amount })
+
+  const tooMuch = acceptOrder(world, nation.id, draft("ore", 31))
+  assert.equal(tooMuch.ok, false)
+  if (!tooMuch.ok) assert.match(tooMuch.message, /has 30 ore, not 31/)
+  for (const amount of [0, -4, 1.5, Number.NaN]) assert.equal(acceptOrder(world, nation.id, draft("ore", amount)).ok, false, `amount ${amount}`)
+  const unknown = acceptOrder(world, nation.id, draft("gold", 5))
+  assert.equal(unknown.ok, false)
+  if (!unknown.ok) assert.match(unknown.message, /Move requires workers, soldiers, food, timber, ore or stone/)
+  const foreign = world.regions.find((region) => region.ownerId == null && region.id !== a.id && region.id !== b.id)!
+  const abroad = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: foreign.id, unit: "ore", amount: 5 })
+  assert.equal(abroad.ok, false)
+  assert.equal(a.resources.ore, 30, "refused moves spend nothing")
+  assert.equal(slotsUsed(world, nation.id), 0)
+
+  const goods = acceptOrder(world, nation.id, draft("ore", 10))
+  assert.ok(goods.ok)
+  b.popMax = 100
+  giveSecondSlot(nation)
+  const people = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: "workers", workers: 5 })
+  assert.ok(people.ok)
+  if (goods.ok && people.ok) assert.equal(goods.order.duration, people.order.duration, "same route, same pace as workers")
+})
+
+test("a resource move that loses its road turns back, and is lost if home is gone too", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  a.resources.stone = 40
+  const first = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: "stone", amount: 15 })
+  assert.ok(first.ok)
+  assert.equal(a.resources.stone, 25)
+  b.ownerId = null
+  advanceTick(world)
+  assert.equal(a.resources.stone, 40, "the load came home")
+  assert.equal(slotsUsed(world, nation.id), 0)
+
+  b.ownerId = nation.id
+  const second = acceptOrder(world, nation.id, { type: "move", fromRegionId: a.id, targetRegionId: b.id, unit: "stone", amount: 10 })
+  assert.ok(second.ok)
+  b.ownerId = null
+  a.ownerId = null
+  advanceTick(world)
+  assert.equal(a.resources.stone, 30, "with no home to return to, the load is lost")
+  assert.equal(slotsUsed(world, nation.id), 0)
 })
 
 test("a strong, trained attacker beats a weak garrison and terrain helps the defender", () => {
@@ -537,6 +800,7 @@ test("expand spends timber to raise the population max, and the region then grow
   const { nation, region } = claim(world)
   giveSecondSlot(nation)
   region.resources.timber = 50
+  region.resources.food = PLENTY_OF_FOOD
   for (let i = 0; i < 50; i++) advanceTick(world)
   assert.equal(region.workers + region.soldiers, 68, "full, so no growth yet")
 

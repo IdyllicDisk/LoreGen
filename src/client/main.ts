@@ -94,7 +94,7 @@ const HELP = [
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
-  "move <n> <workers|soldiers> from <region> to <region>",
+  "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "ally <nation>",
 ]
