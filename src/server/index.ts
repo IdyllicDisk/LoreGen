@@ -15,7 +15,7 @@ function intFromEnv(name: string, fallback: number, min: number, max: number): n
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, "data"))
-const tickSeconds = intFromEnv("TICK_SECONDS", 3600, 1, 86_400)
+const tickSeconds = intFromEnv("TICK_SECONDS", 15, 1, 86_400)
 const seedRaw = process.env.SEED?.trim()
 const seed = seedRaw ? Number(seedRaw) : undefined
 
