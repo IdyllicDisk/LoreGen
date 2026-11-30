@@ -266,9 +266,12 @@ export const STARVATION_MORALE_LOSS = 1
 /** Food each newborn worker costs. */
 export const FOOD_PER_BIRTH = 1
 
-/** Food a region's people eat each tick: a tenth of them, rounded down (48 people eat 4). */
+/** One person in this many eats one food each tick, so upkeep is 5% of a region's people, rounded down. */
+export const FOOD_UPKEEP_DIVISOR = 20
+
+/** Food a region's people eat each tick: 5% of them, rounded down (48 people eat 2; under 20 eat nothing). */
 export function foodUpkeep(population: number): number {
-  return Math.floor(Math.max(0, population) / 10)
+  return Math.floor(Math.max(0, population) / FOOD_UPKEEP_DIVISOR)
 }
 
 export const TRAINING_CAP = 100

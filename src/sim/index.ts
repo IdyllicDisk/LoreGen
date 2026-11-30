@@ -12,6 +12,7 @@ export { applyPopulationGrowth } from "./population.js"
 export {
   workerGrowth,
   foodUpkeep,
+  FOOD_UPKEEP_DIVISOR,
   FOOD_PER_BIRTH,
   STARVATION_MORALE_LOSS,
   mineYieldAmount,

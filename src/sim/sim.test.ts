@@ -272,8 +272,8 @@ test("growth can be switched off, and troubled regions do not grow", () => {
   assert.ok(region.workers > 10, "growth resumes once calm returns")
 })
 
-test("a tenth of a region's people, rounded down, eat that much food every tick", () => {
-  assert.deepEqual([0, 9, 10, 19, 30, 48, 68, 99, 100].map(foodUpkeep), [0, 0, 1, 1, 3, 4, 6, 9, 10])
+test("5% of a region's people, rounded down, eat that much food every tick", () => {
+  assert.deepEqual([0, 19, 20, 39, 40, 48, 68, 99, 100].map(foodUpkeep), [0, 0, 1, 1, 2, 2, 3, 4, 5])
 
   const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
   const { region } = claim(world)
@@ -283,12 +283,12 @@ test("a tenth of a region's people, rounded down, eat that much food every tick"
   const neutralFood = neutral.resources.food
 
   advanceTick(world)
-  assert.equal(region.resources.food, 96, "48 people eat 4")
+  assert.equal(region.resources.food, 98, "48 people eat 2")
   advanceTick(world)
-  assert.equal(region.resources.food, 92)
+  assert.equal(region.resources.food, 96)
   assert.equal(neutral.resources.food, neutralFood, "land nobody owns eats nothing")
 
-  region.resources.food = 3
+  region.resources.food = 1
   advanceTick(world)
   assert.equal(region.resources.food, 0, "food never goes below zero")
   advanceTick(world)
@@ -343,7 +343,7 @@ test("troubled regions still eat, and switching growth off switches food use off
   region.resources.food = 40
   world.conflicts.push({ id: "c-food", kind: "bandits", regionId: region.id, intensity: 50, attackerId: null, defenderId: region.ownerId })
   applyPopulationGrowth(world)
-  assert.equal(region.resources.food, 35, "50 people eat 5 even while bandits hold the roads")
+  assert.equal(region.resources.food, 38, "50 people eat 2 even while bandits hold the roads")
   assert.equal(region.workers, 30, "but nobody is born")
 
   const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
@@ -471,7 +471,7 @@ test("with their farming routine, bots rarely sit at zero food", () => {
     }
   }
   assert.ok((orders.develop ?? 0) > 100, "the bots farm a lot")
-  assert.ok(zero / total < 0.25, `${((100 * zero) / total).toFixed(1)}% of owned region-ticks were at zero food (95% before the routine)`)
+  assert.ok(zero / total < 0.05, `${((100 * zero) / total).toFixed(1)}% of owned region-ticks were at zero food (95% before the routine)`)
 })
 
 test("workers away on a job still count towards the population max", () => {

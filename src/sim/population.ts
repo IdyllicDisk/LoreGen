@@ -4,7 +4,7 @@ import { hashRandom } from "./rng.js"
 import type { World } from "./types.js"
 
 /**
- * Every owned region first feeds its people: a tenth of them (rounded down) eat that much food, never taking
+ * Every owned region first feeds its people: 5% of them (rounded down) eat that much food, never taking
  * the stock below zero. Then settled regions slowly gain workers until their population (workers plus
  * soldiers) reaches the region's population max. Each birth costs one food, so a region with no food left
  * stops growing. Regions in riot or plagued by bandits do not grow. People who belong to the region but are
