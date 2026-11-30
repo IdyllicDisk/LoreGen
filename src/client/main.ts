@@ -45,6 +45,8 @@ interface RegionSheet {
   training: number
   health: number
   morale: number
+  defense: number
+  popMax: number
 }
 interface InfoReport {
   tick: number
@@ -86,7 +88,12 @@ const NODE_H = 60
 const MAP_PAD = 70
 const TOKEN_KEY = "loregen.token"
 const HELP = [
-  "develop <farm|timber|ore|stone> at <region> with <n> workers",
+  "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
+  "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
+  "enlist <n> workers at <region>",
+  "train <region> with <n> ore and <n> workers",
+  "expand <region> with <n> timber and <n> workers",
+  "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "ally <nation>",
@@ -134,6 +141,8 @@ let retryMs = 1000
 let state: StateMsg | null = null
 let inviteRequired = false
 let selectedId: number | null = null
+/** Before founding a nation: the region picked as homeland (the first unclaimed region clicked). */
+let homelandId: number | null = null
 let clockOffset = 0
 let zoom: "fit" | number = "fit"
 let view = { x: 0, y: 0, w: 800, h: 540 }
@@ -152,6 +161,8 @@ const els = {
   claim: $("claim"),
   claimNote: $("claim-note"),
   claimForm: $<HTMLFormElement>("claim-form"),
+  claimChoice: $("claim-choice"),
+  claimSubmit: $<HTMLButtonElement>("claim-submit"),
   claimName: $<HTMLInputElement>("claim-name"),
   claimInvite: $<HTMLInputElement>("claim-invite"),
   inviteLabel: $("invite-label"),
@@ -220,6 +231,7 @@ function handle(message: ServerMsg): void {
       break
     case "claimed":
       saveToken(message.token)
+      homelandId = null
       els.claimMsg.textContent = ""
       break
     case "result":
@@ -233,6 +245,13 @@ function handle(message: ServerMsg): void {
       state = message
       clockOffset = message.serverTime - Date.now()
       if (selectedId !== null && !message.map.regions.some((region) => region.id === selectedId)) selectedId = null
+      if (homelandId !== null && !message.info) {
+        const chosen = message.map.regions.find((region) => region.id === homelandId)
+        if (!chosen || chosen.ownerId !== null) {
+          homelandId = null
+          say(els.claimMsg, `${chosen?.name ?? "That region"} was just claimed by ${chosen?.ownerName ?? "someone else"}. Pick another region.`, false)
+        }
+      }
       render()
       break
   }
@@ -302,6 +321,7 @@ function renderMap(current: StateMsg): void {
     const classes = ["region"]
     if (mine.has(region.id)) classes.push("own")
     if (region.id === selectedId) classes.push("sel")
+    if (region.id === homelandId) classes.push("home")
     const claimed = region.color !== null
     const ink = claimed ? "#ffffff" : "#2b2418"
     const group = s(
@@ -314,6 +334,7 @@ function renderMap(current: StateMsg): void {
     )
     const choose = (): void => {
       selectedId = region.id
+      pickHomeland(current, region)
       render()
     }
     group.addEventListener("click", choose)
@@ -336,6 +357,17 @@ function renderMap(current: StateMsg): void {
   }
 }
 
+/** Before a nation is founded, the first unclaimed region the player clicks becomes their homeland. */
+function pickHomeland(current: StateMsg, region: RegionPublic): void {
+  if (current.info || current.homelandsOpen <= 0 || homelandId !== null) return
+  if (region.ownerId !== null) {
+    say(els.claimMsg, `${region.name} is held by ${region.ownerName ?? "another nation"}. Click an unclaimed region for your homeland.`, false)
+    return
+  }
+  homelandId = region.id
+  els.claimMsg.textContent = ""
+}
+
 function renderSelected(current: StateMsg): void {
   els.selected.replaceChildren()
   const region = current.map.regions.find((item) => item.id === selectedId)
@@ -350,7 +382,8 @@ function renderSelected(current: StateMsg): void {
     facts.push(
       `Farmability ${sheet.farmabilityPct}`,
       `${sheet.temperature}° ${sheet.condition}`,
-      `Workers ${sheet.workers}, soldiers ${sheet.soldiers}`,
+      `Workers ${sheet.workers}, soldiers ${sheet.soldiers} (population ${sheet.workers + sheet.soldiers} of ${sheet.popMax})`,
+      `Training ${sheet.training}, defense ${sheet.defense}`,
       `Food ${sheet.food}, timber ${sheet.timber}, ore ${sheet.ore}, stone ${sheet.stone}`,
     )
   }
@@ -368,7 +401,12 @@ function renderSelected(current: StateMsg): void {
     els.selected.append(button)
   }
   if (region.ownerId === me) {
-    quick("Develop here", `develop farm at ${region.name} with 5 workers`)
+    quick("Develop", `develop farm at ${region.name} with 5 workers`)
+    quick("Mine", `mine ore at ${region.name} with 5 workers`)
+    quick("Enlist", `enlist 5 workers at ${region.name}`)
+    quick("Train", `train ${region.name} with 10 ore and 5 workers`)
+    quick("Expand", `expand ${region.name} with 10 timber and 5 workers`)
+    quick("Bolster", `bolster ${region.name} with 10 stone and 5 workers`)
     quick("Move from here", `move 5 workers from ${region.name} to `)
   } else {
     quick("Attack", `attack ${region.name} with 10 soldiers`)
@@ -385,6 +423,23 @@ function renderPanel(current: StateMsg): void {
     els.claimNote.textContent =
       open > 0 ? `${open} of ${current.homelandsTotal} homelands are still open.` : "Every homeland has been claimed. You may watch the world unfold."
     els.claimForm.hidden = open === 0
+    const home = current.map.regions.find((region) => region.id === homelandId)
+    els.claimChoice.hidden = open === 0
+    els.claimChoice.className = home ? "choice set" : "choice"
+    if (home) {
+      const repick = h("button", { type: "button", class: "small" }, "Pick again")
+      repick.addEventListener("click", () => {
+        homelandId = null
+        render()
+      })
+      els.claimChoice.replaceChildren(
+        h("span", {}, "Homeland: ", h("strong", {}, home.name), ` (${home.terrain}, region ${home.id}) `),
+        repick,
+      )
+    } else {
+      els.claimChoice.replaceChildren(h("span", {}, "Click an unclaimed region on the map to choose your homeland."))
+    }
+    els.claimSubmit.disabled = !home
     return
   }
 
@@ -424,7 +479,9 @@ function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
     ...(showOwner ? ([["Owner", (row) => row.owner]] as [string, (row: RegionSheet) => string][]) : []),
     ["Wkr", (row) => String(row.workers)],
     ["Sol", (row) => String(row.soldiers)],
+    ["Pop", (row) => `${row.workers + row.soldiers}/${row.popMax}`],
     ["Trn", (row) => String(row.training)],
+    ["Def", (row) => String(row.defense)],
     ["HP", (row) => String(row.health)],
     ["Mor", (row) => String(row.morale)],
     ["Food", (row) => String(row.food)],
@@ -466,7 +523,11 @@ function renderClock(): void {
 els.claimForm.addEventListener("submit", (event) => {
   event.preventDefault()
   els.claimMsg.textContent = ""
-  send({ type: "claim", name: els.claimName.value, invite: els.claimInvite.value })
+  if (homelandId === null) {
+    say(els.claimMsg, "Click an unclaimed region on the map to choose your homeland first.", false)
+    return
+  }
+  send({ type: "claim", name: els.claimName.value, invite: els.claimInvite.value, regionId: homelandId })
 })
 
 els.cmdForm.addEventListener("submit", (event) => {

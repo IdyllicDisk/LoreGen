@@ -1,5 +1,5 @@
 import { ceilDiv, clamp } from "./rng.js"
-import type { Region, Terrain, WeatherCondition } from "./types.js"
+import type { Material, Region, Terrain, WeatherCondition } from "./types.js"
 import { SLOT_CAP } from "./types.js"
 
 const TERRAIN_COST: Record<Terrain, number> = {
@@ -30,6 +30,11 @@ export const EXTRACT_PRICE: Record<"timber" | "ore" | "stone", number> = {
 export function slotLimit(skill: number): number {
   const rating = Number.isFinite(skill) ? Math.max(0, Math.floor(skill)) : 0
   return Math.min(SLOT_CAP, 1 + rating)
+}
+
+/** Skill earned by the most regions a nation has ever held. */
+export function skillForRegions(maxRegions: number): number {
+  return maxRegions > 16 ? 4 : maxRegions > 12 ? 3 : maxRegions > 8 ? 2 : maxRegions > 4 ? 1 : 0
 }
 
 export function terrainCost(terrain: Terrain): number {
@@ -177,13 +182,16 @@ export function battleOutcome(input: {
   defenderMorale: number
   terrain: Terrain
   weather: WeatherCondition
+  /** The defending region's fortification, 0 to 100. Each point adds 1% to defender strength. */
+  defense?: number
 }): BattleCalc {
   const attackers = Math.max(0, Math.floor(input.attackers))
   const defenders = Math.max(0, Math.floor(input.defenders))
   let att = powerMilli(attackers, input.attackerTraining, input.attackerHealth, input.attackerMorale)
   const defBase = powerMilli(defenders, input.defenderTraining, input.defenderHealth, input.defenderMorale)
   const defense = TERRAIN_DEFENSE[input.terrain]
-  let def = defBase * defense.num
+  const fort = clamp(Math.round(input.defense ?? 0), 0, DEFENSE_CAP)
+  let def = Math.floor((defBase * defense.num * (100 + fort)) / 100)
   att *= defense.den
   if (input.weather === "storm" || input.weather === "snow") att = Math.floor((att * 85) / 100)
 
@@ -237,21 +245,54 @@ export function unrestOn(intensity: number): number {
 /** Share of a region's workers added per tick at full health and morale, before crowding slows it. */
 export const WORKER_GROWTH_RATE = 0.01
 
-/** Most workers a region can feed: fertile land and stored food raise it. */
-export function workerCapacity(farmability: number, food: number): number {
-  return Math.max(8, Math.round(8 + farmability * 50 + Math.max(0, food) / 5))
-}
-
 /**
- * Workers born this tick. Slows as the region fills, stops at capacity, and needs healthy, content people.
+ * Workers born this tick in a region holding `population` people (workers plus soldiers) out of `popMax`.
+ * Slows as the region fills, stops at the maximum, and needs healthy, content people.
  * `roll` (0..1) settles the fractional part so small regions still grow now and then.
  */
-export function workerGrowth(workers: number, capacity: number, morale: number, health: number, roll: number): number {
-  if (workers >= capacity) return 0
+export function workerGrowth(population: number, popMax: number, morale: number, health: number, roll: number): number {
+  if (population >= popMax) return 0
   const quality = (clamp(morale, 0, 100) / 100) * (clamp(health, 0, 100) / 100)
-  const room = (capacity - workers) / capacity
-  const expected = Math.max(workers, 4) * WORKER_GROWTH_RATE * quality * room
+  const room = (popMax - population) / popMax
+  const expected = Math.max(population, 4) * WORKER_GROWTH_RATE * quality * room
   const whole = Math.floor(expected)
   const born = whole + (roll < expected - whole ? 1 : 0)
-  return Math.min(born, capacity - workers)
+  return Math.min(born, popMax - population)
+}
+
+export const TRAINING_CAP = 100
+export const DEFENSE_CAP = 100
+export const POP_MAX_CAP = 100
+/** Training level of freshly enlisted soldiers. */
+export const RECRUIT_TRAINING = 10
+/** Ticks a mine order takes, however many workers are assigned. */
+export const MINE_TICKS = 4
+
+/** Material produced per assigned worker by one mine order, by terrain. */
+export const MINE_RATE: Record<Material, Record<Terrain, number>> = {
+  timber: { forest: 1.9, plains: 0.7, hills: 0.3, mountains: 0.3, coast: 0.3, desert: 0.3 },
+  ore: { mountains: 2, hills: 1.2, plains: 0.15, forest: 0.15, coast: 0.15, desert: 0.15 },
+  stone: { mountains: 1.85, hills: 1.1, desert: 0.75, plains: 0.35, forest: 0.35, coast: 0.35 },
+}
+
+export function mineYieldAmount(workers: number, terrain: Terrain, material: Material, unrest: number): number {
+  const calm = Math.max(0, 100 - unrest) / 100
+  return Math.floor(Math.max(0, Math.floor(workers)) * MINE_RATE[material][terrain] * calm)
+}
+
+/** Ticks for train, expand and bolster: two worker-ticks per unit of material, never under 2. More workers finish sooner. */
+export function workDurationTicks(amount: number, workers: number): number {
+  return Math.max(2, ceilDiv(Math.max(1, Math.floor(amount)) * 2, Math.max(1, Math.floor(workers))))
+}
+
+/** Ticks to turn workers into soldiers: one tick per five recruits, never under 2. */
+export function enlistDurationTicks(count: number): number {
+  return Math.max(2, ceilDiv(Math.max(1, Math.floor(count)), 5))
+}
+
+/** Recruits join at basic training, so they pull a region's average down. */
+export function trainingAfterEnlist(soldiers: number, training: number, recruits: number): number {
+  const total = soldiers + recruits
+  if (total <= 0) return training
+  return Math.round((soldiers * training + recruits * RECRUIT_TRAINING) / total)
 }

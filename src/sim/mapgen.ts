@@ -1,3 +1,4 @@
+import { POP_MAX_CAP } from "./formulas.js"
 import { hashRandom } from "./rng.js"
 import type { Region, Terrain } from "./types.js"
 
@@ -105,6 +106,8 @@ export function generateRegions(seed: number, count: number = DEFAULT_REGION_COU
       training: 5 + Math.floor(rand(`training:${id}`) * 16),
       health: 60 + Math.floor(rand(`health:${id}`) * 21),
       morale: 50 + Math.floor(rand(`morale:${id}`) * 21),
+      defense: 0,
+      popMax: Math.min(POP_MAX_CAP, workers + soldiers),
       ownerId: null,
       neighbors: [...(edges[id] ?? [])].sort((a, b) => a - b),
     }

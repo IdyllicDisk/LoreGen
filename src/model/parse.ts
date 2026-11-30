@@ -4,12 +4,20 @@ export type ParseResult = { ok: true; draft: OrderDraft } | { ok: false; message
 
 export const COMMAND_HELP: readonly string[] = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers",
+  "mine <timber|ore|stone> at <region> with <n> workers",
+  "enlist <n> workers at <region>",
+  "train <region> with <n> ore and <n> workers",
+  "expand <region> with <n> timber and <n> workers",
+  "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "ally <nation>",
 ]
 
 const MAX_LENGTH = 200
+
+/** The one material each improvement spends. */
+const IMPROVE_MATERIAL = { train: "ore", expand: "timber", bolster: "stone" } as const
 
 /**
  * Turns a typed command into an order draft. Regions may be given by name or number
@@ -66,6 +74,43 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     return { ok: true, draft: { type: "alliance", targetRegionId: -1, allyNationId: other.id } }
   }
 
+  m = /^enlist (\d{1,6})(?: workers?)? (?:at|in|from) (.+)$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[2]!)
+    if (!region.ok) return region
+    return { ok: true, draft: { type: "enlist", targetRegionId: region.id, workers: Number(m[1]) } }
+  }
+
+  m = /^mine (timber|ore|stone) (?:at|in) (.+?) with (\d{1,6})(?: workers?)?$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[2]!)
+    if (!region.ok) return region
+    return {
+      ok: true,
+      draft: { type: "mine", targetRegionId: region.id, workers: Number(m[3]), focus: m[1]!.toLowerCase() as "timber" | "ore" | "stone" },
+    }
+  }
+
+  // "train <region> with 20 ore and 5 workers", or the same with workers first.
+  let improve: { verb: string; place: string; amount: string; material: string; workers: string } | null = null
+  m = /^(train|expand|bolster)(?: (?:at|in))? (.+?) with (\d{1,6}) (ore|timber|stone) and (\d{1,6})(?: workers?)?$/i.exec(input)
+  if (m) improve = { verb: m[1]!, place: m[2]!, amount: m[3]!, material: m[4]!, workers: m[5]! }
+  m = improve ? null : /^(train|expand|bolster)(?: (?:at|in))? (.+?) with (\d{1,6}) workers? and (\d{1,6}) (ore|timber|stone)$/i.exec(input)
+  if (m) improve = { verb: m[1]!, place: m[2]!, workers: m[3]!, amount: m[4]!, material: m[5]! }
+  if (improve) {
+    const verb = improve.verb.toLowerCase() as keyof typeof IMPROVE_MATERIAL
+    const needed = IMPROVE_MATERIAL[verb]
+    if (improve.material.toLowerCase() !== needed) {
+      return fail(`${verb.charAt(0).toUpperCase()}${verb.slice(1)} uses ${needed}, not ${improve.material.toLowerCase()}.`)
+    }
+    const region = regionRef(world, improve.place)
+    if (!region.ok) return region
+    return { ok: true, draft: { type: verb, targetRegionId: region.id, amount: Number(improve.amount), workers: Number(improve.workers) } }
+  }
+
+  if (/^(train|expand|bolster)\b/i.test(input)) {
+    return fail("Say how much material and how many workers, e.g. train <region> with 20 ore and 5 workers.")
+  }
   return fail(`I did not understand that. Try: ${COMMAND_HELP.join(" | ")}`)
 }
 

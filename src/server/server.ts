@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, normalizeWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
@@ -53,6 +53,7 @@ const RATE_WINDOW_MS = 10_000
 const RATE_MAX_MESSAGES = 40
 const MAX_TIMER_MS = 2_147_000_000
 const FOCI = ["farm", "timber", "ore", "stone"] as const
+const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "mine", "train", "expand", "bolster"] as const
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -91,7 +92,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
 
   const saved = await store.load()
   if (saved) {
-    world = saved.world
+    // Older saves gain any fields added since they were written.
+    world = normalizeWorld(saved.world)
     lastTickAt = saved.lastTickAt
     for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
     log(`Loaded world at tick ${world.tick} with ${players.size} player(s).`)
@@ -142,7 +144,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       serverTime: now(),
       nextTickAt: lastTickAt + tickMs,
       homelandsTotal: playerStartsOf(world).length,
-      homelandsOpen: playerStartsOf(world).filter((id) => world.regions.find((region) => region.id === id)?.ownerId == null).length,
+      homelandsOpen: homelandsOpen(world),
       map: publicMap(world),
       info: conn.nationId ? buildInfo(world, conn.nationId) : null,
       log: visibleLog(world, conn.nationId ?? "~spectator"),
@@ -280,8 +282,10 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   function sanitizeDraft(raw: unknown): OrderDraft | null {
     if (!raw || typeof raw !== "object") return null
     const d = raw as Record<string, unknown>
-    if (d.type !== "develop" && d.type !== "move" && d.type !== "attack" && d.type !== "alliance") return null
-    const draft: OrderDraft = { type: d.type, targetRegionId: finite(d.targetRegionId) ?? -1 }
+    if (typeof d.type !== "string" || !(ORDER_TYPES as readonly string[]).includes(d.type)) return null
+    const draft: OrderDraft = { type: d.type as OrderDraft["type"], targetRegionId: finite(d.targetRegionId) ?? -1 }
+    const amount = finite(d.amount)
+    if (amount !== undefined) draft.amount = amount
     const from = finite(d.fromRegionId)
     if (from !== undefined) draft.fromRegionId = from
     const workers = finite(d.workers)
@@ -321,7 +325,11 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (typeof message.name !== "string" || message.name.length > 64) {
           return send(conn.ws, { type: "result", ok: false, message: "Choose a nation name." })
         }
-        const claim = claimNation(world, message.name)
+        const regionId = message.regionId
+        if (regionId !== undefined && (typeof regionId !== "number" || !Number.isInteger(regionId))) {
+          return send(conn.ws, { type: "result", ok: false, message: "Choose a region on the map for your homeland." })
+        }
+        const claim = claimNation(world, message.name, regionId)
         if (!claim.ok) return send(conn.ws, { type: "result", ok: false, message: claim.message })
         const token = newToken()
         players.set(hashToken(token), claim.nation.id)

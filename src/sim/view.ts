@@ -60,6 +60,8 @@ export interface RegionSheet {
   training: number
   health: number
   morale: number
+  defense: number
+  popMax: number
 }
 
 export function publicMap(world: World): { regions: RegionPublic[]; nations: { id: string; name: string; color: string; isBot: boolean }[] } {
@@ -106,7 +108,7 @@ export function statusFor(world: World, nationId: string): StatusView | null {
       .map((order) => ({
         id: order.id,
         resolvesAtTick: order.resolvesAtTick,
-        text: orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId),
+        text: orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount),
       })),
     alliances: nation.alliances.map((item) => ({
       name: nationById(world, item.nationId)?.name ?? item.nationId,
@@ -188,11 +190,13 @@ function sheet(world: World, region: Region): RegionSheet {
     training: region.training,
     health: region.health,
     morale: region.morale,
+    defense: region.defense ?? 0,
+    popMax: region.popMax ?? region.workers + region.soldiers,
   }
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, training ${region.training}, health ${region.health}, morale ${region.morale}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.workers + region.soldiers}/${region.popMax}.`
 }
 
 function orderLine(
@@ -205,10 +209,14 @@ function orderLine(
   workers: number,
   soldiers: number,
   allyNationId: string | null,
+  amount?: number,
 ): string {
   if (type === "alliance") return `alliance with ${allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"}`
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
   if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
+  if (type === "enlist") return `enlist ${workers} workers at ${target}`
+  if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
+  if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`
   if (type === "move") return `move ${unit === "workers" ? workers : soldiers} ${unit} to ${target}`
   const from = fromRegionId == null ? "" : ` from region ${fromRegionId}`
   return `attack ${target}${from} with ${soldiers} soldiers`

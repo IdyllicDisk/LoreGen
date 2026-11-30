@@ -53,6 +53,41 @@ test("alliance commands resolve nations by name and refuse self-alliance", () =>
   assert.equal(self.ok, false)
 })
 
+test("enlist, mine, train, expand and bolster parse, with materials checked", () => {
+  const { world, nationId, home } = setup()
+  assert.deepEqual(parseCommand(`enlist 5 workers at ${home.name}`, world, nationId), {
+    ok: true,
+    draft: { type: "enlist", targetRegionId: home.id, workers: 5 },
+  })
+  assert.deepEqual(parseCommand(`Enlist 7 in region ${home.id}`, world, nationId), {
+    ok: true,
+    draft: { type: "enlist", targetRegionId: home.id, workers: 7 },
+  })
+  assert.deepEqual(parseCommand(`mine stone at ${home.name} with 6 workers`, world, nationId), {
+    ok: true,
+    draft: { type: "mine", targetRegionId: home.id, workers: 6, focus: "stone" },
+  })
+  assert.deepEqual(parseCommand(`train ${home.name} with 20 ore and 5 workers`, world, nationId), {
+    ok: true,
+    draft: { type: "train", targetRegionId: home.id, amount: 20, workers: 5 },
+  })
+  assert.deepEqual(parseCommand(`Expand at ${home.name} with 15 timber and 8 workers`, world, nationId), {
+    ok: true,
+    draft: { type: "expand", targetRegionId: home.id, amount: 15, workers: 8 },
+  })
+  assert.deepEqual(parseCommand(`bolster ${home.name} with 4 workers and 12 stone`, world, nationId), {
+    ok: true,
+    draft: { type: "bolster", targetRegionId: home.id, amount: 12, workers: 4 },
+  })
+  const wrongMaterial = parseCommand(`train ${home.name} with 20 stone and 5 workers`, world, nationId)
+  assert.equal(wrongMaterial.ok, false)
+  if (!wrongMaterial.ok) assert.match(wrongMaterial.message, /uses ore/)
+  const missingWorkers = parseCommand(`bolster ${home.name} with 12 stone`, world, nationId)
+  assert.equal(missingWorkers.ok, false)
+  if (!missingWorkers.ok) assert.match(missingWorkers.message, /how many workers/)
+  assert.equal(parseCommand(`mine farm at ${home.name} with 3 workers`, world, nationId).ok, false)
+})
+
 test("bad input gets a helpful refusal, not an exception", () => {
   const { world, nationId } = setup()
   for (const text of ["", "   ", "dance", "develop farm at Nowhere with 3", "attack 9999 with 5", "move x workers from 1 to 2", "a".repeat(500)]) {

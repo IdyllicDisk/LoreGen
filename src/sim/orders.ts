@@ -1,26 +1,60 @@
 import { withSummary } from "./describe.js"
 import {
+  DEFENSE_CAP,
+  MINE_TICKS,
+  POP_MAX_CAP,
+  RECRUIT_TRAINING,
+  TRAINING_CAP,
   allianceStrengthValue,
   battleOutcome,
   developDurationTicks,
+  enlistDurationTicks,
+  mineYieldAmount,
+  trainingAfterEnlist,
+  workDurationTicks,
   EXTRACT_PRICE,
   extractYieldAmount,
   farmQuality,
   farmYieldAmount,
   movementCost,
+  skillForRegions,
   slotLimit,
   travelDuration,
   unrestOn,
   weatherPacePercent,
 } from "./formulas.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
-import type { DevelopFocus, GameOrder, Nation, OrderDraft, Outcome, Region, World } from "./types.js"
+import type { DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
 
 export type AcceptResult =
   | { ok: true; order: GameOrder; message: string }
   | { ok: false; message: string }
 
 const FOCUS: DevelopFocus[] = ["farm", "timber", "ore", "stone"]
+
+/** Orders that put a region's own workers to a job in that region. */
+const WORK_ORDERS: ReadonlySet<OrderType> = new Set<OrderType>(["develop", "enlist", "mine", "train", "expand", "bolster"])
+
+export function isWorkOrder(type: OrderType): boolean {
+  return WORK_ORDERS.has(type)
+}
+
+type ImproveKind = "train" | "expand" | "bolster"
+
+interface ImproveSpec {
+  material: Material
+  stat: "training" | "popMax" | "defense"
+  cap: number
+  label: string
+  noun: string
+}
+
+/** Each spends one material one-for-one on one region stat. */
+const IMPROVE: Record<ImproveKind, ImproveSpec> = {
+  train: { material: "ore", stat: "training", cap: TRAINING_CAP, label: "Train", noun: "training" },
+  expand: { material: "timber", stat: "popMax", cap: POP_MAX_CAP, label: "Expand", noun: "population max" },
+  bolster: { material: "stone", stat: "defense", cap: DEFENSE_CAP, label: "Bolster", noun: "defense" },
+}
 
 export function slotsUsed(world: World, nationId: string): number {
   return world.orders.filter((order) => order.nationId === nationId && order.status === "active").length
@@ -42,6 +76,12 @@ export function nationSize(world: World, nationId: string): { regions: number; p
   return { regions, population }
 }
 
+/** Skill follows the most regions a nation has ever held, so losing land never lowers it. */
+export function refreshSkill(world: World, nation: Nation): void {
+  nation.max_regions = Math.max(nation.max_regions ?? 0, nationSize(world, nation.id).regions)
+  nation.skill = skillForRegions(nation.max_regions)
+}
+
 export function atWar(world: World, a: string, b: string): boolean {
   return world.conflicts.some(
     (conflict) =>
@@ -54,6 +94,7 @@ export function atWar(world: World, a: string, b: string): boolean {
 export function acceptOrder(world: World, nationId: string, draft: OrderDraft): AcceptResult {
   const nation = nationById(world, nationId)
   if (!nation) return { ok: false, message: "Unknown nation." }
+  refreshSkill(world, nation)
   const limit = slotLimit(nation.skill)
   const used = slotsUsed(world, nationId)
   if (used >= limit) {
@@ -63,6 +104,11 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (draft.type === "develop") return acceptDevelop(world, nation, draft, used, limit)
   if (draft.type === "move") return acceptMove(world, nation, draft, used, limit)
   if (draft.type === "attack") return acceptAttack(world, nation, draft, used, limit)
+  if (draft.type === "enlist") return acceptEnlist(world, nation, draft, used, limit)
+  if (draft.type === "mine") return acceptMine(world, nation, draft, used, limit)
+  if (draft.type === "train" || draft.type === "expand" || draft.type === "bolster") {
+    return acceptImprove(world, nation, draft, used, limit, draft.type)
+  }
   return acceptAlliance(world, nation, draft, used, limit)
 }
 
@@ -208,6 +254,142 @@ function acceptAlliance(world: World, nation: Nation, draft: OrderDraft, used: n
   return { ok: true, order, message }
 }
 
+function ownRegion(world: World, nation: Nation, regionId: number): { ok: true; region: Region } | { ok: false; message: string } {
+  const region = findRegion(world, regionId)
+  if (!region) return { ok: false, message: "Unknown region." }
+  if (region.ownerId !== nation.id) return { ok: false, message: `${region.name} is not yours.` }
+  return { ok: true, region }
+}
+
+function acceptEnlist(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const count = whole(draft.workers)
+  if (count == null || count < 1) return { ok: false, message: "Enlist requires at least 1 worker." }
+  const found = ownRegion(world, nation, draft.targetRegionId)
+  if (!found.ok) return found
+  const region = found.region
+  if (region.workers < count) {
+    return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${count}.` }
+  }
+  const duration = enlistDurationTicks(count)
+  region.workers -= count
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "enlist",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: null,
+    unit: "workers",
+    lockedWorkers: count,
+    lockedSoldiers: 0,
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    duration,
+  })
+  const message = `Order accepted. Enlist ${count} workers as soldiers at ${region.name} (region ${region.id}). Recruits start at training ${RECRUIT_TRAINING}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+function acceptMine(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const material = draft.focus
+  if (material !== "timber" && material !== "ore" && material !== "stone") {
+    return { ok: false, message: "Mine requires a resource: timber, ore, or stone." }
+  }
+  const workers = whole(draft.workers)
+  if (workers == null || workers < 1) return { ok: false, message: "Mine requires at least 1 worker." }
+  const found = ownRegion(world, nation, draft.targetRegionId)
+  if (!found.ok) return found
+  const region = found.region
+  if (region.workers < workers) {
+    return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${workers}.` }
+  }
+  const duration = MINE_TICKS
+  region.workers -= workers
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "mine",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: material,
+    unit: "workers",
+    lockedWorkers: workers,
+    lockedSoldiers: 0,
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    duration,
+  })
+  const expected = mineYieldAmount(workers, region.terrain, material, 0)
+  const message = `Order accepted. Mine ${material} at ${region.name} (region ${region.id}) with ${workers} workers. Yield up to ${expected} ${material} on ${region.terrain}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+/** Material already committed to the same improvement in this region by orders still in progress. */
+function pendingAmount(world: World, regionId: number, type: OrderType): number {
+  let total = 0
+  for (const order of world.orders) {
+    if (order.status === "active" && order.type === type && order.targetRegionId === regionId) total += order.amount ?? 0
+  }
+  return total
+}
+
+function acceptImprove(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number, kind: ImproveKind): AcceptResult {
+  const spec = IMPROVE[kind]
+  const amount = whole(draft.amount)
+  if (amount == null || amount < 1) return { ok: false, message: `${spec.label} requires at least 1 ${spec.material}.` }
+  const workers = whole(draft.workers)
+  if (workers == null || workers < 1) return { ok: false, message: `${spec.label} requires at least 1 worker.` }
+  const found = ownRegion(world, nation, draft.targetRegionId)
+  if (!found.ok) return found
+  const region = found.region
+  if (region.workers < workers) {
+    return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${workers}.` }
+  }
+  if (kind === "train" && region.soldiers < 1) return { ok: false, message: `${region.name} has no soldiers to train.` }
+  const stock = region.resources[spec.material]
+  if (stock < amount) return { ok: false, message: `${region.name} has ${stock} ${spec.material}, not ${amount}.` }
+  const current = region[spec.stat]
+  const pending = pendingAmount(world, region.id, kind)
+  const room = spec.cap - current - pending
+  if (room <= 0) {
+    return { ok: false, message: `${region.name}'s ${spec.noun} is already at its maximum of ${spec.cap}${pending ? " once current orders finish" : ""}.` }
+  }
+  if (amount > room) {
+    return { ok: false, message: `${region.name}'s ${spec.noun} can rise by only ${room} more (maximum ${spec.cap}). Use at most ${room} ${spec.material}.` }
+  }
+  const duration = workDurationTicks(amount, workers)
+  region.workers -= workers
+  region.resources[spec.material] -= amount
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: kind,
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: spec.material,
+    unit: "workers",
+    lockedWorkers: workers,
+    lockedSoldiers: 0,
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    duration,
+    amount,
+  })
+  const from = current + pending
+  const message = `Order accepted. ${spec.label} ${region.name} (region ${region.id}) with ${amount} ${spec.material} and ${workers} workers. ${capitalize(spec.noun)} ${from} to ${from + amount}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
 export function chooseFromRegion(world: World, nationId: string, targetId: number, soldiersNeeded: number): number | null {
   let best: { id: number; soldiers: number; cost: number } | null = null
   for (const region of world.regions) {
@@ -237,15 +419,15 @@ export function interruptBrokenOrders(world: World): Outcome[] {
   const outcomes: Outcome[] = []
   for (const order of world.orders) {
     if (order.status !== "active") continue
-    if (order.type === "develop") {
+    if (isWorkOrder(order.type)) {
       const region = findRegion(world, order.targetRegionId)
       if (!region || region.ownerId !== order.nationId) {
-        outcomes.push(finishDevelopInterrupt(world, order, 0))
+        outcomes.push(finishWorkInterrupt(world, order, 0))
         continue
       }
       const riot = conflictIntensity(world, region.id, "riot")
-      if (riot >= 60) outcomes.push(finishDevelopInterrupt(world, order, 0.5))
-      else if (order.lockedWorkers <= 0) outcomes.push(finishDevelopInterrupt(world, order, 0))
+      if (riot >= 60) outcomes.push(finishWorkInterrupt(world, order, 0.5))
+      else if (order.lockedWorkers <= 0) outcomes.push(finishWorkInterrupt(world, order, 0))
     } else if (order.type === "move") {
       const dest = findRegion(world, order.targetRegionId)
       if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishMoveInterrupt(world, order))
@@ -269,6 +451,9 @@ export function resolveDueOrders(world: World): Outcome[] {
     if (order.type === "attack") outcomes.push(resolveAttack(world, order))
     else if (order.type === "move") outcomes.push(resolveMove(world, order))
     else if (order.type === "alliance") outcomes.push(finishAlliance(world, order, true))
+    else if (order.type === "enlist") outcomes.push(resolveEnlist(world, order))
+    else if (order.type === "mine") outcomes.push(resolveMine(world, order))
+    else if (order.type === "train" || order.type === "expand" || order.type === "bolster") outcomes.push(resolveImprove(world, order, order.type))
     else outcomes.push(resolveDevelop(world, order))
   }
   world.orders = world.orders.filter((order) => order.status === "active" || world.tick - order.resolvesAtTick < 30)
@@ -279,7 +464,7 @@ function resolveDevelop(world: World, order: GameOrder): Outcome {
   const region = regionById(world, order.targetRegionId)
   const nation = nationById(world, order.nationId)
   if (!nation || region.ownerId !== nation.id || order.lockedWorkers <= 0) {
-    return finishDevelopInterrupt(world, order, region.ownerId === order.nationId ? 0.5 : 0)
+    return finishWorkInterrupt(world, order, region.ownerId === order.nationId ? 0.5 : 0)
   }
   const workers = order.lockedWorkers
   const unrest = Math.max(conflictIntensity(world, region.id, "riot"), conflictIntensity(world, region.id, "bandits"))
@@ -321,23 +506,102 @@ function resolveDevelop(world: World, order: GameOrder): Outcome {
   return outcome
 }
 
-function finishDevelopInterrupt(world: World, order: GameOrder, returnFraction: number): Outcome {
+function resolveEnlist(world: World, order: GameOrder): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  }
+  const recruits = order.lockedWorkers
+  region.training = trainingAfterEnlist(region.soldiers, region.training, recruits)
+  region.soldiers += recruits
+  order.lockedWorkers = 0
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "enlist",
+    success: true,
+    interrupted: false,
+    numbers: { regionId: region.id, recruits, soldiers: region.soldiers, training: region.training },
+    names: { target: region.name },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+function resolveMine(world: World, order: GameOrder): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  }
+  const material: Material = order.focus === "timber" || order.focus === "stone" ? order.focus : "ore"
+  const workers = order.lockedWorkers
+  const unrest = unrestOn(Math.max(conflictIntensity(world, region.id, "riot"), conflictIntensity(world, region.id, "bandits")))
+  const amount = mineYieldAmount(workers, region.terrain, material, unrest)
+  region.resources[material] += amount
+  region.workers += workers
+  order.lockedWorkers = 0
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "mine",
+    success: true,
+    interrupted: false,
+    numbers: { regionId: region.id, workers, yield: amount, total: region.resources[material], unrest },
+    names: { target: region.name, focus: material },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+function resolveImprove(world: World, order: GameOrder, kind: ImproveKind): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  }
+  const spec = IMPROVE[kind]
+  const amount = order.amount ?? 0
+  const before = region[spec.stat]
+  const after = Math.min(spec.cap, before + amount)
+  region[spec.stat] = after
+  const workers = order.lockedWorkers
+  region.workers += workers
+  order.lockedWorkers = 0
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: kind,
+    success: true,
+    interrupted: false,
+    numbers: { regionId: region.id, amount, before, after, workers },
+    names: { target: region.name, focus: spec.material },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+/** Ends a work order early. Some or none of its workers come home; materials already spent are lost. */
+function finishWorkInterrupt(world: World, order: GameOrder, returnFraction: number): Outcome {
   const region = findRegion(world, order.targetRegionId)
   const returned = Math.floor(order.lockedWorkers * returnFraction)
   const lost = order.lockedWorkers - returned
   if (region && region.ownerId === order.nationId) region.workers += returned
   order.lockedWorkers = 0
   order.status = "interrupted"
+  const numbers: Record<string, number> = { regionId: order.targetRegionId, returned, lost, workers: returned + lost }
+  if (order.amount) numbers.amount = order.amount
   const outcome = withSummary({
     orderId: order.id,
     nationId: order.nationId,
-    type: "develop",
+    type: order.type,
     success: false,
     interrupted: true,
-    numbers: { regionId: order.targetRegionId, returned, lost, workers: returned + lost },
+    numbers,
     names: { target: region?.name ?? `region ${order.targetRegionId}`, focus: order.focus ?? "work" },
   })
-  record(world, outcome, "public")
+  record(world, outcome, order.type === "develop" ? "public" : order.nationId)
   return outcome
 }
 
@@ -418,6 +682,7 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
     defenderMorale: target.morale,
     terrain: target.terrain,
     weather: target.condition,
+    defense: target.defense ?? 0,
   })
   target.soldiers = Math.max(0, target.soldiers - calc.defenderLosses)
   let loot = 0

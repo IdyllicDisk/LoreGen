@@ -2,9 +2,12 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance"
+export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "mine" | "train" | "expand" | "bolster"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
+
+/** Building materials. Mine produces them; train, expand and bolster spend them. */
+export type Material = "timber" | "ore" | "stone"
 
 export type ConflictKind = "war" | "skirmish" | "bandits" | "riot"
 
@@ -30,6 +33,10 @@ export interface Region {
   training: number
   health: number
   morale: number
+  /** Fortification, 0 to 100. Raised by bolster; strengthens defenders in battle. */
+  defense: number
+  /** Most workers plus soldiers the region supports, up to 100. Raised by expand; growth stops here. */
+  popMax: number
   ownerId: string | null
   neighbors: number[]
 }
@@ -46,6 +53,7 @@ export interface Nation {
   wealth: number
   skill: number
   isBot: boolean
+  max_regions?: number
   alliances: Alliance[]
 }
 
@@ -67,6 +75,8 @@ export interface GameOrder {
   startedTick: number
   duration: number
   resolvesAtTick: number
+  /** Materials committed up front by train, expand and bolster. */
+  amount?: number
 }
 
 export interface Conflict {
@@ -123,6 +133,8 @@ export interface OrderDraft {
   focus?: DevelopFocus
   allyNationId?: string
   unit?: "workers" | "soldiers"
+  /** Materials to spend: ore for train, timber for expand, stone for bolster. */
+  amount?: number
 }
 
 export const SLOT_CAP = 6

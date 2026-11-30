@@ -32,6 +32,7 @@
       <section id="claim" class="card" hidden>
         <h2>Claim a homeland</h2>
         <p id="claim-note"></p>
+        <div id="claim-choice" class="choice"></div>
         <form id="claim-form" autocomplete="off">
           <label>Nation name
             <input id="claim-name" maxlength="24" required placeholder="3 to 24 characters">
@@ -39,7 +40,7 @@
           <label id="invite-label" hidden>Invite code
             <input id="claim-invite" type="password" maxlength="64">
           </label>
-          <button type="submit">Found nation</button>
+          <button type="submit" id="claim-submit">Found nation</button>
         </form>
         <p id="claim-msg" class="msg" role="status"></p>
         <p class="hint">You can watch the world without claiming a nation.</p>

@@ -190,6 +190,63 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
   }
 })
 
+test("a player founds their nation on the region they clicked", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const client = await Client.open(server.port)
+    await client.next("config")
+    client.send({ type: "hello" })
+    await client.next("hello")
+    const pick = server.world.regions.find((region) => region.ownerId === null && !(server.world.playerStarts ?? []).includes(region.id))!
+
+    client.send({ type: "claim", name: "Picky Realm", regionId: "7" })
+    assert.equal((await client.next("result")).ok, false, "region ids must be numbers")
+    const owned = server.world.regions.find((region) => region.ownerId !== null)!
+    client.send({ type: "claim", name: "Picky Realm", regionId: owned.id })
+    assert.equal((await client.next("result")).ok, false, "held regions cannot be claimed")
+
+    client.send({ type: "claim", name: "Picky Realm", regionId: pick.id })
+    await client.next("claimed")
+    const state = await client.next("state", (m) => m.info !== null)
+    assert.equal(state.info.ownRegions[0].id, pick.id)
+    assert.equal(state.homelandsOpen, 3)
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the new commands work over the wire", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const { client } = await join(server)
+    const state = await client.next("state", (m) => m.info !== null)
+    const home = state.info.ownRegions[0] as { id: number; name: string; defense: number; popMax: number; soldiers: number }
+    assert.equal(home.defense, 0)
+    assert.equal(home.popMax, 68)
+
+    client.send({ type: "command", text: `enlist 4 workers at ${home.name}` })
+    const enlisted = await client.next("result")
+    assert.equal(enlisted.ok, true, enlisted.message)
+    for (let i = 0; i < 2; i++) await server.tickNow()
+    client.send({ type: "order", draft: { type: "mine", targetRegionId: home.id, workers: 3, focus: "stone" } })
+    const mined = await client.next("result")
+    assert.equal(mined.ok, true, mined.message)
+
+    for (let i = 0; i < 4; i++) await server.tickNow()
+    const done = await client.next("state", (m) => m.info?.status.slotsUsed === 0 && m.tick === 6)
+    assert.equal(done.info.ownRegions[0].soldiers, home.soldiers + 4)
+    const log = done.log as { text: string }[]
+    assert.ok(log.some((entry) => entry.text.startsWith("Enlisted 4 workers")))
+    assert.ok(log.some((entry) => entry.text.startsWith("Mined")))
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
 test("the world, and each player's login, survive a restart", async () => {
   const t = await rig()
   try {

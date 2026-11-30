@@ -1,3 +1,4 @@
+import { POP_MAX_CAP, skillForRegions } from "./formulas.js"
 import { DEFAULT_REGION_COUNT, generateRegions } from "./mapgen.js"
 import { hashRandom } from "./rng.js"
 import type { Nation, Region, World } from "./types.js"
@@ -135,7 +136,10 @@ function foundBot(
     region.training = vary(training, "bott", id)
     region.health = 80
     region.morale = 70
+    fillPopMax(region)
   }
+  nation.max_regions = regionIds.length
+  nation.skill = skillForRegions(nation.max_regions)
   pushLog(world, {
     tick: world.tick,
     audience: "public",
@@ -143,7 +147,21 @@ function foundBot(
   })
 }
 
-export function claimNation(world: World, name: string): { ok: true; nation: Nation; region: Region } | { ok: false; message: string } {
+/** How many more players may found a nation. Each world allows as many players as it has homeland slots. */
+export function homelandsOpen(world: World): number {
+  const players = world.nations.filter((nation) => !nation.isBot).length
+  return Math.max(0, playerStartsOf(world).length - players)
+}
+
+/**
+ * Founds a player nation. With `regionId`, the player's chosen unclaimed region becomes the homeland;
+ * without it, the first free suggested homeland is used.
+ */
+export function claimNation(
+  world: World,
+  name: string,
+  regionId?: number,
+): { ok: true; nation: Nation; region: Region } | { ok: false; message: string } {
   const cleaned = name.trim()
   if (cleaned.length < 3 || cleaned.length > 24) {
     return { ok: false, message: "Nation names must be 3 to 24 characters." }
@@ -154,8 +172,22 @@ export function claimNation(world: World, name: string): { ok: true; nation: Nat
   if (world.nations.some((nation) => nation.name.toLowerCase() === cleaned.toLowerCase())) {
     return { ok: false, message: "That nation name is already taken." }
   }
-  const startId = playerStartsOf(world).find((id) => regionById(world, id).ownerId == null)
-  if (startId == null) return { ok: false, message: "Every homeland is already claimed." }
+  if (homelandsOpen(world) <= 0) return { ok: false, message: "Every homeland is already claimed." }
+  let startId: number | undefined
+  if (regionId !== undefined) {
+    const chosen = Number.isInteger(regionId) ? findRegion(world, regionId) : undefined
+    if (!chosen) return { ok: false, message: "Choose a region on the map for your homeland." }
+    if (chosen.ownerId != null) {
+      const owner = nationById(world, chosen.ownerId)?.name ?? "another nation"
+      return { ok: false, message: `${chosen.name} is already held by ${owner}. Choose an unclaimed region.` }
+    }
+    startId = chosen.id
+  } else {
+    startId =
+      playerStartsOf(world).find((id) => regionById(world, id).ownerId == null) ??
+      world.regions.find((region) => region.ownerId == null)?.id
+  }
+  if (startId == null) return { ok: false, message: "There is no unclaimed land left." }
   const nation = addNation(world, cleaned, false, 120, 1)
   const region = regionById(world, startId)
   region.ownerId = nation.id
@@ -165,6 +197,9 @@ export function claimNation(world: World, name: string): { ok: true; nation: Nat
   region.health = 84
   region.morale = 76
   region.condition = "clear"
+  fillPopMax(region)
+  nation.max_regions = 1
+  nation.skill = skillForRegions(nation.max_regions)
   pushLog(world, {
     tick: world.tick,
     audience: "public",
@@ -200,6 +235,20 @@ function slug(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
   return base || "nation"
+}
+
+/** A region's population max starts at the people living there when the world begins. */
+function fillPopMax(region: Region): void {
+  region.popMax = Math.min(POP_MAX_CAP, Math.max(1, region.workers + region.soldiers))
+}
+
+/** Fills in fields added after a world was saved, so older saves keep working. Safe to call on any world. */
+export function normalizeWorld(world: World): World {
+  for (const region of world.regions) {
+    if (typeof region.defense !== "number") region.defense = 0
+    if (typeof region.popMax !== "number") fillPopMax(region)
+  }
+  return world
 }
 
 export function regionById(world: World, id: number): Region {

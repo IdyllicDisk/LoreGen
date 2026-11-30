@@ -128,3 +128,9 @@ th { color: var(--muted); font-weight: 500; }
 
 ul#help { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
 summary { cursor: pointer; color: var(--muted); }
+
+.choice { margin: 6px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }
+.choice.set { border-style: solid; border-color: var(--accent); }
+.choice strong { color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+#map .region.home rect { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 8 4; }
