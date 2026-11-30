@@ -11,6 +11,7 @@ export const COMMAND_HELP: readonly string[] = [
   "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
+  "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "ally <nation>",
 ]
 
@@ -74,6 +75,23 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     if (!other.ok) return other
     if (other.id === nationId) return fail("You cannot ally with yourself.")
     return { ok: true, draft: { type: "alliance", targetRegionId: -1, allyNationId: other.id } }
+  }
+
+  // "trade 100 wealth for ore at <region>"; the region is optional. The amount is checked by the simulation.
+  m = /^trade (-?\d{1,9}(?:\.\d+)?)(?: wealth)? for (workers?|soldiers?|food|timber|ore|stone)(?: (?:at|in|to) (.+))?$/i.exec(input)
+  if (m) {
+    const word = m[2]!.toLowerCase()
+    const unit = word.startsWith("worker") ? "workers" : word.startsWith("soldier") ? "soldiers" : (word as Resource)
+    const draft: OrderDraft = { type: "trade", targetRegionId: -1, wealth: Number(m[1]), unit }
+    if (m[3]) {
+      const region = regionRef(world, m[3])
+      if (!region.ok) return region
+      draft.targetRegionId = region.id
+    }
+    return { ok: true, draft }
+  }
+  if (/^trade\b/i.test(input)) {
+    return fail("Say how much wealth and what to buy, e.g. trade 100 wealth for ore at <region>. 10 wealth buys 1.")
   }
 
   m = /^enlist (\d{1,6})(?: workers?)? (?:at|in|from) (.+)$/i.exec(input)

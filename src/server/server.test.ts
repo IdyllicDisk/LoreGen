@@ -875,3 +875,44 @@ test("chat keeps working after the game has ended", async () => {
     await t.cleanup()
   }
 })
+
+test("trade works over the wire, refuses wealth that is not a multiple of 10 and ignores forged amounts", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const { client } = await join(server, "Merchant Realm")
+    const state = await client.next("state", (m) => m.info !== null)
+    const home = state.info.ownRegions[0] as { id: number; name: string }
+    const nation = server.world.nations.find((n) => n.name === "Merchant Realm")!
+    nation.wealth = 500
+
+    client.send({ type: "command", text: `trade 15 wealth for food at ${home.name}` })
+    const refused = await client.next("result")
+    assert.equal(refused.ok, false)
+    assert.match(refused.message, /multiple of 10/)
+    assert.equal(nation.wealth, 500)
+
+    client.send({ type: "order", draft: { type: "trade", targetRegionId: home.id, wealth: "100", unit: "food" } })
+    const forged = await client.next("result")
+    assert.equal(forged.ok, false, "a text amount is not a number")
+    assert.equal(nation.wealth, 500)
+
+    client.send({ type: "order", draft: { type: "trade", targetRegionId: home.id, wealth: 125, unit: "food" } })
+    assert.match((await client.next("result")).message, /multiple of 10/)
+
+    client.send({ type: "command", text: `trade 100 wealth for food at ${home.name}` })
+    const bought = await client.next("result")
+    assert.equal(bought.ok, true, bought.message)
+    const ordered = await client.next("state", (m) => m.info?.status.slotsUsed === 1)
+    assert.equal(ordered.info.status.wealth, 400)
+    assert.match(ordered.info.status.orders[0].text, /trade 100 wealth for 10 food/)
+
+    for (let i = 0; i < 3; i++) await server.tickNow()
+    const done = await client.next("state", (m) => m.tick === 3)
+    assert.equal(done.info.status.slotsUsed, 0)
+    assert.ok((done.log as { text: string }[]).some((entry) => /Bought 10 food for 100 wealth/.test(entry.text)))
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

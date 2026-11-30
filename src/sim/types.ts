@@ -2,7 +2,7 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "mine" | "train" | "expand" | "bolster"
+export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "mine" | "train" | "expand" | "bolster" | "trade"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 
@@ -102,7 +102,7 @@ export interface GameOrder {
   startedTick: number
   duration: number
   resolvesAtTick: number
-  /** Materials committed up front by train, expand and bolster, or the load of a move that carries a resource. */
+  /** Materials committed up front by train, expand and bolster, the load of a move that carries a resource, or the units a trade buys. */
   amount?: number
 }
 
@@ -166,6 +166,8 @@ export interface OrderDraft {
   unit?: "workers" | "soldiers" | Resource
   /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */
   amount?: number
+  /** Wealth a trade spends. Must be a multiple of 10: every 10 wealth buys 1 unit of `unit`. */
+  wealth?: number
 }
 
 export const SLOT_CAP = 6

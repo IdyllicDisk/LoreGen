@@ -6,6 +6,8 @@ import {
   MINE_TICKS,
   POP_MAX_CAP,
   RECRUIT_TRAINING,
+  TRADE_TICKS,
+  TRADE_WEALTH_PER_UNIT,
   TRAINING_CAP,
   allianceStrengthValue,
   battleOutcome,
@@ -98,6 +100,9 @@ export function reservedHeadcount(world: World): Map<number, number> {
       const travelling = order.lockedWorkers + order.lockedSoldiers
       add(order.targetRegionId, travelling)
       add(order.fromRegionId, travelling)
+    } else if (order.type === "trade" && (order.unit === "workers" || order.unit === "soldiers")) {
+      // Bought people are on their way: keep their room free.
+      add(order.targetRegionId, order.amount ?? 0)
     }
   }
   return reserved
@@ -133,6 +138,7 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (draft.type === "move") return acceptMove(world, nation, draft, used, limit)
   if (draft.type === "attack") return acceptAttack(world, nation, draft, used, limit)
   if (draft.type === "enlist") return acceptEnlist(world, nation, draft, used, limit)
+  if (draft.type === "trade") return acceptTrade(world, nation, draft, used, limit)
   if (draft.type === "mine") return acceptMine(world, nation, draft, used, limit)
   if (draft.type === "train" || draft.type === "expand" || draft.type === "bolster") {
     return acceptImprove(world, nation, draft, used, limit, draft.type)
@@ -336,6 +342,62 @@ function acceptEnlist(world: World, nation: Nation, draft: OrderDraft, used: num
   return { ok: true, order, message }
 }
 
+function acceptTrade(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const unit = draft.unit
+  const people = unit === "workers" || unit === "soldiers"
+  if (!people && !isResource(unit)) {
+    return { ok: false, message: "Trade requires something to buy: workers, soldiers, food, timber, ore or stone." }
+  }
+  const wealth = draft.wealth
+  if (wealth == null || !Number.isFinite(wealth)) return { ok: false, message: "Trade requires an amount of wealth to spend." }
+  if (!Number.isInteger(wealth) || wealth % TRADE_WEALTH_PER_UNIT !== 0) {
+    return { ok: false, message: `Trade wealth must be a multiple of ${TRADE_WEALTH_PER_UNIT}, because ${TRADE_WEALTH_PER_UNIT} wealth buys 1 unit. ${wealth} is not.` }
+  }
+  if (wealth < TRADE_WEALTH_PER_UNIT) return { ok: false, message: `Trade requires at least ${TRADE_WEALTH_PER_UNIT} wealth.` }
+  if (nation.wealth < wealth) return { ok: false, message: `You have ${nation.wealth} wealth, not ${wealth}.` }
+
+  // Goods go to the region named, or else to the nation's first region.
+  const regionId = draft.targetRegionId >= 0 ? draft.targetRegionId : world.regions.find((region) => region.ownerId === nation.id)?.id
+  if (regionId == null) return { ok: false, message: "You hold no region to receive the goods." }
+  const found = ownRegion(world, nation, regionId)
+  if (!found.ok) return found
+  const region = found.region
+
+  const units = wealth / TRADE_WEALTH_PER_UNIT
+  if (people) {
+    const room = region.popMax - (region.workers + region.soldiers + (reservedHeadcount(world).get(region.id) ?? 0))
+    if (units > room) {
+      return {
+        ok: false,
+        message:
+          room > 0
+            ? `${region.name} has room for only ${room} more people (population max ${region.popMax}), so at most ${room * TRADE_WEALTH_PER_UNIT} wealth.`
+            : `${region.name} is full (population max ${region.popMax}).`,
+      }
+    }
+  }
+  nation.wealth -= wealth
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "trade",
+    targetRegionId: region.id,
+    fromRegionId: null,
+    allyNationId: null,
+    focus: null,
+    unit,
+    lockedWorkers: 0,
+    lockedSoldiers: 0,
+    training: 0,
+    health: 0,
+    morale: 0,
+    duration: TRADE_TICKS,
+    amount: units,
+  })
+  const message = `Order accepted. Trade ${wealth} wealth for ${units} ${unit} delivered to ${region.name} (region ${region.id}). Wealth now ${nation.wealth}. Duration ${TRADE_TICKS} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
 function acceptMine(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const material = draft.focus
   if (material !== "timber" && material !== "ore" && material !== "stone") {
@@ -472,6 +534,9 @@ export function interruptBrokenOrders(world: World): Outcome[] {
       const riot = conflictIntensity(world, region.id, "riot")
       if (riot >= 60) outcomes.push(finishWorkInterrupt(world, order, 0.5))
       else if (order.lockedWorkers <= 0) outcomes.push(finishWorkInterrupt(world, order, 0))
+    } else if (order.type === "trade") {
+      const dest = findRegion(world, order.targetRegionId)
+      if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishTradeInterrupt(world, order))
     } else if (order.type === "move") {
       const dest = findRegion(world, order.targetRegionId)
       if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishMoveInterrupt(world, order))
@@ -496,6 +561,7 @@ export function resolveDueOrders(world: World): Outcome[] {
     else if (order.type === "move") outcomes.push(resolveMove(world, order))
     else if (order.type === "alliance") outcomes.push(finishAlliance(world, order, true))
     else if (order.type === "enlist") outcomes.push(resolveEnlist(world, order))
+    else if (order.type === "trade") outcomes.push(resolveTrade(world, order))
     else if (order.type === "mine") outcomes.push(resolveMine(world, order))
     else if (order.type === "train" || order.type === "expand" || order.type === "bolster") outcomes.push(resolveImprove(world, order, order.type))
     else outcomes.push(resolveDevelop(world, order))
@@ -568,6 +634,63 @@ function resolveEnlist(world: World, order: GameOrder): Outcome {
     interrupted: false,
     numbers: { regionId: region.id, recruits, soldiers: region.soldiers, training: region.training },
     names: { target: region.name },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+function resolveTrade(world: World, order: GameOrder): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  if (!region || region.ownerId !== order.nationId) return finishTradeInterrupt(world, order)
+  const nation = nationById(world, order.nationId)
+  const unit = order.unit
+  const bought = order.amount ?? 0
+  // Settle first, so this order's own reservation no longer counts against the room it is about to fill.
+  order.status = "resolved"
+  let delivered = bought
+  if (unit === "workers" || unit === "soldiers") {
+    const room = region.popMax - (region.workers + region.soldiers + (reservedHeadcount(world).get(region.id) ?? 0))
+    delivered = Math.max(0, Math.min(bought, room))
+    if (unit === "workers") region.workers += delivered
+    else {
+      region.training = trainingAfterEnlist(region.soldiers, region.training, delivered)
+      region.soldiers += delivered
+    }
+  } else if (isResource(unit)) {
+    region.resources[unit] += bought
+  }
+  // Anything that could not be delivered is paid back.
+  const refunded = (bought - delivered) * TRADE_WEALTH_PER_UNIT
+  if (nation) nation.wealth += refunded
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "trade",
+    success: true,
+    interrupted: false,
+    numbers: { regionId: region.id, units: delivered, wealth: delivered * TRADE_WEALTH_PER_UNIT, refunded },
+    names: { target: region.name, focus: unit ?? "goods" },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+/** The region is gone before the goods arrive: the whole price comes back. */
+function finishTradeInterrupt(world: World, order: GameOrder): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  const nation = nationById(world, order.nationId)
+  const bought = order.amount ?? 0
+  const refunded = bought * TRADE_WEALTH_PER_UNIT
+  if (nation) nation.wealth += refunded
+  order.status = "interrupted"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "trade",
+    success: false,
+    interrupted: true,
+    numbers: { regionId: order.targetRegionId, units: bought, refunded },
+    names: { target: region?.name ?? `region ${order.targetRegionId}`, focus: order.unit ?? "goods" },
   })
   record(world, outcome, order.nationId)
   return outcome

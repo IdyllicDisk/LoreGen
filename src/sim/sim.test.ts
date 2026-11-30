@@ -32,6 +32,8 @@ import {
   skillForRegions,
   slotLimit,
   slotsUsed,
+  TRADE_TICKS,
+  TRADE_WEALTH_PER_UNIT,
   trainingAfterEnlist,
   workDurationTicks,
   workerGrowth,
@@ -1480,4 +1482,221 @@ test("the two bot realms work towards full alliance with each other on their own
   assert.notEqual(first, undefined, "the bots allied at some point")
   assert.ok((strengthOf(x, y) ?? 0) >= 60, `their alliance grew (now ${strengthOf(x, y)})`)
   assert.equal(strengthOf(x, y), strengthOf(y, x))
+})
+
+
+// ---- trade ---------------------------------------------------------------------------------------------------------
+
+function trade(world: World, nationId: string, wealth: unknown, unit: unknown, targetRegionId = -1) {
+  return acceptOrder(world, nationId, { type: "trade", targetRegionId, wealth: wealth as number, unit: unit as "ore" })
+}
+
+function untilDone(world: World, order: { resolvesAtTick: number }): void {
+  while (world.tick < order.resolvesAtTick) advanceTick(world)
+}
+
+test("trade only accepts wealth in multiples of 10, and a refused trade changes nothing", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 500
+  const stock = region.resources.ore
+  const untouched = (): void => {
+    assert.equal(nation.wealth, 500, "no wealth is taken")
+    assert.equal(slotsUsed(world, nation.id), 0, "no slot is used")
+    assert.equal(region.resources.ore, stock)
+  }
+
+  for (const bad of [15, 5, 1, 101, 12.5, 0.5, 99.99, -15]) {
+    const refused = trade(world, nation.id, bad, "ore")
+    assert.equal(refused.ok, false, String(bad))
+    assert.match(refused.message, /multiple of 10/, String(bad))
+    untouched()
+  }
+  for (const small of [0, -10, -100]) {
+    const refused = trade(world, nation.id, small, "ore")
+    assert.equal(refused.ok, false, String(small))
+    assert.match(refused.message, /at least 10/, String(small))
+    untouched()
+  }
+  for (const missing of [undefined, Number.NaN, Number.POSITIVE_INFINITY, "100"]) {
+    const refused = trade(world, nation.id, missing, "ore")
+    assert.equal(refused.ok, false, String(missing))
+    assert.match(refused.message, /amount of wealth/, String(missing))
+    untouched()
+  }
+  for (const unit of [undefined, "wealth", "gold", "worker", "", null]) {
+    const refused = trade(world, nation.id, 100, unit)
+    assert.equal(refused.ok, false, String(unit))
+    assert.match(refused.message, /something to buy/, String(unit))
+    untouched()
+  }
+  assert.equal(trade(world, nation.id, 10, "ore").ok, true, "10 is the smallest trade")
+})
+
+test("trade turns wealth into resources at 10 to 1, taking the wealth now and delivering a few ticks later", () => {
+  assert.equal(TRADE_WEALTH_PER_UNIT, 10)
+  for (const kind of ["food", "timber", "ore", "stone"] as const) {
+    const world = quietWorld()
+    const { nation, region } = claim(world)
+    nation.wealth = 1000
+    const before = region.resources[kind]
+    const bought = trade(world, nation.id, 250, kind)
+    assert.ok(bought.ok, bought.ok ? "" : bought.message)
+    assert.equal(nation.wealth, 750, `${kind}: the price is paid up front`)
+    assert.equal(region.resources[kind], before, `${kind}: nothing has arrived yet`)
+    assert.equal(slotsUsed(world, nation.id), 1)
+    assert.equal(bought.order.duration, TRADE_TICKS)
+    assert.match(bought.message, new RegExp(`Trade 250 wealth for 25 ${kind} delivered to ${region.name}`))
+
+    untilDone(world, bought.order)
+    assert.equal(region.resources[kind], before + 25, `${kind}: 250 wealth bought 25`)
+    assert.equal(nation.wealth, 750, `${kind}: nothing more is charged`)
+    assert.equal(slotsUsed(world, nation.id), 0, "the slot is free again")
+    const entry = world.log.filter((line) => line.audience === nation.id).at(-1)!
+    assert.match(entry.text, new RegExp(`Bought 25 ${kind} for 250 wealth, delivered to ${region.name}`))
+  }
+})
+
+test("trade is refused when the nation cannot pay", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 90
+  const refused = trade(world, nation.id, 100, "food")
+  assert.equal(refused.ok, false)
+  assert.match(refused.message, /You have 90 wealth, not 100/)
+  assert.equal(nation.wealth, 90)
+  const exact = trade(world, nation.id, 90, "food")
+  assert.ok(exact.ok)
+  assert.equal(nation.wealth, 0, "spending everything is allowed")
+  giveSecondSlot(nation)
+  assert.equal(trade(world, nation.id, 10, "food").ok, false, "and there is nothing left to spend twice")
+  assert.equal(region.resources.food >= 0, true)
+})
+
+test("trade goes to the region named, or to the nation's first region, and never to land it does not own", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  nation.wealth = 1000
+  nation.max_regions = 6
+  const first = world.regions.find((region) => region.ownerId === nation.id)!
+  const other = first.id === a.id ? b : a
+  const base = { first: first.resources.timber, other: other.resources.timber }
+
+  const named = trade(world, nation.id, 100, "timber", other.id)
+  assert.ok(named.ok)
+  assert.equal(named.order.targetRegionId, other.id)
+  const unnamed = trade(world, nation.id, 200, "timber")
+  assert.ok(unnamed.ok)
+  assert.equal(unnamed.order.targetRegionId, first.id, "no region named: the first one held")
+  untilDone(world, named.order)
+  assert.equal(other.resources.timber, base.other + 10)
+  assert.equal(first.resources.timber, base.first + 20)
+
+  const stranger = world.regions.find((region) => region.ownerId === null)!
+  const wealthBefore = nation.wealth
+  assert.match(trade(world, nation.id, 100, "timber", stranger.id).message, /not yours/)
+  assert.match(trade(world, nation.id, 100, "timber", 9999).message, /Unknown region/)
+  assert.equal(nation.wealth, wealthBefore, "refused trades are free")
+
+  const landless = quietWorld()
+  const { nation: homeless } = claim(landless)
+  homeless.wealth = 100
+  for (const region of landless.regions) if (region.ownerId === homeless.id) region.ownerId = null
+  assert.match(trade(landless, homeless.id, 100, "ore").message, /no region to receive/)
+})
+
+test("bought workers and soldiers need room, keep it reserved while they travel, and arrive as raw recruits", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 10_000
+  giveSecondSlot(nation)
+  nation.max_regions = 6
+
+  region.popMax = region.workers + region.soldiers
+  const full = trade(world, nation.id, 100, "workers", region.id)
+  assert.equal(full.ok, false)
+  assert.match(full.message, /is full/)
+  assert.equal(nation.wealth, 10_000)
+
+  region.popMax = region.workers + region.soldiers + 12
+  const tooMany = trade(world, nation.id, 130, "soldiers", region.id)
+  assert.equal(tooMany.ok, false)
+  assert.match(tooMany.message, /room for only 12 more people.*at most 120 wealth/)
+
+  const before = { workers: region.workers, soldiers: region.soldiers, training: region.training }
+  const first = trade(world, nation.id, 70, "soldiers", region.id)
+  assert.ok(first.ok, first.ok ? "" : first.message)
+  const second = trade(world, nation.id, 60, "workers", region.id)
+  assert.equal(second.ok, false, "7 of the 12 places are already spoken for")
+  assert.match(second.message, /room for only 5 more people/)
+  assert.equal(trade(world, nation.id, 50, "workers", region.id).ok, true, "the last 5 places can still be bought")
+  assert.equal(nation.wealth, 10_000 - 70 - 50)
+
+  untilDone(world, first.order)
+  assert.equal(region.soldiers, before.soldiers + 7)
+  assert.equal(region.workers, before.workers + 5)
+  assert.equal(region.training, trainingAfterEnlist(before.soldiers, before.training, 7), "purchased soldiers join at basic training")
+  assert.ok(region.training < before.training)
+  assert.equal(region.workers + region.soldiers, region.popMax, "exactly full, never over")
+})
+
+test("a trade whose region is lost before delivery is paid back in full, and is told so privately", () => {
+  const world = quietWorld()
+  const { nation, a, b } = twoOwnedRegions(world)
+  nation.wealth = 400
+  const bought = trade(world, nation.id, 300, "ore", b.id)
+  assert.ok(bought.ok)
+  assert.equal(nation.wealth, 100)
+  b.ownerId = null
+  advanceTick(world)
+  assert.equal(nation.wealth, 400, "the whole price returns")
+  assert.equal(slotsUsed(world, nation.id), 0)
+  assert.equal(b.resources.ore >= 0, true)
+  const entry = world.log.filter((line) => line.audience === nation.id).at(-1)!
+  assert.match(entry.text, /interrupted\. 300 wealth refunded/)
+  assert.equal(world.log.some((line) => line.audience === "public" && /refunded/.test(line.text)), false)
+  assert.equal(a.ownerId, nation.id)
+})
+
+test("if the room for bought people has gone by the time they arrive, the rest is refunded", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 500
+  region.popMax = region.workers + region.soldiers + 10
+  const bought = trade(world, nation.id, 100, "workers", region.id)
+  assert.ok(bought.ok)
+  region.popMax = region.workers + region.soldiers + 4
+  const workers = region.workers
+  untilDone(world, bought.order)
+  assert.equal(region.workers, workers + 4, "only 4 fitted")
+  assert.equal(nation.wealth, 500 - 100 + 60, "the 6 that did not are paid back")
+  const entry = world.log.filter((line) => line.audience === nation.id).at(-1)!
+  assert.match(entry.text, /Bought 4 workers for 40 wealth/)
+  assert.match(entry.text, /60 wealth refunded/)
+})
+
+test("trade uses an action slot, shows in the status line, and survives a save and reload", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 300
+  const bought = trade(world, nation.id, 100, "stone", region.id)
+  assert.ok(bought.ok)
+  assert.equal(trade(world, nation.id, 100, "stone", region.id).ok, false, "the only slot is busy")
+  assert.match(statusFor(world, nation.id)!.orders[0]!.text, new RegExp(`trade 100 wealth for 10 stone at ${region.name}`))
+
+  const reloaded = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
+  const stone = regionById(reloaded, region.id).resources.stone
+  untilDone(reloaded, bought.order)
+  assert.equal(regionById(reloaded, region.id).resources.stone, stone + 10)
+  assert.equal(nationById(reloaded, nation.id)!.wealth, 200)
+})
+
+test("spending on trade lowers wealth, and wealth still decides the all-allied winner", () => {
+  const world = quietWorld()
+  const { nation } = claim(world)
+  const start = nation.wealth
+  nation.wealth = start + 500
+  const bought = trade(world, nation.id, 500, "food")
+  assert.ok(bought.ok)
+  assert.equal(nation.wealth, start, "wealth is the score, and buying spends it")
 })

@@ -1,4 +1,4 @@
-import { slotLimit, strengthAfterDecline } from "./formulas.js"
+import { TRADE_WEALTH_PER_UNIT, slotLimit, strengthAfterDecline } from "./formulas.js"
 import { nationById } from "./map.js"
 import { nationSize, slotsUsed, strengthIfAccepted } from "./orders.js"
 import { isResource } from "./types.js"
@@ -258,6 +258,7 @@ function orderLine(
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
   if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
   if (type === "enlist") return `enlist ${workers} workers at ${target}`
+  if (type === "trade") return `trade ${(amount ?? 0) * TRADE_WEALTH_PER_UNIT} wealth for ${amount ?? 0} ${unit} at ${target}`
   if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
   if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`
   if (type === "move") return `move ${isResource(unit) ? amount ?? 0 : unit === "workers" ? workers : soldiers} ${unit} to ${target}`

@@ -126,6 +126,7 @@ const HELP = [
   "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
+  "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "ally <nation>",
 ]
 
@@ -618,6 +619,7 @@ function renderSelected(current: StateMsg): void {
     quick("Expand", `expand ${region.name} with 10 timber and 5 workers`)
     quick("Bolster", `bolster ${region.name} with 10 stone and 5 workers`)
     quick("Move from here", `move 5 workers from ${region.name} to `)
+    quick("Trade", `trade 100 wealth for food at ${region.name}`)
   } else {
     quick("Attack", `attack ${region.name} with 10 soldiers`)
     if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName}`)

@@ -26,6 +26,8 @@ export {
   RECRUIT_TRAINING,
   MINE_TICKS,
   MINE_RATE,
+  TRADE_TICKS,
+  TRADE_WEALTH_PER_UNIT,
 } from "./formulas.js"
 export { ALLIANCE_ACCEPT_BONUS, ALLIANCE_COOLDOWN_TICKS, ALLIANCE_DECLINE_PENALTY, ALLIANCE_REQUEST_TTL_TICKS } from "./formulas.js"
 export { slotLimit, skillForRegions, battleOutcome, allianceStrengthValue, developDurationTicks, farmQuality, farmYieldAmount, movementCost, travelDuration } from "./formulas.js"

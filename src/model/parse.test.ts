@@ -113,3 +113,41 @@ test("bad input gets a helpful refusal, not an exception", () => {
   }
   assert.equal(parseCommand(42 as unknown as string, world, nationId).ok, false)
 })
+
+test("trade commands name the wealth, the goods and, optionally, the region", () => {
+  const { world, nationId, home, a } = setup()
+  assert.deepEqual(parseCommand(`trade 100 wealth for ore at ${a.name}`, world, nationId), {
+    ok: true,
+    draft: { type: "trade", targetRegionId: a.id, wealth: 100, unit: "ore" },
+  })
+  assert.deepEqual(parseCommand(`Trade 50 for FOOD`, world, nationId), {
+    ok: true,
+    draft: { type: "trade", targetRegionId: -1, wealth: 50, unit: "food" },
+  })
+  assert.deepEqual(parseCommand(`trade 70 wealth for soldier in region ${home.id}`, world, nationId), {
+    ok: true,
+    draft: { type: "trade", targetRegionId: home.id, wealth: 70, unit: "soldiers" },
+  })
+  assert.deepEqual(parseCommand(`trade 20 wealth for workers to ${home.name}`, world, nationId), {
+    ok: true,
+    draft: { type: "trade", targetRegionId: home.id, wealth: 20, unit: "workers" },
+  })
+})
+
+test("trade amounts that are not multiples of 10 reach the simulation unchanged, so it can refuse them", () => {
+  const { world, nationId } = setup()
+  for (const text of ["15", "12.5", "-10", "0", "1"]) {
+    const parsed = parseCommand(`trade ${text} wealth for ore`, world, nationId)
+    assert.ok(parsed.ok, text)
+    if (parsed.ok) assert.equal(parsed.draft.wealth, Number(text))
+  }
+})
+
+test("a trade command that makes no sense says what it needs", () => {
+  const { world, nationId } = setup()
+  assert.match((parseCommand("trade ore", world, nationId) as { message: string }).message, /how much wealth and what to buy/)
+  assert.match((parseCommand("trade 100 wealth for gold", world, nationId) as { message: string }).message, /how much wealth and what to buy/)
+  assert.match((parseCommand("trade", world, nationId) as { message: string }).message, /how much wealth and what to buy/)
+  assert.match((parseCommand("trade 100 wealth for ore at Nowhereville", world, nationId) as { message: string }).message, /do not know a region/)
+  assert.match((parseCommand("trade 100 wealth for ore at region 9999", world, nationId) as { message: string }).message, /no region 9999/)
+})

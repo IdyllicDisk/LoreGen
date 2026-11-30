@@ -62,7 +62,7 @@ const ADMIN_FAIL_LIMIT = 5
 const ADMIN_FAIL_WINDOW_MS = 10 * 60_000
 const MAX_TIMER_MS = 2_147_000_000
 const FOCI = ["farm", "timber", "ore", "stone"] as const
-const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "mine", "train", "expand", "bolster"] as const
+const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "mine", "train", "expand", "bolster", "trade"] as const
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -361,6 +361,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (amount !== undefined) draft.amount = amount
     const from = finite(d.fromRegionId)
     if (from !== undefined) draft.fromRegionId = from
+    const wealth = finite(d.wealth)
+    if (wealth !== undefined) draft.wealth = wealth
     const workers = finite(d.workers)
     if (workers !== undefined) draft.workers = workers
     const soldiers = finite(d.soldiers)

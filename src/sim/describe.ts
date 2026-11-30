@@ -34,6 +34,14 @@ export function describeOutcome(input: {
     if (input.type === "expand") return `Expanded ${target} (region ${n.regionId}) with ${n.amount} timber. Population max ${n.before} to ${n.after}.`
     return `Bolstered ${target} (region ${n.regionId}) with ${n.amount} stone. Defense ${n.before} to ${n.after}.`
   }
+  if (input.type === "trade") {
+    const goods = input.names.focus ?? "goods"
+    if (input.interrupted) {
+      return `Trade for ${goods} at ${target} (region ${n.regionId}) interrupted. ${n.refunded} wealth refunded.`
+    }
+    const short = n.refunded > 0 ? ` ${n.refunded} wealth refunded because the region had no more room.` : ""
+    return `Bought ${n.units} ${goods} for ${n.wealth} wealth, delivered to ${target} (region ${n.regionId}).${short}`
+  }
   if (input.type === "move") {
     const from = input.names.from ?? "origin"
     if (input.interrupted) {
