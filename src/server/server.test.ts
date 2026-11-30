@@ -124,7 +124,7 @@ test("serves the health check, the map and static files, and refuses anything sn
     assert.equal(((await health.json()) as { ok: boolean }).ok, true)
 
     const map = (await (await fetch(`${root}/api/map`)).json()) as { regions: unknown[] }
-    assert.equal(map.regions.length, 20)
+    assert.equal(map.regions.length, 40)
 
     const page = await fetch(`${root}/`)
     assert.equal(page.status, 200)
@@ -153,7 +153,7 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     assert.equal(first.info, null)
     assert.equal(first.homelandsOpen, 4)
 
-    spectator.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
+    spectator.send({ type: "command", text: "develop farm at region 1 with 10 workers" })
     assert.equal((await spectator.next("result")).ok, false, "orders need a nation")
 
     const { client } = await join(server)
@@ -161,7 +161,8 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     assert.equal(claimedState.info.status.name, "Test Realm")
     assert.equal((await spectator.next("state", (m) => m.homelandsOpen === 3)).homelandsOpen, 3)
 
-    client.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
+    const home = claimedState.info.ownRegions[0] as { id: number; name: string }
+    client.send({ type: "command", text: `develop farm at ${home.name} with 10 workers` })
     const result = await client.next("result")
     assert.equal(result.ok, true, result.message)
     const ordered = await client.next("state", (m) => m.info?.status.slotsUsed === 1)
@@ -177,7 +178,7 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     assert.equal(watching.info, null)
     assert.ok(!(watching.log as { text: string }[]).some((entry) => entry.text.startsWith("Order accepted")))
 
-    client.send({ type: "order", draft: { type: "develop", targetRegionId: 15, workers: 5, focus: "farm" } })
+    client.send({ type: "order", draft: { type: "develop", targetRegionId: home.id, workers: 5, focus: "farm" } })
     assert.equal((await client.next("result")).ok, true)
     client.send({ type: "claim", name: "Second Try" })
     assert.equal((await client.next("result")).ok, false, "one nation per player")
@@ -299,8 +300,9 @@ test("a narrator adds faithful flavour text to the log and bad narration is drop
       },
     })
     const { client } = await join(server)
-    client.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
-    await client.next("result")
+    const homeName = server.world.regions.find((region) => region.ownerId === "test-realm")!.name
+    client.send({ type: "command", text: `develop farm at ${homeName} with 10 workers` })
+    assert.equal((await client.next("result")).ok, true)
     for (let i = 0; i < 12; i++) await server.tickNow()
     const narrated = server.world.log.filter((entry) => entry.narration)
     assert.ok(calls >= 1)

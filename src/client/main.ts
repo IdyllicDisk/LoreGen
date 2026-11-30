@@ -81,6 +81,9 @@ type ServerMsg =
   | { type: "error"; message: string }
 
 const SVG_NS = "http://www.w3.org/2000/svg"
+const NODE_W = 104
+const NODE_H = 60
+const MAP_PAD = 70
 const TOKEN_KEY = "loregen.token"
 const HELP = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers",
@@ -132,11 +135,19 @@ let state: StateMsg | null = null
 let inviteRequired = false
 let selectedId: number | null = null
 let clockOffset = 0
+let zoom: "fit" | number = "fit"
+let view = { x: 0, y: 0, w: 800, h: 540 }
+let centred = false
 
 const els = {
   conn: $("conn"),
   clock: $("clock"),
   map: document.getElementById("map") as unknown as SVGSVGElement,
+  mapScroll: $("map-scroll"),
+  zoomIn: $("zoom-in"),
+  zoomOut: $("zoom-out"),
+  zoomFit: $("zoom-fit"),
+  zoomHome: $("zoom-home"),
   selected: $("selected"),
   claim: $("claim"),
   claimNote: $("claim-note"),
@@ -237,10 +248,49 @@ function render(): void {
   renderClock()
 }
 
+function scaleNow(): number {
+  if (typeof zoom === "number") return zoom
+  return Math.min(1, Math.max(0.6, (els.mapScroll.clientWidth || 700) / view.w))
+}
+
+function sizeMap(): void {
+  const scale = scaleNow()
+  els.map.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`)
+  els.map.setAttribute("width", String(Math.round(view.w * scale)))
+  els.map.setAttribute("height", String(Math.round(view.h * scale)))
+}
+
+/** Changes zoom while keeping whatever is at the middle of the window in the middle. */
+function setZoom(next: "fit" | number): void {
+  const box = els.mapScroll
+  const before = scaleNow()
+  const centreX = (box.scrollLeft + box.clientWidth / 2) / before + view.x
+  const centreY = (box.scrollTop + box.clientHeight / 2) / before + view.y
+  zoom = typeof next === "number" ? Math.min(2.5, Math.max(0.3, next)) : next
+  sizeMap()
+  const after = scaleNow()
+  box.scrollLeft = (centreX - view.x) * after - box.clientWidth / 2
+  box.scrollTop = (centreY - view.y) * after - box.clientHeight / 2
+}
+
+function centreOn(region: { x: number; y: number }): void {
+  const scale = scaleNow()
+  els.mapScroll.scrollLeft = (region.x - view.x) * scale - els.mapScroll.clientWidth / 2
+  els.mapScroll.scrollTop = (region.y - view.y) * scale - els.mapScroll.clientHeight / 2
+}
+
 function renderMap(current: StateMsg): void {
   const regions = current.map.regions
   const byId = new Map(regions.map((region) => [region.id, region]))
   const mine = new Set(current.info?.ownRegions.map((region) => region.id) ?? [])
+  if (regions.length) {
+    const minX = Math.min(...regions.map((region) => region.x)) - MAP_PAD
+    const minY = Math.min(...regions.map((region) => region.y)) - MAP_PAD
+    const maxX = Math.max(...regions.map((region) => region.x)) + MAP_PAD
+    const maxY = Math.max(...regions.map((region) => region.y)) + MAP_PAD
+    view = { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
+  }
+  sizeMap()
   els.map.replaceChildren()
   for (const region of regions) {
     for (const other of region.neighbors) {
@@ -257,10 +307,10 @@ function renderMap(current: StateMsg): void {
     const group = s(
       "g",
       { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}` },
-      s("rect", { x: region.x - 62, y: region.y - 38, width: 124, height: 76, rx: 10, fill: region.color ?? "#d9ceb2" }),
-      s("text", { class: "rname", x: region.x, y: region.y - 6, "text-anchor": "middle", fill: ink }, region.name),
-      s("text", { class: "rsub", x: region.x, y: region.y + 12, "text-anchor": "middle", fill: ink }, `${region.terrain} · #${region.id}`),
-      s("text", { class: "rsub", x: region.x, y: region.y + 27, "text-anchor": "middle", fill: ink }, region.ownerName ?? "unclaimed"),
+      s("rect", { x: region.x - NODE_W / 2, y: region.y - NODE_H / 2, width: NODE_W, height: NODE_H, rx: 9, fill: region.color ?? "#d9ceb2" }),
+      s("text", { class: "rname", x: region.x, y: region.y - 8, "text-anchor": "middle", fill: ink }, region.name),
+      s("text", { class: "rsub", x: region.x, y: region.y + 7, "text-anchor": "middle", fill: ink }, `${region.terrain} · #${region.id}`),
+      s("text", { class: "rsub", x: region.x, y: region.y + 21, "text-anchor": "middle", fill: ink }, region.ownerName ?? "unclaimed"),
     )
     const choose = (): void => {
       selectedId = region.id
@@ -274,6 +324,15 @@ function renderMap(current: StateMsg): void {
       }
     })
     els.map.append(group)
+  }
+
+  // Start by showing the player's own land, or the middle of the map for spectators.
+  const home = current.info?.ownRegions[0]
+  els.zoomHome.hidden = !home
+  if (!centred) {
+    centred = true
+    const target = home ? byId.get(home.id) : undefined
+    centreOn(target ?? { x: view.x + view.w / 2, y: view.y + view.h / 2 })
   }
 }
 
@@ -349,6 +408,7 @@ function renderPanel(current: StateMsg): void {
       ? [h("p", {}, "In progress:"), h("ul", {}, ...status.orders.map((order) => h("li", {}, `${order.text}, done at tick ${order.resolvesAtTick}`)))]
       : [h("p", { class: "hint" }, "No orders in progress.")]),
   )
+  els.cmd.placeholder = `develop farm at ${info.ownRegions[0]?.name ?? "Region"} with 10 workers`
   if (els.help.childElementCount === 0) els.help.append(...HELP.map((line) => h("li", {}, line)))
   els.own.replaceChildren(table(info.ownRegions, false))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
@@ -416,6 +476,60 @@ els.cmdForm.addEventListener("submit", (event) => {
   els.cmdMsg.textContent = ""
   send({ type: "command", text })
 })
+
+els.zoomIn.addEventListener("click", () => setZoom(scaleNow() * 1.25))
+els.zoomOut.addEventListener("click", () => setZoom(scaleNow() / 1.25))
+els.zoomFit.addEventListener("click", () => setZoom("fit"))
+els.zoomHome.addEventListener("click", () => {
+  const id = state?.info?.ownRegions[0]?.id
+  const region = state?.map.regions.find((item) => item.id === id)
+  if (region) centreOn(region)
+})
+window.addEventListener("resize", () => {
+  if (zoom === "fit") sizeMap()
+})
+
+// Drag the map to pan it.
+let drag: { x: number; y: number; left: number; top: number; moved: boolean } | null = null
+let suppressClick = false
+els.mapScroll.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return
+  drag = { x: event.clientX, y: event.clientY, left: els.mapScroll.scrollLeft, top: els.mapScroll.scrollTop, moved: false }
+})
+window.addEventListener("pointermove", (event) => {
+  if (!drag) return
+  const dx = event.clientX - drag.x
+  const dy = event.clientY - drag.y
+  if (!drag.moved && Math.hypot(dx, dy) > 5) {
+    drag.moved = true
+    els.mapScroll.classList.add("dragging")
+  }
+  if (drag.moved) {
+    els.mapScroll.scrollLeft = drag.left - dx
+    els.mapScroll.scrollTop = drag.top - dy
+  }
+})
+window.addEventListener("pointerup", () => {
+  if (drag?.moved) {
+    suppressClick = true
+    window.setTimeout(() => {
+      suppressClick = false
+    }, 0)
+  }
+  drag = null
+  els.mapScroll.classList.remove("dragging")
+})
+// A drag should not also count as a click on the region underneath.
+els.mapScroll.addEventListener(
+  "click",
+  (event) => {
+    if (suppressClick) {
+      event.stopPropagation()
+      suppressClick = false
+    }
+  },
+  true,
+)
 
 window.setInterval(renderClock, 1000)
 connect()

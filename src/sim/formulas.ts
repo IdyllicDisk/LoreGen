@@ -233,3 +233,25 @@ export function allianceStrengthValue(
 export function unrestOn(intensity: number): number {
   return clamp(Math.round(intensity), 0, 100)
 }
+
+/** Share of a region's workers added per tick at full health and morale, before crowding slows it. */
+export const WORKER_GROWTH_RATE = 0.01
+
+/** Most workers a region can feed: fertile land and stored food raise it. */
+export function workerCapacity(farmability: number, food: number): number {
+  return Math.max(8, Math.round(8 + farmability * 50 + Math.max(0, food) / 5))
+}
+
+/**
+ * Workers born this tick. Slows as the region fills, stops at capacity, and needs healthy, content people.
+ * `roll` (0..1) settles the fractional part so small regions still grow now and then.
+ */
+export function workerGrowth(workers: number, capacity: number, morale: number, health: number, roll: number): number {
+  if (workers >= capacity) return 0
+  const quality = (clamp(morale, 0, 100) / 100) * (clamp(health, 0, 100) / 100)
+  const room = (capacity - workers) / capacity
+  const expected = Math.max(workers, 4) * WORKER_GROWTH_RATE * quality * room
+  const whole = Math.floor(expected)
+  const born = whole + (roll < expected - whole ? 1 : 0)
+  return Math.min(born, capacity - workers)
+}

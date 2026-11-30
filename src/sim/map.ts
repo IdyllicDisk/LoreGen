@@ -1,127 +1,118 @@
-import type { Nation, Region, Terrain, World } from "./types.js"
+import { DEFAULT_REGION_COUNT, generateRegions } from "./mapgen.js"
+import { hashRandom } from "./rng.js"
+import type { Nation, Region, World } from "./types.js"
 import { PLAYER_STARTS } from "./types.js"
 
-const NAMES = [
-  "Ashfall",
-  "Highwatch",
-  "Pinebarrow",
-  "Greenmere",
-  "Saltreach",
-  "Redridge",
-  "Wheatfold",
-  "Midvale",
-  "Kingsrest",
-  "Harborlight",
-  "Oakfen",
-  "Sunfield",
-  "Crossroads",
-  "Drymarch",
-  "Amberwaste",
-  "Tidehome",
-  "Briarwood",
-  "Stonepass",
-  "Cinderpeak",
-  "Lastgate",
-]
-
-const TERRAINS: Terrain[] = [
-  "mountains",
-  "hills",
-  "forest",
-  "forest",
-  "coast",
-  "hills",
-  "plains",
-  "plains",
-  "plains",
-  "coast",
-  "forest",
-  "plains",
-  "plains",
-  "desert",
-  "desert",
-  "coast",
-  "forest",
-  "hills",
-  "mountains",
-  "mountains",
-]
-
 const COLORS = ["#8c3a32", "#1f6f5b", "#2d4a8a", "#a15c07", "#6d3b66", "#3e6b2e", "#8a3e5b", "#3d6d8a"]
-
-const FARM_BASE: Record<Terrain, number> = {
-  plains: 0.85,
-  coast: 0.55,
-  forest: 0.45,
-  hills: 0.35,
-  desert: 0.15,
-  mountains: 0.1,
-}
 
 export interface WorldOptions {
   seed?: number
   randomEvents?: boolean
   botsEnabled?: boolean
+  /** Workers multiply slowly while land, food and morale allow. Defaults to on. */
+  populationGrowth?: boolean
+  /** Number of regions on the generated map (8 to 80). Defaults to 40. */
+  regionCount?: number
+}
+
+/** Homeland regions, in the order players are given them. Older saved worlds fall back to the original four. */
+export function playerStartsOf(world: World): number[] {
+  return world.playerStarts ?? PLAYER_STARTS
 }
 
 export function createWorld(options: WorldOptions = {}): World {
+  const seed = options.seed ?? 260329
   const world: World = {
-    seed: options.seed ?? 260329,
+    seed,
     tick: 0,
     nextId: 1,
     randomEvents: options.randomEvents ?? true,
     botsEnabled: options.botsEnabled ?? true,
-    regions: [],
+    populationGrowth: options.populationGrowth ?? true,
+    regions: generateRegions(seed, options.regionCount ?? DEFAULT_REGION_COUNT),
     nations: [],
     orders: [],
     conflicts: [],
     log: [],
   }
-  world.regions = buildRegions()
-  foundBot(world, "Ashen Compact", [0, 1, 5], 90, 22, 30, 38)
-  foundBot(world, "River League", [4, 9, 8], 110, 18, 34, 34)
+
+  // Two bot realms and the player homelands start as far apart as the map allows.
+  const anchors = pickAnchors(world, 2 + PLAYER_STARTS.length)
+  world.playerStarts = anchors.slice(2)
+  const taken = new Set(anchors)
+  foundBot(world, "Ashen Compact", cluster(world, anchors[0]!, 3, taken), 90, 22, 30, 38)
+  foundBot(world, "River League", cluster(world, anchors[1]!, 3, taken), 110, 18, 34, 34)
   return world
 }
 
-function buildRegions(): Region[] {
-  return NAMES.map((name, id) => {
-    const terrain = TERRAINS[id]!
-    const col = id % 5
-    const row = Math.floor(id / 5)
-    const neighbors: number[] = []
-    if (col > 0) neighbors.push(id - 1)
-    if (col < 4) neighbors.push(id + 1)
-    if (row > 0) neighbors.push(id - 5)
-    if (row < 3) neighbors.push(id + 5)
-    let temperature = [8, 14, 20, 26][row] ?? 16
-    if (terrain === "mountains") temperature -= 6
-    if (terrain === "desert") temperature += 6
-    if (terrain === "coast") temperature += 1
-    const farmability = clampFarm(FARM_BASE[terrain] + (id % 3) * 0.03)
-    return {
-      id,
-      name,
-      x: 100 + col * 150,
-      y: 90 + row * 120,
-      terrain,
-      farmability,
-      temperature,
-      condition: "clear",
-      resources: {
-        food: Math.round(farmability * 40),
-        timber: terrain === "forest" ? 75 : terrain === "plains" ? 28 : 12,
-        ore: terrain === "mountains" ? 82 : terrain === "hills" ? 48 : 6,
-        stone: terrain === "mountains" ? 74 : terrain === "hills" ? 44 : terrain === "desert" ? 30 : 14,
-      },
-      workers: 6,
-      soldiers: 8,
-      training: 10,
-      health: 70,
-      morale: 60,
-      ownerId: null,
-      neighbors,
+/** Route distance (in regions) from `from` to every region, or Infinity where unreachable. */
+function hopsFrom(world: World, from: number): number[] {
+  const dist = world.regions.map(() => Infinity)
+  dist[from] = 0
+  const queue = [from]
+  while (queue.length) {
+    const current = queue.shift()!
+    for (const next of regionById(world, current).neighbors) {
+      if (dist[next] === Infinity) {
+        dist[next] = dist[current]! + 1
+        queue.push(next)
+      }
     }
-  })
+  }
+  return dist
+}
+
+/** Spread-out, settleable regions: each pick is as many routes away as possible from the ones already chosen. */
+function pickAnchors(world: World, count: number): number[] {
+  let eligible = world.regions.filter((region) => region.terrain !== "mountains" && region.terrain !== "desert" && region.farmability >= 0.3)
+  if (eligible.length < count) eligible = world.regions
+  const first = eligible[Math.floor(hashRandom(world.seed, 0, "anchor:first") * eligible.length)]!
+  const chosen = [first]
+  const reach = [hopsFrom(world, first.id)]
+  while (chosen.length < count && chosen.length < eligible.length) {
+    let best: Region | null = null
+    let bestHops = -1
+    let bestGap = -1
+    for (const region of eligible) {
+      if (chosen.includes(region)) continue
+      const hopGap = Math.min(...reach.map((dist) => dist[region.id]!))
+      const gap = Math.min(...chosen.map((other) => Math.hypot(other.x - region.x, other.y - region.y)))
+      if (hopGap > bestHops || (hopGap === bestHops && gap > bestGap)) {
+        best = region
+        bestHops = hopGap
+        bestGap = gap
+      }
+    }
+    if (!best) break
+    chosen.push(best)
+    reach.push(hopsFrom(world, best.id))
+  }
+  return chosen.map((region) => region.id)
+}
+
+/** A capital plus its closest free neighbours, up to `size` regions. */
+function cluster(world: World, capitalId: number, size: number, taken: Set<number>): number[] {
+  const ids = [capitalId]
+  const capital = regionById(world, capitalId)
+  while (ids.length < size) {
+    let best: Region | null = null
+    let bestGap = Infinity
+    for (const id of ids) {
+      for (const next of regionById(world, id).neighbors) {
+        if (ids.includes(next) || taken.has(next)) continue
+        const candidate = regionById(world, next)
+        const gap = Math.hypot(candidate.x - capital.x, candidate.y - capital.y)
+        if (gap < bestGap || (gap === bestGap && best !== null && candidate.id < best.id)) {
+          best = candidate
+          bestGap = gap
+        }
+      }
+    }
+    if (!best) break
+    ids.push(best.id)
+  }
+  for (const id of ids) taken.add(id)
+  return ids
 }
 
 function foundBot(
@@ -134,12 +125,14 @@ function foundBot(
   training: number,
 ): void {
   const nation = addNation(world, name, true, wealth, 1)
+  // Garrisons and workforces differ from region to region rather than being copies.
+  const vary = (base: number, key: string, id: number): number => Math.max(1, Math.round(base * (0.75 + 0.5 * hashRandom(world.seed, 0, `${key}:${id}`))))
   for (const id of regionIds) {
     const region = regionById(world, id)
     region.ownerId = nation.id
-    region.workers = workers
-    region.soldiers = soldiers
-    region.training = training
+    region.workers = vary(workers, "botw", id)
+    region.soldiers = vary(soldiers, "bots", id)
+    region.training = vary(training, "bott", id)
     region.health = 80
     region.morale = 70
   }
@@ -161,7 +154,7 @@ export function claimNation(world: World, name: string): { ok: true; nation: Nat
   if (world.nations.some((nation) => nation.name.toLowerCase() === cleaned.toLowerCase())) {
     return { ok: false, message: "That nation name is already taken." }
   }
-  const startId = PLAYER_STARTS.find((id) => regionById(world, id).ownerId == null)
+  const startId = playerStartsOf(world).find((id) => regionById(world, id).ownerId == null)
   if (startId == null) return { ok: false, message: "Every homeland is already claimed." }
   const nation = addNation(world, cleaned, false, 120, 1)
   const region = regionById(world, startId)
@@ -207,10 +200,6 @@ function slug(name: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "")
   return base || "nation"
-}
-
-function clampFarm(n: number): number {
-  return Math.max(0.05, Math.min(0.95, Math.round(n * 1000) / 1000))
 }
 
 export function regionById(world: World, id: number): Region {

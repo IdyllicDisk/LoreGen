@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto"
+import { createHash, randomInt, timingSafeEqual } from "node:crypto"
 import { readFile, stat } from "node:fs/promises"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { PLAYER_STARTS, acceptOrder, advanceTick, buildInfo, claimNation, createWorld, publicMap, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
@@ -96,9 +96,11 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
     log(`Loaded world at tick ${world.tick} with ${players.size} player(s).`)
   } else {
-    world = createWorld(opts.seed === undefined ? {} : { seed: opts.seed })
+    // Every new world gets its own map unless a seed is pinned.
+    const seed = opts.seed ?? randomInt(1, 2_147_483_647)
+    world = createWorld({ seed })
     lastTickAt = now()
-    log("Created a new world.")
+    log(`Created a new world (seed ${seed}, ${world.regions.length} regions).`)
   }
 
   if (autoTick) {
@@ -139,8 +141,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       tickMs,
       serverTime: now(),
       nextTickAt: lastTickAt + tickMs,
-      homelandsTotal: PLAYER_STARTS.length,
-      homelandsOpen: PLAYER_STARTS.filter((id) => world.regions.find((region) => region.id === id)?.ownerId == null).length,
+      homelandsTotal: playerStartsOf(world).length,
+      homelandsOpen: playerStartsOf(world).filter((id) => world.regions.find((region) => region.id === id)?.ownerId == null).length,
       map: publicMap(world),
       info: conn.nationId ? buildInfo(world, conn.nationId) : null,
       log: visibleLog(world, conn.nationId ?? "~spectator"),

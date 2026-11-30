@@ -103,6 +103,10 @@ export interface World {
   nextId: number
   randomEvents: boolean
   botsEnabled: boolean
+  /** Workers multiply slowly where land and morale allow. Absent in older saves, which count as on. */
+  populationGrowth?: boolean
+  /** Region ids offered to players as homelands, in order. Absent in older saves, which use PLAYER_STARTS. */
+  playerStarts?: number[]
   regions: Region[]
   nations: Nation[]
   orders: GameOrder[]
@@ -123,4 +127,5 @@ export interface OrderDraft {
 
 export const SLOT_CAP = 6
 
+/** Homelands on the original fixed map. New worlds choose their own (see World.playerStarts). */
 export const PLAYER_STARTS = [15, 10, 19, 14]

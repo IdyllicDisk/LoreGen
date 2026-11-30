@@ -15,7 +15,16 @@
 
   <main>
     <section class="left">
-      <svg id="map" viewBox="0 0 800 540" role="img" aria-label="Map of the realm"></svg>
+      <div class="map-tools">
+        <button type="button" id="zoom-out" class="small" aria-label="Zoom out">&minus;</button>
+        <button type="button" id="zoom-in" class="small" aria-label="Zoom in">+</button>
+        <button type="button" id="zoom-fit" class="small">Fit</button>
+        <button type="button" id="zoom-home" class="small" hidden>My homeland</button>
+        <span class="hint">Scroll or drag the map to look around.</span>
+      </div>
+      <div id="map-scroll">
+        <svg id="map" role="img" aria-label="Map of the realm"></svg>
+      </div>
       <div id="selected" class="card"></div>
     </section>
 
@@ -40,7 +49,7 @@
         <h2 id="nation-name"></h2>
         <div id="status"></div>
         <form id="cmd-form" autocomplete="off">
-          <input id="cmd" maxlength="200" placeholder="develop farm at Tidehome with 10 workers" aria-label="Command">
+          <input id="cmd" maxlength="200" placeholder="develop farm at Region with 10 workers" aria-label="Command">
           <button type="submit">Send</button>
         </form>
         <p id="cmd-msg" class="msg" role="status"></p>

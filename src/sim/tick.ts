@@ -1,6 +1,7 @@
 import { issueBotOrders } from "./bots.js"
 import { applyEnvironment, recoverQuietRegions } from "./environment.js"
 import { interruptBrokenOrders, resolveDueOrders } from "./orders.js"
+import { applyPopulationGrowth } from "./population.js"
 import type { Outcome, World } from "./types.js"
 
 export interface TickReport {
@@ -14,6 +15,7 @@ export function advanceTick(world: World): TickReport {
     applyEnvironment(world)
     recoverQuietRegions(world)
   }
+  if (world.populationGrowth !== false) applyPopulationGrowth(world)
   const outcomes = [...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   if (world.botsEnabled) issueBotOrders(world)
   return { tick: world.tick, outcomes }
