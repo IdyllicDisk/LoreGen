@@ -35,6 +35,7 @@ export function createWorld(options: WorldOptions = {}): World {
     orders: [],
     conflicts: [],
     log: [],
+    allianceRequests: [],
   }
 
   // Two bot realms and the player homelands start as far apart as the map allows.
@@ -248,6 +249,7 @@ export function normalizeWorld(world: World): World {
     if (typeof region.defense !== "number") region.defense = 0
     if (typeof region.popMax !== "number") fillPopMax(region)
   }
+  if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []
   return world
 }
 

@@ -1,5 +1,7 @@
 import { withSummary } from "./describe.js"
 import {
+  ALLIANCE_COOLDOWN_TICKS,
+  ALLIANCE_REQUEST_TTL_TICKS,
   DEFENSE_CAP,
   MINE_TICKS,
   POP_MAX_CAP,
@@ -19,13 +21,15 @@ import {
   movementCost,
   skillForRegions,
   slotLimit,
+  strengthAfterAccept,
+  strengthAfterDecline,
   travelDuration,
   unrestOn,
   weatherPacePercent,
 } from "./formulas.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { isResource } from "./types.js"
-import type { DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
+import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
 
 export type AcceptResult =
   | { ok: true; order: GameOrder; message: string }
@@ -269,6 +273,8 @@ function acceptAlliance(world: World, nation: Nation, draft: OrderDraft, used: n
   if (!other) return { ok: false, message: "Unknown nation." }
   if (other.id === nation.id) return { ok: false, message: "You cannot ally with yourself." }
   if (atWar(world, nation.id, other.id)) return { ok: false, message: `You are still in conflict with ${other.name}.` }
+  const blocked = allianceBlockReason(world, nation.id, other.id)
+  if (blocked) return { ok: false, message: blocked }
   const duration = 4
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -801,48 +807,194 @@ function finishAttackInterrupt(world: World, order: GameOrder): Outcome {
   return outcome
 }
 
+/** Alliance talks end. A bot, or a nation that already proposed to us, agrees at once; a player is asked. */
 function finishAlliance(world: World, order: GameOrder, attempted: boolean): Outcome {
   const self = nationById(world, order.nationId)
   const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
   const failed = !attempted || !self || !other || atWar(world, self.id, other.id)
   order.status = failed ? "interrupted" : "resolved"
-  if (failed || !self || !other) {
-    const outcome = withSummary({
-      orderId: order.id,
-      nationId: order.nationId,
-      type: "alliance",
-      success: false,
-      interrupted: true,
-      numbers: { strength: 0, selfWealth: self?.wealth ?? 0, otherWealth: other?.wealth ?? 0, selfSize: 0, otherSize: 0, existing: 0 },
-      names: { target: other?.name ?? "unknown", ally: other?.name ?? "unknown" },
-    })
-    record(world, outcome, order.nationId)
+  if (failed || !self || !other) return failedAlliance(world, order, self, other)
+
+  const reciprocal = pendingRequest(world, other.id, self.id)
+  if (other.isBot || reciprocal) {
+    // Both sides want it (or the other side is a bot): no prompt is needed.
+    if (reciprocal) settle(reciprocal, "accepted", world.tick)
+    const outcome = formAlliance(world, order.id, self, other)
+    record(world, outcome, "public")
     return outcome
   }
-  const existing = self.alliances.find((item) => item.nationId === other.id)?.strength ?? 0
-  const selfSize = nationSize(world, self.id).regions
-  const otherSize = nationSize(world, other.id).regions
-  const strength = allianceStrengthValue(self.wealth, other.wealth, selfSize, otherSize, existing)
-  setAlliance(self, other.id, strength)
-  setAlliance(other, self.id, strength)
+  if (allianceBlockReason(world, self.id, other.id)) {
+    order.status = "interrupted"
+    return failedAlliance(world, order, self, other)
+  }
+  const request = openAllianceRequest(world, self, other)
   const outcome = withSummary({
     orderId: order.id,
     nationId: order.nationId,
     type: "alliance",
     success: true,
     interrupted: false,
-    numbers: {
-      strength,
-      selfWealth: self.wealth,
-      otherWealth: other.wealth,
-      selfSize,
-      otherSize,
-      existing,
-    },
+    numbers: { pending: 1, expiresTick: request.expiresTick, strength: 0 },
     names: { target: other.name, ally: other.name },
   })
-  record(world, outcome, "public")
+  record(world, outcome, self.id)
   return outcome
+}
+
+function failedAlliance(world: World, order: GameOrder, self: Nation | undefined, other: Nation | undefined): Outcome {
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "alliance",
+    success: false,
+    interrupted: true,
+    numbers: { strength: 0, selfWealth: self?.wealth ?? 0, otherWealth: other?.wealth ?? 0, selfSize: 0, otherSize: 0, existing: 0 },
+    names: { target: other?.name ?? "unknown", ally: other?.name ?? "unknown" },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+function allianceStrengthBetween(world: World, a: string, b: string): number {
+  return nationById(world, a)?.alliances.find((item) => item.nationId === b)?.strength ?? 0
+}
+
+/** The strength the alliance would have if `from`'s proposal to `to` were accepted now. */
+export function strengthIfAccepted(world: World, from: Nation, to: Nation): number {
+  const existing = allianceStrengthBetween(world, from.id, to.id)
+  const formula = allianceStrengthValue(from.wealth, to.wealth, nationSize(world, from.id).regions, nationSize(world, to.id).regions, existing)
+  return strengthAfterAccept(formula, existing)
+}
+
+function formAlliance(world: World, orderId: string, self: Nation, other: Nation): Outcome {
+  const existing = allianceStrengthBetween(world, self.id, other.id)
+  const selfSize = nationSize(world, self.id).regions
+  const otherSize = nationSize(world, other.id).regions
+  const strength = strengthIfAccepted(world, self, other)
+  setAlliance(self, other.id, strength)
+  setAlliance(other, self.id, strength)
+  return withSummary({
+    orderId,
+    nationId: self.id,
+    type: "alliance",
+    success: true,
+    interrupted: false,
+    numbers: { strength, selfWealth: self.wealth, otherWealth: other.wealth, selfSize, otherSize, existing },
+    names: { target: other.name, ally: other.name },
+  })
+}
+
+// ---- alliance proposals ---------------------------------------------------------------------------------------------
+
+/** Settled proposals are remembered this long (they drive the cooldown), then forgotten. */
+const REQUEST_HISTORY_TICKS = 60
+
+function settle(request: AllianceRequest, status: "accepted" | "declined" | "expired", tick: number): void {
+  request.status = status
+  request.resolvedTick = tick
+}
+
+export function pendingRequest(world: World, fromId: string, toId: string): AllianceRequest | undefined {
+  return world.allianceRequests.find((r) => r.status === "pending" && r.fromNationId === fromId && r.toNationId === toId)
+}
+
+/** Why `fromId` cannot propose an alliance to `toId` right now, or null when it can. */
+export function allianceBlockReason(world: World, fromId: string, toId: string): string | null {
+  const other = nationById(world, toId)
+  if (!other) return "Unknown nation."
+  if (pendingRequest(world, fromId, toId)) return `Your proposal to ${other.name} is still waiting for an answer.`
+  if (pendingRequest(world, toId, fromId)) return `${other.name} has already proposed an alliance to you. Answer it first.`
+  let latest: AllianceRequest | undefined
+  for (const r of world.allianceRequests) {
+    if (r.fromNationId !== fromId || r.toNationId !== toId) continue
+    if (r.status !== "declined" && r.status !== "expired") continue
+    if (r.resolvedTick === undefined || world.tick - r.resolvedTick >= ALLIANCE_COOLDOWN_TICKS) continue
+    if (!latest || r.resolvedTick > (latest.resolvedTick ?? 0)) latest = r
+  }
+  if (latest) {
+    const when = (latest.resolvedTick ?? 0) + ALLIANCE_COOLDOWN_TICKS
+    return `${other.name} ${latest.status === "declined" ? "declined your last proposal" : "never answered your last proposal"}. Try again after tick ${when}.`
+  }
+  return null
+}
+
+function openAllianceRequest(world: World, from: Nation, to: Nation): AllianceRequest {
+  const request: AllianceRequest = {
+    id: `r${world.nextId++}`,
+    fromNationId: from.id,
+    toNationId: to.id,
+    createdTick: world.tick,
+    expiresTick: world.tick + ALLIANCE_REQUEST_TTL_TICKS,
+    status: "pending",
+  }
+  world.allianceRequests.push(request)
+  pushLog(world, {
+    tick: world.tick,
+    audience: to.id,
+    text: `${from.name} proposes an alliance. Accept or decline before tick ${request.expiresTick}.`,
+  })
+  return request
+}
+
+/** The player (or any nation) behind `nationId` accepts or declines a proposal made to it. */
+export function respondToAllianceRequest(world: World, nationId: string, requestId: string, accept: boolean): { ok: boolean; message: string } {
+  const request = world.allianceRequests.find((r) => r.id === requestId && r.toNationId === nationId && r.status === "pending")
+  if (!request) return { ok: false, message: "That proposal is no longer open." }
+  const from = nationById(world, request.fromNationId)
+  const to = nationById(world, request.toNationId)
+  if (!from || !to) {
+    settle(request, "expired", world.tick)
+    return { ok: false, message: "That proposal is no longer open." }
+  }
+  if (atWar(world, from.id, to.id)) {
+    settle(request, "expired", world.tick)
+    return { ok: false, message: `You are in conflict with ${from.name}, so the proposal lapsed.` }
+  }
+
+  if (accept) {
+    const outcome = formAlliance(world, request.id, from, to)
+    settle(request, "accepted", world.tick)
+    const strength = outcome.numbers.strength ?? 0
+    pushLog(world, { tick: world.tick, audience: "public", text: `${from.name} and ${to.name} are now allied. Strength ${strength}.` })
+    return { ok: true, message: `You are now allied with ${from.name}. Strength ${strength}${outcome.numbers.existing ? ` (was ${outcome.numbers.existing})` : ""}.` }
+  }
+
+  const existing = allianceStrengthBetween(world, from.id, to.id)
+  settle(request, "declined", world.tick)
+  let detail = ""
+  if (existing > 0) {
+    const lowered = strengthAfterDecline(existing)
+    if (lowered <= 0) {
+      from.alliances = from.alliances.filter((item) => item.nationId !== to.id)
+      to.alliances = to.alliances.filter((item) => item.nationId !== from.id)
+      detail = ` Their alliance with you ended (strength was ${existing}).`
+    } else {
+      setAlliance(from, to.id, lowered)
+      setAlliance(to, from.id, lowered)
+      detail = ` Alliance strength fell from ${existing} to ${lowered}.`
+    }
+  }
+  pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} declined your alliance proposal.${detail}` })
+  return { ok: true, message: `You declined ${from.name}'s proposal.${detail.replace("Their alliance with you", "The alliance")}` }
+}
+
+/** Lets unanswered proposals lapse (no change in strength) and forgets old ones. Called once per tick. */
+export function expireAllianceRequests(world: World): void {
+  for (const request of world.allianceRequests) {
+    if (request.status !== "pending") continue
+    const from = nationById(world, request.fromNationId)
+    const to = nationById(world, request.toNationId)
+    const dead = !from || !to || atWar(world, from.id, to.id)
+    if (!dead && world.tick < request.expiresTick) continue
+    settle(request, "expired", world.tick)
+    if (from && to) {
+      pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} never answered your alliance proposal.` })
+      pushLog(world, { tick: world.tick, audience: to.id, text: `The alliance proposal from ${from.name} lapsed unanswered.` })
+    }
+  }
+  world.allianceRequests = world.allianceRequests.filter(
+    (request) => request.status === "pending" || world.tick - (request.resolvedTick ?? request.createdTick) < REQUEST_HISTORY_TICKS,
+  )
 }
 
 function setAlliance(nation: Nation, otherId: string, strength: number): void {

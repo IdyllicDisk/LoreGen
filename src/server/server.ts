@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, respondToAllianceRequest, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
@@ -417,6 +417,17 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         const draft = sanitizeDraft(message.draft)
         if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
         return placeOrder(conn, draft)
+      }
+      case "alliance": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        if (typeof message.requestId !== "string" || message.requestId.length > 64 || typeof message.accept !== "boolean") {
+          return send(conn.ws, { type: "result", ok: false, message: "That answer is not valid." })
+        }
+        const answer = respondToAllianceRequest(world, conn.nationId, message.requestId, message.accept)
+        send(conn.ws, { type: "result", ok: answer.ok, message: answer.message })
+        if (!answer.ok) return sendState(conn)
+        requestSave()
+        return broadcast()
       }
       case "admin":
         void handleAdmin(conn, message).catch((error) => log(`Admin error: ${(error as Error).message}`))

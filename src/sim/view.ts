@@ -1,6 +1,6 @@
-import { slotLimit } from "./formulas.js"
+import { slotLimit, strengthAfterDecline } from "./formulas.js"
 import { nationById } from "./map.js"
-import { nationSize, slotsUsed } from "./orders.js"
+import { nationSize, slotsUsed, strengthIfAccepted } from "./orders.js"
 import { isResource } from "./types.js"
 import type { LogEntry, Region, World } from "./types.js"
 
@@ -34,6 +34,23 @@ export interface StatusView {
   population: number
   orders: OrderView[]
   alliances: { name: string; strength: number }[]
+  /** Proposals waiting for this nation's answer, with what each answer would do to the alliance strength. */
+  allianceRequests: AllianceRequestView[]
+  /** Proposals this nation has made that are still waiting for an answer. */
+  proposals: { toName: string; expiresTick: number }[]
+}
+
+export interface AllianceRequestView {
+  id: string
+  fromName: string
+  fromRegions: number
+  fromWealth: number
+  expiresTick: number
+  /** Current alliance strength with the proposer, or null when there is no alliance yet. */
+  strength: number | null
+  ifAccepted: number
+  /** Strength after declining; 0 means the alliance would end. Null when there is no alliance to lower. */
+  ifDeclined: number | null
 }
 
 export interface InfoReport {
@@ -115,6 +132,28 @@ export function statusFor(world: World, nationId: string): StatusView | null {
       name: nationById(world, item.nationId)?.name ?? item.nationId,
       strength: item.strength,
     })),
+    allianceRequests: world.allianceRequests
+      .filter((request) => request.status === "pending" && request.toNationId === nationId)
+      .flatMap((request) => {
+        const from = nationById(world, request.fromNationId)
+        if (!from) return []
+        const current = nation.alliances.find((item) => item.nationId === from.id)?.strength ?? null
+        return [
+          {
+            id: request.id,
+            fromName: from.name,
+            fromRegions: nationSize(world, from.id).regions,
+            fromWealth: from.wealth,
+            expiresTick: request.expiresTick,
+            strength: current,
+            ifAccepted: strengthIfAccepted(world, from, nation),
+            ifDeclined: current === null ? null : strengthAfterDecline(current),
+          },
+        ]
+      }),
+    proposals: world.allianceRequests
+      .filter((request) => request.status === "pending" && request.fromNationId === nationId)
+      .map((request) => ({ toName: nationById(world, request.toNationId)?.name ?? request.toNationId, expiresTick: request.expiresTick })),
   }
 }
 
@@ -154,6 +193,9 @@ export function formatInfo(info: InfoReport): string {
     s.alliances.length
       ? `Alliances: ${s.alliances.map((item) => `${item.name} strength ${item.strength}`).join("; ")}.`
       : "Alliances: none.",
+    ...(s.allianceRequests.length
+      ? [`Alliance proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.fromName} (id ${item.id}, until tick ${item.expiresTick})`).join("; ")}.`]
+      : []),
     s.orders.length
       ? `In progress: ${s.orders.map((order) => `${order.text} until tick ${order.resolvesAtTick}`).join(" | ")}.`
       : "In progress: none.",

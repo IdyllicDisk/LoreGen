@@ -511,3 +511,83 @@ test("the right key erases the world, signs everyone out and builds a new map th
     await t.cleanup()
   }
 })
+
+// ---- alliance proposals over the wire -------------------------------------------------------------------------------
+
+test("an alliance proposal reaches the other player, who accepts it; the pending proposal also survives a restart", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alpha Realm")
+    const b = await join(server, "Beta Realm")
+
+    a.client.send({ type: "command", text: "ally Beta Realm" })
+    assert.equal((await a.client.next("result")).ok, true)
+    for (let i = 0; i < 4; i++) await server.tickNow()
+
+    const prompt = await b.client.next("state", (m) => m.info?.status.allianceRequests.length === 1)
+    const request = prompt.info.status.allianceRequests[0] as { id: string; fromName: string; ifAccepted: number; ifDeclined: number | null }
+    assert.equal(request.fromName, "Alpha Realm")
+    assert.equal(request.ifDeclined, null)
+    const sent = await a.client.next("state", (m) => m.info?.status.proposals.length === 1)
+    assert.equal(sent.info.status.allianceRequests.length, 0, "the proposer is not prompted")
+
+    // The proposal is saved with the world.
+    await server.saveNow()
+    const restarted = await t.start()
+    assert.equal(restarted.world.allianceRequests.filter((r) => r.status === "pending").length, 1)
+    await restarted.close()
+
+    // The wrong nation, a malformed answer and an unknown id are all refused.
+    a.client.send({ type: "alliance", requestId: request.id, accept: true })
+    assert.equal((await a.client.next("result")).ok, false)
+    b.client.send({ type: "alliance", requestId: 7, accept: true })
+    assert.match((await b.client.next("result")).message, /not valid/)
+    b.client.send({ type: "alliance", requestId: request.id })
+    assert.match((await b.client.next("result")).message, /not valid/)
+    b.client.send({ type: "alliance", requestId: "r-nope", accept: true })
+    assert.equal((await b.client.next("result")).ok, false)
+    const spectator = await Client.open(server.port)
+    await spectator.next("config")
+    spectator.send({ type: "alliance", requestId: request.id, accept: true })
+    assert.equal((await spectator.next("result")).ok, false)
+
+    b.client.send({ type: "alliance", requestId: request.id, accept: true })
+    const reply = await b.client.next("result")
+    assert.equal(reply.ok, true, reply.message)
+    const bState = await b.client.next("state", (m) => m.info?.status.alliances.length === 1)
+    assert.equal(bState.info.status.alliances[0].name, "Alpha Realm")
+    assert.equal(bState.info.status.alliances[0].strength, request.ifAccepted)
+    assert.equal(bState.info.status.allianceRequests.length, 0)
+    const aState = await a.client.next("state", (m) => m.info?.status.alliances.length === 1)
+    assert.equal(aState.info.status.alliances[0].strength, request.ifAccepted)
+    assert.equal(aState.info.status.proposals.length, 0)
+    await spectator.close()
+    await a.client.close()
+    await b.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("declining a proposal tells the proposer", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alpha Realm")
+    const b = await join(server, "Beta Realm")
+    a.client.send({ type: "command", text: "ally Beta Realm" })
+    await a.client.next("result")
+    for (let i = 0; i < 4; i++) await server.tickNow()
+    const prompt = await b.client.next("state", (m) => m.info?.status.allianceRequests.length === 1)
+    b.client.send({ type: "alliance", requestId: prompt.info.status.allianceRequests[0].id, accept: false })
+    assert.equal((await b.client.next("result")).ok, true)
+    const after = await a.client.next("state", (m) => (m.log as { text: string }[]).some((entry) => entry.text.includes("Beta Realm declined your alliance proposal")))
+    assert.equal(after.info.status.alliances.length, 0)
+    assert.equal(after.info.status.proposals.length, 0)
+    await a.client.close()
+    await b.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

@@ -48,6 +48,9 @@ export function describeOutcome(input: {
     const verdict = input.success ? "won" : "failed"
     return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
   }
+  if (n.pending) {
+    return `Alliance proposal delivered to ${input.names.ally ?? "that nation"}. They can answer until tick ${n.expiresTick}.`
+  }
   if (input.interrupted || !input.success) {
     return `Alliance with ${input.names.ally ?? "that nation"} failed.`
   }

@@ -53,6 +53,19 @@ export interface Alliance {
   strength: number
 }
 
+/** One nation's offer of an alliance to another. A human target answers it; bots agree on the spot. */
+export interface AllianceRequest {
+  id: string
+  fromNationId: string
+  toNationId: string
+  createdTick: number
+  /** The proposal lapses at this tick if nobody has answered. */
+  expiresTick: number
+  status: "pending" | "accepted" | "declined" | "expired"
+  /** Tick at which it stopped being pending. Declined and lapsed proposals start a cooldown from here. */
+  resolvedTick?: number
+}
+
 export interface Nation {
   id: string
   name: string
@@ -129,6 +142,8 @@ export interface World {
   orders: GameOrder[]
   conflicts: Conflict[]
   log: LogEntry[]
+  /** Open and recently settled alliance proposals. Absent in older saves, which normalizeWorld fills in. */
+  allianceRequests: AllianceRequest[]
 }
 
 export interface OrderDraft {

@@ -1,4 +1,4 @@
-import { acceptOrder, atWar, slotsUsed } from "./orders.js"
+import { acceptOrder, allianceBlockReason, atWar, slotsUsed } from "./orders.js"
 import { foodUpkeep, movementCost, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import type { OrderDraft, Region, World } from "./types.js"
@@ -91,6 +91,7 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
   for (const otherId of candidates) {
     if (nation.alliances.some((item) => item.nationId === otherId)) continue
     if (atWar(world, nationId, otherId)) continue
+    if (allianceBlockReason(world, nationId, otherId)) continue
     const other = nationById(world, otherId)
     if (!other) continue
     const selfRegions = owned.length

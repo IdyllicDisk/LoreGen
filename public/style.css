@@ -138,3 +138,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 footer { padding: 8px 16px 16px; text-align: right; }
 #admin-form label { display: block; margin-bottom: 8px; }
 #admin-form button.confirm { border-color: var(--bad); color: var(--bad); }
+
+.card.alert { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.request { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.request:last-child { border-bottom: 0; }
+.request p { margin: 0 0 6px; }
+.request .effects { color: var(--muted); font-size: 13px; }
+.request .actions { margin-top: 6px; }
+.request .actions button { margin-right: 8px; }

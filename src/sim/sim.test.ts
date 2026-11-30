@@ -2,8 +2,13 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   PLAYER_STARTS,
+  ALLIANCE_ACCEPT_BONUS,
+  ALLIANCE_COOLDOWN_TICKS,
+  ALLIANCE_DECLINE_PENALTY,
+  ALLIANCE_REQUEST_TTL_TICKS,
   acceptOrder,
   advanceTick,
+  allianceBlockReason,
   applyPopulationGrowth,
   battleOutcome,
   botIntent,
@@ -15,6 +20,8 @@ import {
   nationById,
   playerStartsOf,
   regionById,
+  respondToAllianceRequest,
+  statusFor,
   refreshSkill,
   enlistDurationTicks,
   foodUpkeep,
@@ -1079,4 +1086,235 @@ test("only as many players as homeland slots, wherever they settle", () => {
   assert.equal(homelandsOpen(world), 0)
   const fifth = claimNation(world, "Player 5", free[4]!.id)
   assert.equal(fifth.ok, false)
+})
+
+// ---- alliance proposals ----------------------------------------------------------------------------------------------
+
+function twoPlayers(): { world: World; a: Nation; b: Nation } {
+  const world = quietWorld()
+  const a = claim(world, "Alpha Realm").nation
+  const b = claim(world, "Beta Realm").nation
+  return { world, a, b }
+}
+
+function runTicks(world: World, count: number): void {
+  for (let i = 0; i < count; i++) advanceTick(world)
+}
+
+/** A orders an alliance with B, and the talks run their course. Returns the request that B now has to answer. */
+function propose(world: World, from: Nation, to: Nation) {
+  const accepted = acceptOrder(world, from.id, { type: "alliance", targetRegionId: -1, allyNationId: to.id })
+  assert.ok(accepted.ok, accepted.message)
+  runTicks(world, 4)
+  const request = world.allianceRequests.find((r) => r.fromNationId === from.id && r.toNationId === to.id && r.status === "pending")
+  assert.ok(request, "talks end with a proposal waiting for the other player")
+  return request
+}
+
+const strengthOf = (nation: Nation, other: Nation): number | undefined => nation.alliances.find((item) => item.nationId === other.id)?.strength
+
+test("an alliance with a bot is still agreed when the talks end, without any prompt", () => {
+  const world = quietWorld()
+  const a = claim(world).nation
+  const bot = world.nations.find((nation) => nation.isBot)!
+  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: bot.id }).ok)
+  runTicks(world, 4)
+  assert.ok((strengthOf(a, bot) ?? 0) > 0)
+  assert.equal(strengthOf(bot, a), strengthOf(a, bot))
+  assert.equal(world.allianceRequests.length, 0)
+})
+
+test("talks with another player end in a proposal that waits for an answer, and no alliance yet", () => {
+  const { world, a, b } = twoPlayers()
+  const request = propose(world, a, b)
+  assert.equal(a.alliances.length, 0)
+  assert.equal(b.alliances.length, 0)
+  assert.equal(slotsUsed(world, a.id), 0, "the proposer's slot is free again")
+  assert.equal(request.expiresTick, world.tick + ALLIANCE_REQUEST_TTL_TICKS)
+
+  const incoming = statusFor(world, b.id)!.allianceRequests
+  assert.equal(incoming.length, 1)
+  assert.equal(incoming[0]!.id, request.id)
+  assert.equal(incoming[0]!.fromName, "Alpha Realm")
+  assert.equal(incoming[0]!.strength, null)
+  assert.ok(incoming[0]!.ifAccepted > 0)
+  assert.equal(incoming[0]!.ifDeclined, null)
+  assert.equal(statusFor(world, a.id)!.allianceRequests.length, 0, "the proposer is not asked")
+  assert.equal(statusFor(world, a.id)!.proposals[0]!.toName, "Beta Realm")
+  assert.ok(world.log.some((entry) => entry.audience === b.id && entry.text.includes("Alpha Realm proposes an alliance")))
+  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("proposal delivered")))
+})
+
+test("accepting forms the alliance on both sides, and repeated accepted proposals keep raising its strength", () => {
+  const { world, a, b } = twoPlayers()
+  const first = propose(world, a, b)
+  const promised = statusFor(world, b.id)!.allianceRequests[0]!.ifAccepted
+  const answer = respondToAllianceRequest(world, b.id, first.id, true)
+  assert.ok(answer.ok, answer.message)
+  assert.equal(first.status, "accepted")
+  const s1 = strengthOf(a, b)!
+  assert.equal(s1, promised, "the prompt told the truth")
+  assert.equal(strengthOf(b, a), s1)
+  assert.ok(world.log.some((entry) => entry.audience === "public" && entry.text.includes("now allied")))
+
+  let previous = s1
+  for (let round = 0; round < 4; round++) {
+    const request = propose(world, a, b)
+    const shown = statusFor(world, b.id)!.allianceRequests[0]!
+    assert.equal(shown.strength, previous)
+    assert.ok(respondToAllianceRequest(world, b.id, request.id, true).ok)
+    const now = strengthOf(a, b)!
+    assert.equal(now, Math.min(100, Math.max(shown.ifAccepted, previous + 0)), "matches the preview")
+    assert.ok(now > previous || previous === 100, `strength rises (${previous} -> ${now})`)
+    if (previous < 100) assert.ok(now >= Math.min(100, previous + ALLIANCE_ACCEPT_BONUS))
+    assert.equal(strengthOf(b, a), now)
+    previous = now
+  }
+})
+
+test("declining lowers an existing alliance on both sides, ends it at zero, and changes nothing when there was none", () => {
+  const { world, a, b } = twoPlayers()
+  // No alliance yet: a decline creates nothing.
+  const first = propose(world, a, b)
+  const none = respondToAllianceRequest(world, b.id, first.id, false)
+  assert.ok(none.ok)
+  assert.equal(first.status, "declined")
+  assert.equal(a.alliances.length, 0)
+  assert.equal(b.alliances.length, 0)
+  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("Beta Realm declined your alliance proposal")))
+
+  // An existing alliance weakens by the penalty.
+  world.allianceRequests = []
+  a.alliances.push({ nationId: b.id, strength: 50 })
+  b.alliances.push({ nationId: a.id, strength: 50 })
+  const second = propose(world, a, b)
+  assert.equal(statusFor(world, b.id)!.allianceRequests[0]!.ifDeclined, 50 - ALLIANCE_DECLINE_PENALTY)
+  assert.ok(respondToAllianceRequest(world, b.id, second.id, false).ok)
+  assert.equal(strengthOf(a, b), 50 - ALLIANCE_DECLINE_PENALTY)
+  assert.equal(strengthOf(b, a), 50 - ALLIANCE_DECLINE_PENALTY)
+
+  // A weak alliance ends outright.
+  world.allianceRequests = []
+  a.alliances = [{ nationId: b.id, strength: 6 }]
+  b.alliances = [{ nationId: a.id, strength: 6 }]
+  const third = propose(world, a, b)
+  assert.equal(statusFor(world, b.id)!.allianceRequests[0]!.ifDeclined, 0)
+  const ended = respondToAllianceRequest(world, b.id, third.id, false)
+  assert.match(ended.message, /ended/)
+  assert.equal(a.alliances.length, 0)
+  assert.equal(b.alliances.length, 0)
+})
+
+test("after a decline the proposer must wait out a cooldown, which only applies in that direction", () => {
+  const { world, a, b } = twoPlayers()
+  const request = propose(world, a, b)
+  respondToAllianceRequest(world, b.id, request.id, false)
+  const declinedAt = world.tick
+  const blocked = acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id })
+  assert.equal(blocked.ok, false)
+  assert.match(blocked.message, /declined your last proposal/)
+  assert.match(blocked.message, new RegExp(`tick ${declinedAt + ALLIANCE_COOLDOWN_TICKS}`))
+  assert.equal(allianceBlockReason(world, b.id, a.id), null, "the other direction is not blocked")
+
+  runTicks(world, ALLIANCE_COOLDOWN_TICKS - 1)
+  assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id }).ok, false)
+  runTicks(world, 1)
+  assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id }).ok, true)
+})
+
+test("an unanswered proposal lapses without changing any strength, then starts the same cooldown", () => {
+  const { world, a, b } = twoPlayers()
+  a.alliances.push({ nationId: b.id, strength: 40 })
+  b.alliances.push({ nationId: a.id, strength: 40 })
+  const request = propose(world, a, b)
+  runTicks(world, ALLIANCE_REQUEST_TTL_TICKS - 1)
+  assert.equal(request.status, "pending")
+  runTicks(world, 1)
+  assert.equal(request.status, "expired")
+  assert.equal(strengthOf(a, b), 40)
+  assert.equal(strengthOf(b, a), 40)
+  assert.equal(statusFor(world, b.id)!.allianceRequests.length, 0)
+  assert.match(allianceBlockReason(world, a.id, b.id) ?? "", /never answered/)
+  assert.equal(respondToAllianceRequest(world, b.id, request.id, true).ok, false, "too late to answer")
+  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("never answered")))
+  // Old records are forgotten, which also ends the cooldown.
+  runTicks(world, 70)
+  assert.equal(world.allianceRequests.length, 0)
+  assert.equal(allianceBlockReason(world, a.id, b.id), null)
+})
+
+test("only the addressed nation can answer, once, and nobody can pile proposals on one another", () => {
+  const { world, a, b } = twoPlayers()
+  const request = propose(world, a, b)
+  assert.equal(respondToAllianceRequest(world, a.id, request.id, true).ok, false, "the proposer cannot accept their own proposal")
+  assert.equal(respondToAllianceRequest(world, "nobody", request.id, true).ok, false)
+  assert.equal(respondToAllianceRequest(world, b.id, "r-missing", true).ok, false)
+  assert.equal(request.status, "pending")
+
+  assert.match(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id }).message, /still waiting/)
+  assert.match(acceptOrder(world, b.id, { type: "alliance", targetRegionId: -1, allyNationId: a.id }).message, /already proposed/)
+
+  assert.ok(respondToAllianceRequest(world, b.id, request.id, true).ok)
+  assert.equal(respondToAllianceRequest(world, b.id, request.id, false).ok, false, "a second answer is refused")
+  assert.equal(strengthOf(a, b) !== undefined, true, "and the first answer stands")
+})
+
+test("two nations proposing to each other at once agree without a prompt", () => {
+  const { world, a, b } = twoPlayers()
+  giveSecondSlot(a)
+  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id }).ok)
+  assert.ok(acceptOrder(world, b.id, { type: "alliance", targetRegionId: -1, allyNationId: a.id }).ok)
+  runTicks(world, 4)
+  assert.ok((strengthOf(a, b) ?? 0) > 0)
+  assert.equal(strengthOf(a, b), strengthOf(b, a))
+  assert.equal(world.allianceRequests.filter((r) => r.status === "pending").length, 0)
+})
+
+test("a proposal cannot be accepted, and lapses, once the two nations are at war", () => {
+  const { world, a, b } = twoPlayers()
+  const request = propose(world, a, b)
+  const target = world.regions.find((region) => region.ownerId === b.id)!
+  world.conflicts.push({ id: "c-test", kind: "war", regionId: target.id, intensity: 50, attackerId: a.id, defenderId: b.id })
+  const answer = respondToAllianceRequest(world, b.id, request.id, true)
+  assert.equal(answer.ok, false)
+  assert.match(answer.message, /conflict/)
+  assert.equal(request.status, "expired")
+  assert.equal(strengthOf(a, b), undefined)
+  assert.equal(statusFor(world, b.id)!.allianceRequests.length, 0)
+})
+
+test("old saves without any proposals gain an empty list, and proposals survive a JSON round trip", () => {
+  const { world, a, b } = twoPlayers()
+  const request = propose(world, a, b)
+  const copy = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
+  assert.equal(copy.allianceRequests[0]!.id, request.id)
+  assert.ok(respondToAllianceRequest(copy, b.id, request.id, true).ok)
+
+  const legacy = JSON.parse(JSON.stringify(createWorld())) as Record<string, unknown>
+  delete legacy.allianceRequests
+  assert.deepEqual(normalizeWorld(legacy as unknown as World).allianceRequests, [])
+})
+
+test("bots do not pester a player with proposals while one is open or after a refusal", () => {
+  const world = createWorld({ randomEvents: false })
+  const player = claim(world, "Quiet Realm").nation
+  const bot = world.nations.find((nation) => nation.isBot)!
+  // Put the bot next to the player so that it has someone to propose to.
+  const home = world.regions.find((region) => region.ownerId === player.id)!
+  const next = regionById(world, home.neighbors.find((id) => regionById(world, id).ownerId === null)!)
+  next.ownerId = bot.id
+
+  const seen = new Set<string>()
+  let pendingFromBot = 0
+  for (let i = 0; i < 160; i++) {
+    advanceTick(world)
+    const open = world.allianceRequests.filter((r) => r.status === "pending" && r.fromNationId === bot.id && r.toNationId === player.id)
+    pendingFromBot = Math.max(pendingFromBot, open.length)
+    for (const r of world.allianceRequests) if (r.fromNationId === bot.id && r.toNationId === player.id) seen.add(r.id)
+    // The player is away the whole time, or refuses everything that arrives.
+    if (i % 2 === 0) for (const r of open) respondToAllianceRequest(world, player.id, r.id, false)
+  }
+  assert.ok(seen.size >= 1, "the bot did propose")
+  assert.equal(pendingFromBot, 1, "never two open proposals from the same bot to the same player")
+  assert.ok(seen.size <= Math.ceil(160 / (4 + ALLIANCE_COOLDOWN_TICKS)) + 1, `at most one proposal per cooldown (saw ${seen.size})`)
 })

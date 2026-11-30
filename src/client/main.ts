@@ -27,6 +27,18 @@ interface StatusView {
   population: number
   orders: { id: string; text: string; resolvesAtTick: number }[]
   alliances: { name: string; strength: number }[]
+  allianceRequests: AllianceRequestView[]
+  proposals: { toName: string; expiresTick: number }[]
+}
+interface AllianceRequestView {
+  id: string
+  fromName: string
+  fromRegions: number
+  fromWealth: number
+  expiresTick: number
+  strength: number | null
+  ifAccepted: number
+  ifDeclined: number | null
 }
 interface RegionSheet {
   id: number
@@ -179,6 +191,8 @@ const els = {
   own: $("own"),
   border: $("border"),
   log: $("log"),
+  requests: $("requests"),
+  requestList: $("request-list"),
   admin: $("admin"),
   adminToggle: $("admin-toggle"),
   adminForm: $<HTMLFormElement>("admin-form"),
@@ -436,7 +450,39 @@ function renderSelected(current: StateMsg): void {
   }
 }
 
+function renderRequests(current: StateMsg): void {
+  const requests = current.info?.status.allianceRequests ?? []
+  els.requests.hidden = requests.length === 0
+  els.requestList.replaceChildren(
+    ...requests.map((request) => {
+      const reply = (accept: boolean): void => {
+        send({ type: "alliance", requestId: request.id, accept })
+      }
+      const accept = h("button", { type: "button" }, "Accept")
+      const decline = h("button", { type: "button" }, "Decline")
+      accept.addEventListener("click", () => reply(true))
+      decline.addEventListener("click", () => reply(false))
+      const now = request.strength === null ? "No alliance yet" : `Alliance strength now ${request.strength}`
+      const onAccept = request.strength === null ? `Accepting forms an alliance at strength ${request.ifAccepted}.` : `Accepting raises it to ${request.ifAccepted}.`
+      const onDecline =
+        request.ifDeclined === null
+          ? "Declining changes nothing, but they cannot ask again for a while."
+          : request.ifDeclined === 0
+            ? "Declining ends the alliance."
+            : `Declining lowers it to ${request.ifDeclined}.`
+      return h(
+        "div",
+        { class: "request" },
+        h("p", {}, h("strong", {}, request.fromName), ` proposes an alliance. They hold ${request.fromRegions} region${request.fromRegions === 1 ? "" : "s"} and ${request.fromWealth} wealth.`),
+        h("p", { class: "effects" }, `${now}. ${onAccept} ${onDecline} Answer by tick ${request.expiresTick}.`),
+        h("div", { class: "actions" }, accept, decline),
+      )
+    }),
+  )
+}
+
 function renderPanel(current: StateMsg): void {
+  renderRequests(current)
   const info = current.info
   els.claim.hidden = info !== null
   els.game.hidden = info === null
@@ -478,6 +524,7 @@ function renderPanel(current: StateMsg): void {
         ["Regions", String(status.regions)],
         ["Population", String(status.population)],
         ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (${item.strength})`).join(", ") : "none"],
+        ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
         ["Conflicts", info.conflicts.length ? info.conflicts.map((item) => `${item.kind} in ${item.regionName} (${item.intensity})`).join("; ") : "none"],
       ]),
     ),
