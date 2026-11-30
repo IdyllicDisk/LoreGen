@@ -85,6 +85,7 @@ interface StateMsg {
   map: MapView
   info: InfoReport | null
   log: LogEntry[]
+  ending: { tick: number; reason: "last-standing" | "all-allied"; won: boolean } | null
 }
 type ServerMsg =
   | StateMsg
@@ -191,6 +192,9 @@ const els = {
   own: $("own"),
   border: $("border"),
   log: $("log"),
+  ending: $("ending"),
+  endingTitle: $("ending-title"),
+  endingText: $("ending-text"),
   requests: $("requests"),
   requestList: $("request-list"),
   admin: $("admin"),
@@ -450,8 +454,27 @@ function renderSelected(current: StateMsg): void {
   }
 }
 
+function renderEnding(current: StateMsg): void {
+  const ending = current.ending
+  els.ending.hidden = ending === null
+  els.ending.classList.toggle("won", ending?.won === true)
+  els.cmdForm.hidden = ending !== null
+  if (!ending) return
+  if (ending.won) {
+    els.endingTitle.textContent = "Victory!"
+    els.endingText.textContent =
+      ending.reason === "last-standing"
+        ? "Every other nation has fallen. Yours is the last one standing."
+        : "Every surviving nation stands allied at full strength, and yours is the wealthiest of them."
+  } else {
+    els.endingTitle.textContent = "The game has ended"
+    els.endingText.textContent =
+      ending.reason === "last-standing" ? "Only one nation still holds land." : "Every surviving nation is allied with every other at full strength."
+  }
+}
+
 function renderRequests(current: StateMsg): void {
-  const requests = current.info?.status.allianceRequests ?? []
+  const requests = current.ending ? [] : (current.info?.status.allianceRequests ?? [])
   els.requests.hidden = requests.length === 0
   els.requestList.replaceChildren(
     ...requests.map((request) => {
@@ -482,9 +505,10 @@ function renderRequests(current: StateMsg): void {
 }
 
 function renderPanel(current: StateMsg): void {
+  renderEnding(current)
   renderRequests(current)
   const info = current.info
-  els.claim.hidden = info !== null
+  els.claim.hidden = info !== null || current.ending !== null
   els.game.hidden = info === null
   if (!info) {
     const open = current.homelandsOpen
@@ -585,7 +609,7 @@ function renderClock(): void {
   const seconds = total % 60
   const pad = (n: number): string => String(n).padStart(2, "0")
   const left = hours > 0 ? `${hours}h ${pad(minutes)}m` : `${minutes}m ${pad(seconds)}s`
-  els.clock.textContent = `Tick ${state.tick} · next in ${left}`
+  els.clock.textContent = state.ending ? `Tick ${state.tick} · game over` : `Tick ${state.tick} · next in ${left}`
 }
 
 // ---- input ----------------------------------------------------------------

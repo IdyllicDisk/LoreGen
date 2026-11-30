@@ -146,3 +146,6 @@ footer { padding: 8px 16px 16px; text-align: right; }
 .request .effects { color: var(--muted); font-size: 13px; }
 .request .actions { margin-top: 6px; }
 .request .actions button { margin-right: 8px; }
+
+.card.ending { border-color: var(--accent); background: rgba(232, 185, 35, 0.1); }
+.card.ending.won h2 { color: var(--accent); font-size: 22px; }

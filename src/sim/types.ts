@@ -66,6 +66,13 @@ export interface AllianceRequest {
   resolvedTick?: number
 }
 
+/** How a finished game ended and who won. The world stops ticking once this is set. */
+export interface GameOver {
+  tick: number
+  reason: "last-standing" | "all-allied"
+  winnerNationId: string
+}
+
 export interface Nation {
   id: string
   name: string
@@ -142,6 +149,8 @@ export interface World {
   orders: GameOrder[]
   conflicts: Conflict[]
   log: LogEntry[]
+  /** Set once the game has ended. Absent while it is still being played. */
+  gameOver?: GameOver
   /** Open and recently settled alliance proposals. Absent in older saves, which normalizeWorld fills in. */
   allianceRequests: AllianceRequest[]
 }

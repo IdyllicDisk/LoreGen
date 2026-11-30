@@ -1,4 +1,5 @@
 import { acceptOrder, allianceBlockReason, atWar, slotsUsed } from "./orders.js"
+import { FULL_ALLIANCE } from "./ending.js"
 import { foodUpkeep, movementCost, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import type { OrderDraft, Region, World } from "./types.js"
@@ -78,6 +79,15 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
     if (field) {
       return { type: "develop", targetRegionId: field.id, workers: Math.min(8, field.workers - 2), focus: "farm" }
     }
+  }
+
+  // Every bot works towards full alliance with every other bot, wherever it lies, until none is left below 100.
+  for (const other of world.nations) {
+    if (!other.isBot || other.id === nationId) continue
+    if ((nation.alliances.find((item) => item.nationId === other.id)?.strength ?? 0) >= FULL_ALLIANCE) continue
+    if (!world.regions.some((region) => region.ownerId === other.id)) continue
+    if (atWar(world, nationId, other.id) || allianceBlockReason(world, nationId, other.id)) continue
+    return { type: "alliance", targetRegionId: -1, allyNationId: other.id }
   }
 
   const neighborNations = new Set<string>()

@@ -163,6 +163,7 @@ export function claimNation(
   name: string,
   regionId?: number,
 ): { ok: true; nation: Nation; region: Region } | { ok: false; message: string } {
+  if (world.gameOver) return { ok: false, message: "The game has ended." }
   const cleaned = name.trim()
   if (cleaned.length < 3 || cleaned.length > 24) {
     return { ok: false, message: "Nation names must be 3 to 24 characters." }

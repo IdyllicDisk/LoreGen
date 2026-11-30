@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, respondToAllianceRequest, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, respondToAllianceRequest, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
@@ -156,6 +156,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       map: publicMap(world),
       info: conn.nationId ? buildInfo(world, conn.nationId) : null,
       log: visibleLog(world, conn.nationId ?? "~spectator"),
+      ending: endingFor(world, conn.nationId),
     }
   }
 

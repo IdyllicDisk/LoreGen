@@ -264,3 +264,16 @@ function orderLine(
   const from = fromRegionId == null ? "" : ` from region ${fromRegionId}`
   return `attack ${target}${from} with ${soldiers} soldiers`
 }
+
+export interface EndingView {
+  tick: number
+  reason: "last-standing" | "all-allied"
+  /** True only for the winner's own connection. Nobody else is told who won. */
+  won: boolean
+}
+
+export function endingFor(world: World, nationId: string | null): EndingView | null {
+  const over = world.gameOver
+  if (!over) return null
+  return { tick: over.tick, reason: over.reason, won: nationId !== null && nationId === over.winnerNationId }
+}

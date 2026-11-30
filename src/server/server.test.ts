@@ -591,3 +591,79 @@ test("declining a proposal tells the proposer", async () => {
     await t.cleanup()
   }
 })
+
+// ---- the end of the game over the wire -------------------------------------------------------------------------------
+
+test("when one nation remains, only its player is told they won; everyone sees the game is over, and it stays over after a restart", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const winner = await join(server, "Alpha Realm")
+    const loser = await join(server, "Beta Realm")
+    const watcher = await Client.open(server.port)
+    await watcher.next("config")
+    watcher.send({ type: "hello" })
+    await watcher.next("state")
+
+    const alpha = server.world.nations.find((nation) => nation.name === "Alpha Realm")!
+    for (const region of server.world.regions) if (region.ownerId && region.ownerId !== alpha.id) region.ownerId = alpha.id
+    await server.tickNow()
+
+    const won = await winner.client.next("state", (m) => m.ending !== null)
+    assert.equal(won.ending.won, true)
+    assert.equal(won.ending.reason, "last-standing")
+    assert.ok((won.log as { text: string }[]).some((entry) => entry.text.startsWith("Victory!")))
+
+    const lost = await loser.client.next("state", (m) => m.ending !== null)
+    assert.equal(lost.ending.won, false)
+    assert.equal((lost.log as { text: string }[]).some((entry) => entry.text.includes("Victory")), false)
+    assert.ok((lost.log as { text: string }[]).some((entry) => entry.text.startsWith("The game has ended")))
+    assert.equal(JSON.stringify(lost).includes('"winnerNationId"'), false)
+
+    const seen = await watcher.next("state", (m) => m.ending !== null)
+    assert.equal(seen.ending.won, false)
+
+    // Nothing more can be done in a finished game.
+    loser.client.send({ type: "command", text: "enlist 5 workers at region 1" })
+    assert.match((await loser.client.next("result")).message, /has ended/)
+    watcher.send({ type: "claim", name: "Latecomer Realm" })
+    assert.match((await watcher.next("result")).message, /has ended/)
+    const tick = server.world.tick
+    await server.tickNow()
+    assert.equal(server.world.tick, tick)
+
+    await server.close()
+    const again = await t.start()
+    assert.equal(again.world.gameOver?.winnerNationId, alpha.id)
+    const returning = await Client.open(again.port)
+    await returning.next("config")
+    returning.send({ type: "hello", token: winner.token })
+    await returning.next("hello")
+    assert.equal((await returning.next("state")).ending.won, true)
+    for (const client of [winner.client, loser.client, watcher, returning]) await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("an admin reset after the game has ended starts a fresh, playable world", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123" })
+    const { client } = await join(server, "Alpha Realm")
+    const alpha = server.world.nations.find((nation) => nation.name === "Alpha Realm")!
+    for (const region of server.world.regions) if (region.ownerId) region.ownerId = alpha.id
+    await server.tickNow()
+    assert.ok(server.world.gameOver)
+    client.send({ type: "admin", action: "reset", key: "open-sesame-123" })
+    assert.equal((await client.next("admin")).ok, true)
+    assert.equal(server.world.gameOver, undefined)
+    const fresh = await client.next("state", (m) => m.tick === 0 && m.ending === null)
+    assert.equal(fresh.info, null)
+    client.send({ type: "claim", name: "Second Realm" })
+    assert.ok((await client.next("claimed")).token)
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

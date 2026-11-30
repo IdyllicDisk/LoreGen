@@ -1,6 +1,7 @@
 import { issueBotOrders } from "./bots.js"
 import { applyEnvironment, recoverQuietRegions } from "./environment.js"
 import { expireAllianceRequests, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
+import { checkEnding, declareEnding } from "./ending.js"
 import { applyPopulationGrowth } from "./population.js"
 import type { Outcome, World } from "./types.js"
 
@@ -10,6 +11,8 @@ export interface TickReport {
 }
 
 export function advanceTick(world: World): TickReport {
+  // A finished game stays exactly as it ended.
+  if (world.gameOver) return { tick: world.tick, outcomes: [] }
   world.tick += 1
   if (world.randomEvents) {
     applyEnvironment(world)
@@ -19,6 +22,11 @@ export function advanceTick(world: World): TickReport {
   const outcomes = [...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   expireAllianceRequests(world)
   for (const nation of world.nations) refreshSkill(world, nation)
+  const ending = checkEnding(world)
+  if (ending) {
+    declareEnding(world, ending)
+    return { tick: world.tick, outcomes }
+  }
   if (world.botsEnabled) issueBotOrders(world)
   return { tick: world.tick, outcomes }
 }

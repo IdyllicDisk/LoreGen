@@ -9,6 +9,7 @@ import {
   acceptOrder,
   advanceTick,
   allianceBlockReason,
+  endingFor,
   applyPopulationGrowth,
   battleOutcome,
   botIntent,
@@ -1121,7 +1122,8 @@ test("an alliance with a bot is still agreed when the talks end, without any pro
   runTicks(world, 4)
   assert.ok((strengthOf(a, bot) ?? 0) > 0)
   assert.equal(strengthOf(bot, a), strengthOf(a, bot))
-  assert.equal(world.allianceRequests.length, 0)
+  assert.equal(world.allianceRequests.filter((r) => r.status === "pending").length, 0, "no prompt for a bot")
+  assert.equal(world.allianceRequests.filter((r) => r.status === "accepted").length, 1, "but the agreement is on record")
 })
 
 test("talks with another player end in a proposal that waits for an answer, and no alliance yet", () => {
@@ -1157,6 +1159,15 @@ test("accepting forms the alliance on both sides, and repeated accepted proposal
   assert.equal(strengthOf(b, a), s1)
   assert.ok(world.log.some((entry) => entry.audience === "public" && entry.text.includes("now allied")))
 
+  // Even an agreement starts a waiting period, in both directions.
+  assert.match(allianceBlockReason(world, a.id, b.id) ?? "", /agreed an alliance recently/)
+  assert.match(allianceBlockReason(world, b.id, a.id) ?? "", /agreed an alliance recently/)
+  assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id }).ok, false)
+  runTicks(world, ALLIANCE_COOLDOWN_TICKS - 1)
+  assert.notEqual(allianceBlockReason(world, a.id, b.id), null, "still waiting on the last tick of the period")
+  runTicks(world, 1)
+  assert.equal(allianceBlockReason(world, a.id, b.id), null)
+
   let previous = s1
   for (let round = 0; round < 4; round++) {
     const request = propose(world, a, b)
@@ -1169,6 +1180,7 @@ test("accepting forms the alliance on both sides, and repeated accepted proposal
     if (previous < 100) assert.ok(now >= Math.min(100, previous + ALLIANCE_ACCEPT_BONUS))
     assert.equal(strengthOf(b, a), now)
     previous = now
+    runTicks(world, ALLIANCE_COOLDOWN_TICKS)
   }
 })
 
@@ -1317,4 +1329,155 @@ test("bots do not pester a player with proposals while one is open or after a re
   assert.ok(seen.size >= 1, "the bot did propose")
   assert.equal(pendingFromBot, 1, "never two open proposals from the same bot to the same player")
   assert.ok(seen.size <= Math.ceil(160 / (4 + ALLIANCE_COOLDOWN_TICKS)) + 1, `at most one proposal per cooldown (saw ${seen.size})`)
+})
+
+// ---- the end of the game ---------------------------------------------------------------------------------------------
+
+/** Reads the ending through a function, so TypeScript does not remember an earlier assertion that it was unset. */
+const gameOverOf = (world: World) => world.gameOver
+
+/** Hands every region held by `others` to `winner`, which leaves the others wiped out. */
+function wipeOut(world: World, winner: Nation, others: Nation[]): void {
+  const gone = new Set(others.map((nation) => nation.id))
+  for (const region of world.regions) if (region.ownerId && gone.has(region.ownerId)) region.ownerId = winner.id
+}
+
+function allyFully(a: Nation, b: Nation, strength = 100): void {
+  a.alliances = a.alliances.filter((item) => item.nationId !== b.id).concat({ nationId: b.id, strength })
+  b.alliances = b.alliances.filter((item) => item.nationId !== a.id).concat({ nationId: a.id, strength })
+}
+
+test("the game ends when one nation remains, and only that nation is told it won", () => {
+  const world = quietWorld()
+  const player = claim(world, "Last Realm").nation
+  const bots = world.nations.filter((nation) => nation.isBot)
+  runTicks(world, 3)
+  assert.equal(world.gameOver, undefined, "not over while several nations hold land")
+  wipeOut(world, player, bots)
+  runTicks(world, 1)
+  assert.deepEqual(world.gameOver, { tick: world.tick, reason: "last-standing", winnerNationId: player.id })
+
+  assert.ok(world.log.some((entry) => entry.audience === player.id && entry.text.startsWith("Victory!")))
+  assert.ok(world.log.some((entry) => entry.audience === "public" && entry.text.startsWith("The game has ended")))
+  assert.equal(world.log.filter((entry) => entry.text.includes("Victory")).every((entry) => entry.audience === player.id), true, "victory is private")
+  assert.equal(endingFor(world, player.id)?.won, true)
+  assert.equal(endingFor(world, bots[0]!.id)?.won, false)
+  assert.equal(endingFor(world, null)?.won, false)
+  assert.equal(JSON.stringify(endingFor(world, null)).includes(player.id), false, "nobody else is told who won")
+})
+
+test("a finished game is frozen: no ticks, orders, answers or new nations", () => {
+  const world = quietWorld()
+  const player = claim(world, "Last Realm").nation
+  wipeOut(world, player, world.nations.filter((nation) => nation.isBot))
+  runTicks(world, 1)
+  const tick = world.tick
+  const before = JSON.stringify(world)
+  runTicks(world, 5)
+  assert.equal(JSON.stringify(world), before, "nothing changes any more")
+  assert.equal(world.tick, tick)
+  const home = world.regions.find((region) => region.ownerId === player.id)!
+  const order = acceptOrder(world, player.id, { type: "develop", targetRegionId: home.id, workers: 5, focus: "farm" })
+  assert.equal(order.ok, false)
+  assert.match(order.message, /has ended/)
+  assert.match(claimNation(world, "Latecomer").ok ? "" : (claimNation(world, "Latecomer") as { message: string }).message, /has ended/)
+  assert.match(respondToAllianceRequest(world, player.id, "r1", true).message, /has ended/)
+})
+
+test("the winner can be a bot, and then nobody is told they won", () => {
+  const world = quietWorld()
+  const player = claim(world, "Doomed Realm").nation
+  const [first, second] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
+  wipeOut(world, first, [player, second])
+  runTicks(world, 1)
+  assert.equal(gameOverOf(world)?.winnerNationId, first.id)
+  assert.equal(endingFor(world, player.id)?.won, false)
+  assert.equal(world.log.some((entry) => entry.audience === player.id && entry.text.includes("Victory")), false)
+})
+
+test("nothing can end before a player has founded a nation", () => {
+  const world = createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const [first, second] = world.nations as [Nation, Nation]
+  wipeOut(world, first, [second])
+  runTicks(world, 3)
+  assert.equal(world.gameOver, undefined)
+})
+
+test("the game also ends when every surviving nation is allied at 100 with every other, and the richest wins", () => {
+  const world = quietWorld()
+  const a = claim(world, "Alpha Realm").nation
+  const b = claim(world, "Beta Realm").nation
+  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
+  const all = [a, b, x, y]
+  a.wealth = 500
+  b.wealth = 900
+  x.wealth = 1500 // a bot can be the richest too
+  y.wealth = 100
+  for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) allyFully(all[i]!, all[j]!)
+  allyFully(a, b, 99) // one pair a single point short
+  runTicks(world, 2)
+  assert.equal(world.gameOver, undefined, "99 is not enough")
+  allyFully(a, b, 100)
+  a.alliances.find((item) => item.nationId === b.id)!.strength = 100
+  b.alliances.find((item) => item.nationId === a.id)!.strength = 99 // and a one-sided 100 is not enough either
+  runTicks(world, 1)
+  assert.equal(world.gameOver, undefined)
+  b.alliances.find((item) => item.nationId === a.id)!.strength = 100
+  runTicks(world, 1)
+  assert.equal(gameOverOf(world)?.reason, "all-allied")
+  assert.equal(gameOverOf(world)?.winnerNationId, x.id, "the wealthiest nation wins")
+  assert.equal(endingFor(world, x.id)?.won, true)
+  assert.equal(endingFor(world, b.id)?.won, false)
+  assert.equal(world.log.filter((entry) => entry.text.includes("Victory")).length, 1)
+})
+
+test("wiped-out nations do not hold up an all-allied ending, and a rejection keeps the game going", () => {
+  const world = quietWorld()
+  const a = claim(world, "Alpha Realm").nation
+  const b = claim(world, "Beta Realm").nation
+  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
+  wipeOut(world, x, [y]) // y is gone and has no alliances at all
+  allyFully(a, b, 90)
+  allyFully(a, x)
+  allyFully(b, x)
+  runTicks(world, 2)
+  assert.equal(world.gameOver, undefined, "a and b are only at 90")
+
+  // b is asked to strengthen the alliance, and says no: strength falls and the game goes on.
+  const request = propose(world, a, b)
+  assert.ok(respondToAllianceRequest(world, b.id, request.id, false).ok)
+  assert.equal(strengthOf(a, b), 90 - ALLIANCE_DECLINE_PENALTY)
+  runTicks(world, 1)
+  assert.equal(world.gameOver, undefined)
+
+  // After they agree all the way up, the dead nation y is ignored and the game ends.
+  allyFully(a, b, 100)
+  runTicks(world, 1)
+  assert.equal(gameOverOf(world)?.reason, "all-allied")
+})
+
+test("an old save without an ending, and a finished game, both survive a JSON round trip", () => {
+  const world = quietWorld()
+  const player = claim(world, "Last Realm").nation
+  assert.equal(normalizeWorld(JSON.parse(JSON.stringify(world)) as World).gameOver, undefined)
+  wipeOut(world, player, world.nations.filter((nation) => nation.isBot))
+  runTicks(world, 1)
+  const copy = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
+  assert.deepEqual(copy.gameOver, world.gameOver)
+  runTicks(copy, 3)
+  assert.equal(copy.tick, world.tick)
+})
+
+test("the two bot realms work towards full alliance with each other on their own", () => {
+  const world = createWorld({ randomEvents: false })
+  claim(world, "Observer Realm")
+  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
+  let first: number | undefined
+  for (let i = 0; i < 700 && world.gameOver === undefined; i++) {
+    advanceTick(world)
+    if (first === undefined && strengthOf(x, y) !== undefined) first = world.tick
+  }
+  assert.notEqual(first, undefined, "the bots allied at some point")
+  assert.ok((strengthOf(x, y) ?? 0) >= 60, `their alliance grew (now ${strengthOf(x, y)})`)
+  assert.equal(strengthOf(x, y), strengthOf(y, x))
 })
