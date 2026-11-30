@@ -10,6 +10,7 @@ import { parseCommand } from "../model/parse.js"
 import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, respondToAllianceRequest, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
+import { ChatLog, cleanChatText } from "./chat.js"
 import { Store, hashToken, newToken } from "./store.js"
 import type { SaveData, SaveStore } from "./store.js"
 
@@ -99,6 +100,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   const players = new Map<string, string>() // sha256(token) -> nation id
 
   const saved = await store.load()
+  const chat = new ChatLog(saved?.chat)
   if (saved) {
     // Older saves gain any fields added since they were written.
     world = normalizeWorld(saved.world)
@@ -131,7 +133,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
 
   // ---- persistence -------------------------------------------------------
   function saveNow(urgent = false): Promise<void> {
-    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) }, { urgent })
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot() }, { urgent })
   }
 
   function requestSave(): void {
@@ -302,12 +304,13 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     // Everything from here to the swap is synchronous, so no tick can start halfway through it.
-    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) }
+    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot() }
     const discarded = players.size
     const seed = randomInt(1, 2_147_483_647)
     world = createWorld({ seed })
     lastTickAt = now()
     players.clear()
+    chat.clear()
     for (const conn of conns) {
       conn.nationId = null
       send(conn.ws, { type: "reset" })
@@ -378,6 +381,47 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     }
   }
 
+  function chatError(conn: Conn, text: string): void {
+    send(conn.ws, { type: "chat-error", message: text })
+  }
+
+  /** Global messages go to every connection; private ones only to the two nations involved. */
+  function handleChat(conn: Conn, message: Record<string, unknown>): void {
+    if (!conn.nationId) return chatError(conn, "Claim a nation to take part in the chat.")
+    const sender = world.nations.find((nation) => nation.id === conn.nationId)
+    if (!sender) return chatError(conn, "Your nation could not be found.")
+    if (message.scope !== "global" && message.scope !== "private") return chatError(conn, "Choose global or private chat.")
+    const text = cleanChatText(message.text)
+    if (!text) return chatError(conn, "Write something to send.")
+
+    let recipient: { id: string; name: string } | undefined
+    if (message.scope === "private") {
+      const to = message.to
+      if (typeof to !== "string" || to.length > 64) return chatError(conn, "Choose a player to write to.")
+      if (to === sender.id) return chatError(conn, "You cannot write privately to yourself.")
+      const target = world.nations.find((nation) => nation.id === to)
+      // Only nations that a person commands can read a private message.
+      if (!target || !new Set(players.values()).has(target.id)) return chatError(conn, "That nation is not commanded by a player.")
+      recipient = target
+    }
+    if (!chat.allow(sender.id, now())) return chatError(conn, "You are sending messages too quickly. Wait a few seconds.")
+
+    const sent = chat.add({
+      at: now(),
+      scope: message.scope,
+      fromId: sender.id,
+      fromName: sender.name,
+      ...(recipient ? { toId: recipient.id, toName: recipient.name } : {}),
+      text,
+    })
+    for (const other of conns) {
+      if (sent.scope === "global" || other.nationId === sent.fromId || other.nationId === sent.toId) {
+        send(other.ws, { type: "chat", message: sent })
+      }
+    }
+    requestSave()
+  }
+
   function handleMessage(conn: Conn, message: Record<string, unknown>): void {
     switch (message.type) {
       case "hello": {
@@ -387,8 +431,11 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
           conn.nationId = players.get(hashToken(token)) ?? null
         }
         send(conn.ws, { type: "hello", loggedIn: conn.nationId !== null, nationId: conn.nationId })
-        return sendState(conn)
+        sendState(conn)
+        return send(conn.ws, { type: "chat-history", messages: chat.historyFor(conn.nationId) })
       }
+      case "chat":
+        return handleChat(conn, message)
       case "claim": {
         if (conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "You already command a nation." })
         if (!inviteOk(message.invite)) return send(conn.ws, { type: "result", ok: false, message: "That invite code is not valid." })

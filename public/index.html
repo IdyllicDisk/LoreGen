@@ -26,6 +26,23 @@
         <svg id="map" role="img" aria-label="Map of the realm"></svg>
       </div>
       <div id="selected" class="card"></div>
+
+      <section id="chat" class="card chat" aria-label="Chat">
+        <h2>Chat</h2>
+        <div class="tabs" role="tablist" aria-label="Chat channel">
+          <button type="button" role="tab" id="tab-global" class="tab" aria-selected="true" aria-controls="chat-log">Global<span id="badge-global" class="badge" hidden></span></button>
+          <button type="button" role="tab" id="tab-private" class="tab" aria-selected="false" aria-controls="chat-log">Private<span id="badge-private" class="badge" hidden></span></button>
+        </div>
+        <label id="chat-partner-row" class="partner" hidden>Write to
+          <select id="chat-partner" aria-label="Player to write to"></select>
+        </label>
+        <ol id="chat-log" class="chat-log" role="log" aria-live="polite" tabindex="0"></ol>
+        <form id="chat-form" autocomplete="off">
+          <input id="chat-input" maxlength="300" placeholder="Message everyone" aria-label="Chat message">
+          <button type="submit" id="chat-send">Send</button>
+        </form>
+        <p id="chat-msg" class="msg" role="status"></p>
+      </section>
     </section>
 
     <aside class="right">

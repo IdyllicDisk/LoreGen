@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -663,6 +663,214 @@ test("an admin reset after the game has ended starts a fresh, playable world", a
     client.send({ type: "claim", name: "Second Realm" })
     assert.ok((await client.next("claimed")).token)
     await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+// ---- chat ----------------------------------------------------------------------------------------------------------
+
+/** Waits long enough for a message that should never come, then reports what did. */
+async function quiet(client: Client, type: string, ms = 150): Promise<Msg[]> {
+  await new Promise((resolve) => setTimeout(resolve, ms))
+  return client.inbox.filter((m) => m.type === type)
+}
+
+test("global chat reaches every player and spectator, but only players can speak", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alder")
+    const b = await join(server, "Birch")
+    const watcher = await connect(server)
+
+    a.client.send({ type: "chat", scope: "global", text: "  Greetings,   all.  " })
+    for (const who of [a.client, b.client, watcher]) {
+      const got = (await who.next("chat")).message
+      assert.equal(got.text, "Greetings, all.")
+      assert.equal(got.fromName, "Alder")
+      assert.equal(got.scope, "global")
+      assert.equal(got.id, 1)
+    }
+
+    watcher.send({ type: "chat", scope: "global", text: "let me in" })
+    assert.match((await watcher.next("chat-error")).message, /Claim a nation/)
+    assert.equal((await quiet(a.client, "chat")).length, 0, "a spectator's attempt reaches nobody")
+
+    // A late joiner and a spectator both get the room's history.
+    const late = await Client.open(server.port)
+    await late.next("config")
+    late.send({ type: "hello" })
+    const history = await late.next("chat-history")
+    assert.deepEqual(history.messages.map((m: { text: string }) => m.text), ["Greetings, all."])
+    await late.close()
+    await a.client.close()
+    await b.client.close()
+    await watcher.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a private message reaches only its two players, and only they can ever read it back", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alder")
+    const b = await join(server, "Birch")
+    const c = await join(server, "Cedar")
+    const spy = await connect(server)
+    const idOf = (name: string): string => server.world.nations.find((n) => n.name === name)!.id
+
+    a.client.send({ type: "chat", scope: "private", to: idOf("Birch"), text: "between us" })
+    const sent = (await a.client.next("chat")).message
+    const received = (await b.client.next("chat")).message
+    assert.equal(sent.id, received.id)
+    assert.equal(received.text, "between us")
+    assert.equal(received.fromName, "Alder")
+    assert.equal(received.toName, "Birch")
+    assert.equal((await quiet(c.client, "chat")).length, 0, "a third player hears nothing")
+    assert.equal((await quiet(spy, "chat")).length, 0, "a spectator hears nothing")
+
+    // Reconnecting restores it for the two, and for nobody else.
+    for (const [who, expected] of [
+      [a, ["between us"]],
+      [b, ["between us"]],
+      [c, []],
+    ] as const) {
+      const again = await Client.open(server.port)
+      await again.next("config")
+      again.send({ type: "hello", token: who.token })
+      const history = await again.next("chat-history")
+      assert.deepEqual(history.messages.map((m: { text: string }) => m.text), expected)
+      await again.close()
+    }
+    await spy.close()
+    await a.client.close()
+    await b.client.close()
+    await c.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("private messages to yourself, to bots, to strangers or with a bad shape are refused", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alder")
+    const bot = server.world.nations.find((n) => n.isBot)!
+    const mine = server.world.nations.find((n) => n.name === "Alder")!.id
+    const refused = async (message: Record<string, unknown>, pattern: RegExp): Promise<void> => {
+      a.client.send({ type: "chat", ...message })
+      assert.match((await a.client.next("chat-error")).message, pattern)
+    }
+    await refused({ scope: "private", to: mine, text: "hi me" }, /yourself/)
+    await refused({ scope: "private", to: bot.id, text: "hello bot" }, /commanded by a player/)
+    await refused({ scope: "private", to: "nation-nope", text: "who?" }, /commanded by a player/)
+    await refused({ scope: "private", text: "to nobody" }, /Choose a player/)
+    await refused({ scope: "private", to: 12, text: "number" }, /Choose a player/)
+    await refused({ scope: "shout", text: "loud" }, /global or private/)
+    await refused({ text: "no scope" }, /global or private/)
+    await refused({ scope: "global", text: "   " }, /something/)
+    await refused({ scope: "global", text: { not: "text" } }, /something/)
+    assert.equal((await quiet(a.client, "chat")).length, 0)
+    assert.equal(server.world.nations.length > 0, true)
+    await a.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("chat text is cleaned and capped on the server, and markup is passed on as plain text", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alder")
+    a.client.send({ type: "chat", scope: "global", text: `<img src=x onerror=alert(1)>\n‮${"y".repeat(400)}` })
+    const got = (await a.client.next("chat")).message
+    assert.equal(got.text.length, 300)
+    assert.ok(got.text.startsWith("<img src=x onerror=alert(1)> "), "stored as typed, with the line break flattened and the override removed")
+    assert.ok(!got.text.includes("‮"))
+    await a.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("chat is rate limited per nation, even across reconnects", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ now: () => 1_000_000 })
+    const a = await join(server, "Alder")
+    for (let i = 0; i < 6; i++) {
+      a.client.send({ type: "chat", scope: "global", text: `line ${i}` })
+      await a.client.next("chat")
+    }
+    a.client.send({ type: "chat", scope: "global", text: "one too many" })
+    assert.match((await a.client.next("chat-error")).message, /too quickly/)
+    await a.client.close()
+
+    const again = await Client.open(server.port)
+    await again.next("config")
+    again.send({ type: "hello", token: a.token })
+    await again.next("hello")
+    again.send({ type: "chat", scope: "global", text: "fresh socket" })
+    assert.match((await again.next("chat-error")).message, /too quickly/)
+    await again.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("chat survives a restart, is archived with a reset world and starts empty in the new one", async () => {
+  const t = await rig()
+  try {
+    const first = await t.start({ adminKey: "open-sesame-123" })
+    const a = await join(first, "Alder")
+    const b = await join(first, "Birch")
+    const bId = first.world.nations.find((n) => n.name === "Birch")!.id
+    a.client.send({ type: "chat", scope: "global", text: "for everyone" })
+    await a.client.next("chat")
+    a.client.send({ type: "chat", scope: "private", to: bId, text: "for Birch" })
+    await a.client.next("chat")
+    await b.client.close()
+    await a.client.close()
+    await first.close()
+
+    const second = await t.start({ adminKey: "open-sesame-123" })
+    const back = await Client.open(second.port)
+    await back.next("config")
+    back.send({ type: "hello", token: b.token })
+    const history = await back.next("chat-history")
+    assert.deepEqual(history.messages.map((m: { text: string }) => m.text), ["for everyone", "for Birch"])
+
+    back.send({ type: "admin", action: "reset", key: "open-sesame-123" })
+    assert.equal((await back.next("admin")).ok, true)
+    const fresh = await Client.open(second.port)
+    await fresh.next("config")
+    fresh.send({ type: "hello" })
+    assert.deepEqual((await fresh.next("chat-history")).messages, [])
+    await fresh.close()
+    await back.close()
+
+    const archive = (await readdir(path.join(t.dataDir, "archive"))).find((name) => name.startsWith("world-before-reset-"))!
+    const kept = JSON.parse(await readFile(path.join(t.dataDir, "archive", archive), "utf8")) as { chat: { text: string }[] }
+    assert.deepEqual(kept.chat.map((m) => m.text), ["for everyone", "for Birch"])
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("chat keeps working after the game has ended", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alder")
+    server.world.gameOver = { tick: 1, reason: "last-standing", winnerNationId: server.world.nations[0]!.id }
+    a.client.send({ type: "chat", scope: "global", text: "well played" })
+    assert.equal((await a.client.next("chat")).message.text, "well played")
+    await a.client.close()
   } finally {
     await t.cleanup()
   }

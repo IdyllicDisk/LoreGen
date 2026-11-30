@@ -87,8 +87,21 @@ interface StateMsg {
   log: LogEntry[]
   ending: { tick: number; reason: "last-standing" | "all-allied"; won: boolean } | null
 }
+interface ChatMsg {
+  id: number
+  at: number
+  scope: "global" | "private"
+  fromId: string
+  fromName: string
+  toId?: string
+  toName?: string
+  text: string
+}
 type ServerMsg =
   | StateMsg
+  | { type: "chat-history"; messages: ChatMsg[] }
+  | { type: "chat"; message: ChatMsg }
+  | { type: "chat-error"; message: string }
   | { type: "config"; inviteRequired: boolean; adminEnabled?: boolean }
   | { type: "admin"; ok: boolean; message: string }
   | { type: "reset" }
@@ -102,6 +115,8 @@ const NODE_W = 104
 const NODE_H = 60
 const MAP_PAD = 70
 const TOKEN_KEY = "loregen.token"
+const CHAT_READ_KEY = "loregen.chatRead"
+const CHAT_CLIENT_KEPT = 600
 const HELP = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
   "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
@@ -150,6 +165,23 @@ function saveToken(token: string | null): void {
   }
 }
 
+function loadChatRead(): Record<string, number> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(CHAT_READ_KEY) ?? "{}")
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === "number" && Number.isFinite(value)))
+  } catch {
+    return {}
+  }
+}
+function saveChatRead(): void {
+  try {
+    localStorage.setItem(CHAT_READ_KEY, JSON.stringify(chatRead))
+  } catch {
+    // Without storage, earlier messages simply show as new after a reload.
+  }
+}
+
 // ---- state ----------------------------------------------------------------
 let socket: WebSocket | null = null
 let retryMs = 1000
@@ -162,6 +194,14 @@ let clockOffset = 0
 let zoom: "fit" | number = "fit"
 let view = { x: 0, y: 0, w: 800, h: 540 }
 let centred = false
+let chatMessages: ChatMsg[] = []
+let chatTab: "global" | "private" = "global"
+let chatPartner: string | null = null
+/** Highest message id the player has seen in each conversation ("global" or the other nation's id). */
+let chatRead: Record<string, number> = loadChatRead()
+let chatDrawn = ""
+let chatPartnersDrawn = ""
+let chatLastAttempt = ""
 
 const els = {
   conn: $("conn"),
@@ -203,6 +243,16 @@ const els = {
   adminKey: $<HTMLInputElement>("admin-key"),
   adminSubmit: $<HTMLButtonElement>("admin-submit"),
   adminMsg: $("admin-msg"),
+  tabGlobal: $<HTMLButtonElement>("tab-global"),
+  tabPrivate: $<HTMLButtonElement>("tab-private"),
+  badgeGlobal: $("badge-global"),
+  badgePrivate: $("badge-private"),
+  chatPartnerRow: $("chat-partner-row"),
+  chatPartner: $<HTMLSelectElement>("chat-partner"),
+  chatLog: $("chat-log"),
+  chatForm: $<HTMLFormElement>("chat-form"),
+  chatInput: $<HTMLInputElement>("chat-input"),
+  chatMsg: $("chat-msg"),
 }
 
 function send(message: Record<string, unknown>): void {
@@ -265,6 +315,28 @@ function handle(message: ServerMsg): void {
       homelandId = null
       selectedId = null
       centred = false
+      chatMessages = []
+      chatRead = {}
+      saveChatRead()
+      chatPartner = null
+      chatTab = "global"
+      chatDrawn = ""
+      chatPartnersDrawn = ""
+      if (state) renderChat(state)
+      break
+    case "chat-history":
+      chatMessages = message.messages.slice(-CHAT_CLIENT_KEPT)
+      // What was said before this visit is not "new" in the global room; private messages left while away are.
+      if (!("global" in chatRead)) chatRead.global = Math.max(0, ...chatMessages.filter((m) => m.scope === "global").map((m) => m.id))
+      if (state) renderChat(state)
+      break
+    case "chat":
+      if (!chatMessages.some((m) => m.id === message.message.id)) chatMessages = [...chatMessages, message.message].slice(-CHAT_CLIENT_KEPT)
+      if (state) renderChat(state)
+      break
+    case "chat-error":
+      say(els.chatMsg, message.message, false)
+      if (!els.chatInput.value) els.chatInput.value = chatLastAttempt
       break
     case "hello":
       if (!message.loggedIn && loadToken()) saveToken(null)
@@ -304,7 +376,105 @@ function render(): void {
   renderSelected(state)
   renderPanel(state)
   renderLog(state)
+  renderChat(state)
   renderClock()
+}
+
+// ---- chat -----------------------------------------------------------------
+function chatKey(message: ChatMsg, me: string | null): string | null {
+  if (message.scope === "global") return "global"
+  return message.fromId === me ? (message.toId ?? null) : message.fromId
+}
+
+function chatUnread(key: string, me: string | null): number {
+  const seen = chatRead[key] ?? 0
+  return chatMessages.filter((m) => chatKey(m, me) === key && m.fromId !== me && m.id > seen).length
+}
+
+function markChatRead(key: string, me: string | null): void {
+  const newest = Math.max(0, ...chatMessages.filter((m) => chatKey(m, me) === key).map((m) => m.id))
+  if (newest > (chatRead[key] ?? 0) || !(key in chatRead)) {
+    chatRead[key] = newest
+    saveChatRead()
+  }
+}
+
+/** The person to show first: whoever wrote most recently and unread, else the latest conversation, else the first listed. */
+function bestPartner(partners: { id: string }[], me: string | null): string | null {
+  let best: { id: string; rank: number } | null = null
+  for (const partner of partners) {
+    const talk = chatMessages.filter((m) => chatKey(m, me) === partner.id)
+    const last = talk.at(-1)?.id ?? 0
+    const rank = chatUnread(partner.id, me) > 0 ? 1_000_000_000 + last : last
+    if (!best || rank > best.rank) best = { id: partner.id, rank }
+  }
+  return best?.id ?? null
+}
+
+function renderChat(current: StateMsg): void {
+  const me = current.info?.status.nationId ?? null
+  const partners = current.map.nations.filter((nation) => !nation.isBot && nation.id !== me)
+  if (!me) chatTab = "global"
+  if (chatPartner && !partners.some((nation) => nation.id === chatPartner)) chatPartner = null
+  if (!chatPartner) chatPartner = bestPartner(partners, me)
+
+  const privateTab = chatTab === "private"
+  const key = privateTab ? chatPartner : "global"
+  if (key && !document.hidden) markChatRead(key, me)
+
+  els.tabGlobal.setAttribute("aria-selected", String(!privateTab))
+  els.tabPrivate.setAttribute("aria-selected", String(privateTab))
+  els.tabPrivate.disabled = me === null
+  const globalUnread = chatUnread("global", me)
+  const privateUnread = partners.reduce((sum, nation) => sum + chatUnread(nation.id, me), 0)
+  els.badgeGlobal.hidden = globalUnread === 0
+  els.badgeGlobal.textContent = String(globalUnread)
+  els.badgePrivate.hidden = privateUnread === 0
+  els.badgePrivate.textContent = String(privateUnread)
+
+  els.chatPartnerRow.hidden = !(privateTab && me)
+  const options = partners.map((nation) => ({ id: nation.id, label: `${nation.name}${chatUnread(nation.id, me) ? ` (${chatUnread(nation.id, me)} new)` : ""}` }))
+  const optionSig = options.map((option) => `${option.id}\u0000${option.label}`).join("\u0001")
+  if (optionSig !== chatPartnersDrawn) {
+    chatPartnersDrawn = optionSig
+    els.chatPartner.replaceChildren(...options.map((option) => h("option", { value: option.id }, option.label)))
+  }
+  if (chatPartner) els.chatPartner.value = chatPartner
+
+  const rows = key ? chatMessages.filter((m) => chatKey(m, me) === key) : []
+  const sig = `${key ?? "-"}|${me ?? "-"}|${rows.length}|${rows.at(-1)?.id ?? 0}`
+  if (sig !== chatDrawn) {
+    const log = els.chatLog
+    const stick = chatDrawn.split("|")[0] !== sig.split("|")[0] || log.scrollHeight - log.scrollTop - log.clientHeight < 24
+    chatDrawn = sig
+    const colours = new Map(current.map.nations.map((nation) => [nation.id, nation.color]))
+    const items = rows.map((message) => {
+      const who = h("span", { class: "who" }, message.fromName)
+      const colour = colours.get(message.fromId)
+      if (colour && message.fromId !== me) who.style.color = colour
+      const time = new Date(message.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      return h("li", { class: message.fromId === me ? "mine" : "" }, h("span", { class: "when" }, time), " ", who, " ", message.text)
+    })
+    if (items.length === 0) {
+      const hint = privateTab
+        ? partners.length === 0
+          ? "No other player has founded a nation yet."
+          : "No messages with this player yet."
+        : "No messages yet."
+      items.push(h("li", { class: "empty" }, hint))
+    }
+    log.replaceChildren(...items)
+    if (stick) log.scrollTop = log.scrollHeight
+  }
+
+  const canWrite = me !== null && (!privateTab || chatPartner !== null)
+  els.chatForm.hidden = !canWrite
+  const partnerName = partners.find((nation) => nation.id === chatPartner)?.name
+  els.chatInput.placeholder = privateTab && partnerName ? `Message ${partnerName} privately` : "Message everyone"
+  if (!me) {
+    els.chatMsg.textContent = "Claim a nation to join the conversation."
+    els.chatMsg.className = "msg"
+  }
 }
 
 function scaleNow(): number {
@@ -658,6 +828,35 @@ els.cmdForm.addEventListener("submit", (event) => {
   if (!text) return
   els.cmdMsg.textContent = ""
   send({ type: "command", text })
+})
+
+function chooseChatTab(tab: "global" | "private"): void {
+  chatTab = tab
+  els.chatMsg.textContent = ""
+  chatDrawn = ""
+  if (state) renderChat(state)
+}
+els.tabGlobal.addEventListener("click", () => chooseChatTab("global"))
+els.tabPrivate.addEventListener("click", () => chooseChatTab("private"))
+els.chatPartner.addEventListener("change", () => {
+  chatPartner = els.chatPartner.value || null
+  els.chatMsg.textContent = ""
+  chatDrawn = ""
+  if (state) renderChat(state)
+})
+els.chatForm.addEventListener("submit", (event) => {
+  event.preventDefault()
+  const text = els.chatInput.value.trim()
+  if (!text) return
+  if (chatTab === "private" && !chatPartner) return
+  els.chatMsg.textContent = ""
+  chatLastAttempt = text
+  send({ type: "chat", scope: chatTab, ...(chatTab === "private" ? { to: chatPartner } : {}), text })
+  els.chatInput.value = ""
+})
+// Messages that arrived while the tab was hidden count as read once the player comes back.
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && state) renderChat(state)
 })
 
 els.zoomIn.addEventListener("click", () => setZoom(scaleNow() * 1.25))

@@ -12,6 +12,8 @@ export interface SaveData {
   world: World
   /** sha256(token) -> nation id. Raw tokens are never written to disk. */
   players: Record<string, string>
+  /** Chat history. Absent in saves written before chat existed. */
+  chat?: unknown[]
 }
 
 const SNAPSHOTS_KEPT = 30
