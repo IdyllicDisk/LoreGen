@@ -1,0 +1,118 @@
+:root {
+  --bg: #1b1a17;
+  --panel: #26241f;
+  --panel-2: #302d27;
+  --ink: #ece4d2;
+  --muted: #a69d88;
+  --accent: #e8b923;
+  --good: #7bc47f;
+  --bad: #e07a6b;
+  --line: #433f36;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+header h1 { margin: 0; font-size: 20px; letter-spacing: 0.04em; color: var(--accent); }
+.clock { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; border: 1px solid var(--line); }
+.pill.ok { color: var(--good); border-color: var(--good); }
+.pill.bad { color: var(--bad); border-color: var(--bad); }
+.pill.wait { color: var(--muted); }
+
+main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(320px, 1fr);
+  gap: 16px;
+  padding: 16px;
+  max-width: 1400px;
+  margin: 0 auto;
+}
+@media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+.card h2 { margin: 0 0 8px; font-size: 17px; }
+.card h3 { margin: 14px 0 6px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+
+#map { width: 100%; height: auto; background: #14130f; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
+#map .edge { stroke: #4a4538; stroke-width: 2; }
+#map .region { cursor: pointer; outline: none; }
+#map .region rect { stroke: #0c0b09; stroke-width: 2; }
+#map .region.own rect { stroke: var(--accent); stroke-width: 4; }
+#map .region.sel rect { stroke: #fff; stroke-width: 5; }
+#map .region:focus-visible rect { stroke: #6cb4ff; stroke-width: 5; }
+#map text { pointer-events: none; font-family: inherit; }
+#map .rname { font-size: 15px; font-weight: 600; }
+#map .rsub { font-size: 11px; opacity: 0.85; }
+
+form { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+form label { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; color: var(--muted); font-size: 13px; }
+input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--ink);
+  font: inherit;
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+button {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--accent);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+button:hover { background: rgba(232, 185, 35, 0.12); }
+button.small { padding: 3px 9px; font-size: 13px; margin: 2px 6px 2px 0; }
+
+.msg { min-height: 1.4em; margin: 4px 0; font-size: 14px; }
+.msg.ok { color: var(--good); }
+.msg.err { color: var(--bad); }
+.hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
+
+dl.stats { display: grid; grid-template-columns: auto 1fr; gap: 2px 14px; margin: 0 0 6px; }
+dl.stats dt { color: var(--muted); }
+dl.stats dd { margin: 0; }
+
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 3px 7px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; }
+
+#log { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; }
+#log li { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+#log li .tick { color: var(--muted); font-size: 12px; margin-right: 6px; }
+#log li.private { color: #f3dca0; }
+#log li em { display: block; color: var(--muted); }
+
+ul#help { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+summary { cursor: pointer; color: var(--muted); }

@@ -1,0 +1,312 @@
+import assert from "node:assert/strict"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import os from "node:os"
+import path from "node:path"
+import { test } from "node:test"
+import WebSocket from "ws"
+import { createGameServer } from "./server.js"
+import type { GameServer, ServerOptions } from "./server.js"
+
+type Msg = { type: string; [key: string]: any }
+
+class Client {
+  readonly inbox: Msg[] = []
+  closeCode: number | null = null
+
+  private constructor(readonly ws: WebSocket) {
+    ws.on("message", (data) => this.inbox.push(JSON.parse(data.toString()) as Msg))
+    ws.on("close", (code) => {
+      this.closeCode = code
+    })
+  }
+
+  static async open(port: number): Promise<Client> {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+    const client = new Client(ws)
+    await new Promise<void>((resolve, reject) => {
+      ws.once("open", () => resolve())
+      ws.once("error", reject)
+    })
+    return client
+  }
+
+  send(message: unknown): void {
+    this.ws.send(typeof message === "string" ? message : JSON.stringify(message))
+  }
+
+  /** Waits for the next message of this type that satisfies `where`, discarding messages passed over. */
+  async next(type: string, where: (m: Msg) => boolean = () => true, timeoutMs = 3000): Promise<Msg> {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const index = this.inbox.findIndex((m) => m.type === type && where(m))
+      if (index >= 0) return this.inbox.splice(index, 1)[0]!
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for "${type}". Inbox: ${JSON.stringify(this.inbox.map((m) => m.type))}`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+
+  async waitClosed(timeoutMs = 3000): Promise<number> {
+    const deadline = Date.now() + timeoutMs
+    while (this.closeCode === null) {
+      if (Date.now() > deadline) throw new Error("Timed out waiting for the socket to close.")
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+    return this.closeCode
+  }
+
+  async close(): Promise<void> {
+    if (this.closeCode !== null) return
+    this.ws.close()
+    await this.waitClosed()
+  }
+}
+
+interface Rig {
+  base: string
+  dataDir: string
+  publicDir: string
+  start(overrides?: Partial<ServerOptions>): Promise<GameServer>
+  cleanup(): Promise<void>
+}
+
+async function rig(): Promise<Rig> {
+  const base = await mkdtemp(path.join(os.tmpdir(), "loregen-server-"))
+  const publicDir = path.join(base, "public")
+  const dataDir = path.join(base, "data")
+  await mkdir(publicDir, { recursive: true })
+  await writeFile(path.join(publicDir, "index.html"), "<h1>LoreGen</h1>")
+  await writeFile(path.join(publicDir, ".env"), "SECRET=1")
+  await writeFile(path.join(base, "secret.txt"), "top secret")
+  const servers: GameServer[] = []
+  return {
+    base,
+    dataDir,
+    publicDir,
+    async start(overrides = {}) {
+      const server = await createGameServer({
+        port: 0,
+        host: "127.0.0.1",
+        dataDir,
+        publicDir,
+        tickMs: 60_000,
+        autoTick: false,
+        log: () => undefined,
+        ...overrides,
+      })
+      servers.push(server)
+      return server
+    },
+    async cleanup() {
+      for (const server of servers) await server.close()
+      await rm(base, { recursive: true, force: true })
+    },
+  }
+}
+
+async function join(server: GameServer, name = "Test Realm"): Promise<{ client: Client; token: string }> {
+  const client = await Client.open(server.port)
+  await client.next("config")
+  client.send({ type: "hello" })
+  await client.next("hello")
+  client.send({ type: "claim", name })
+  const claimed = await client.next("claimed")
+  return { client, token: claimed.token as string }
+}
+
+test("serves the health check, the map and static files, and refuses anything sneaky", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const root = `http://127.0.0.1:${server.port}`
+
+    const health = await fetch(`${root}/health`)
+    assert.equal(health.status, 200)
+    assert.equal(((await health.json()) as { ok: boolean }).ok, true)
+
+    const map = (await (await fetch(`${root}/api/map`)).json()) as { regions: unknown[] }
+    assert.equal(map.regions.length, 20)
+
+    const page = await fetch(`${root}/`)
+    assert.equal(page.status, 200)
+    assert.match(await page.text(), /LoreGen/)
+    assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'/)
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff")
+
+    assert.equal((await fetch(`${root}/%2e%2e/secret.txt`)).status, 404)
+    assert.equal((await fetch(`${root}/..%2fsecret.txt`)).status, 404)
+    assert.equal((await fetch(`${root}/.env`)).status, 404)
+    assert.equal((await fetch(`${root}/missing.js`)).status, 404)
+    assert.equal((await fetch(`${root}/`, { method: "POST" })).status, 405)
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a player can claim a nation, give orders and see them resolve over ticks", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const spectator = await Client.open(server.port)
+    await spectator.next("config")
+    spectator.send({ type: "hello" })
+    const first = await spectator.next("state")
+    assert.equal(first.info, null)
+    assert.equal(first.homelandsOpen, 4)
+
+    spectator.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
+    assert.equal((await spectator.next("result")).ok, false, "orders need a nation")
+
+    const { client } = await join(server)
+    const claimedState = await client.next("state", (m) => m.info !== null)
+    assert.equal(claimedState.info.status.name, "Test Realm")
+    assert.equal((await spectator.next("state", (m) => m.homelandsOpen === 3)).homelandsOpen, 3)
+
+    client.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
+    const result = await client.next("result")
+    assert.equal(result.ok, true, result.message)
+    const ordered = await client.next("state", (m) => m.info?.status.slotsUsed === 1)
+    const wealthBefore = ordered.info.status.wealth as number
+
+    for (let i = 0; i < 12; i++) await server.tickNow()
+    const done = await client.next("state", (m) => m.info?.status.slotsUsed === 0 && m.tick === 12)
+    assert.ok(done.info.status.wealth > wealthBefore, "the harvest was paid")
+    assert.ok((done.log as { text: string }[]).some((entry) => entry.text.startsWith("Developed")))
+
+    // Private log lines never reach spectators.
+    const watching = await spectator.next("state", (m) => m.tick === 12)
+    assert.equal(watching.info, null)
+    assert.ok(!(watching.log as { text: string }[]).some((entry) => entry.text.startsWith("Order accepted")))
+
+    client.send({ type: "order", draft: { type: "develop", targetRegionId: 15, workers: 5, focus: "farm" } })
+    assert.equal((await client.next("result")).ok, true)
+    client.send({ type: "claim", name: "Second Try" })
+    assert.equal((await client.next("result")).ok, false, "one nation per player")
+
+    await client.close()
+    await spectator.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the world, and each player's login, survive a restart", async () => {
+  const t = await rig()
+  try {
+    const first = await t.start()
+    const { client, token } = await join(first, "Lasting Realm")
+    for (let i = 0; i < 3; i++) await first.tickNow()
+    await client.close()
+    const tickBefore = first.world.tick
+    await first.close()
+
+    const second = await t.start()
+    assert.equal(second.world.tick, tickBefore)
+    const again = await Client.open(second.port)
+    await again.next("config")
+    again.send({ type: "hello", token })
+    const hello = await again.next("hello")
+    assert.equal(hello.loggedIn, true)
+    const state = await again.next("state")
+    assert.equal(state.info.status.name, "Lasting Realm")
+
+    again.send({ type: "hello", token: "f".repeat(48) })
+    assert.equal((await again.next("hello")).loggedIn, false, "unknown tokens do not log in")
+    await again.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("an invite code, when set, gates claiming a nation", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ inviteCode: "sesame" })
+    const client = await Client.open(server.port)
+    assert.equal((await client.next("config")).inviteRequired, true)
+    client.send({ type: "claim", name: "Gatecrasher" })
+    assert.equal((await client.next("result")).ok, false)
+    client.send({ type: "claim", name: "Gatecrasher", invite: "wrong" })
+    assert.equal((await client.next("result")).ok, false)
+    client.send({ type: "claim", name: "Welcome Guest", invite: "sesame" })
+    await client.next("claimed")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("hostile input is refused without harming the connection or the world", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const client = await Client.open(server.port)
+    await client.next("config")
+
+    client.send("not json at all")
+    assert.equal((await client.next("error")).message, "Invalid JSON.")
+    client.send("[1,2,3]")
+    assert.equal((await client.next("error")).message, "Invalid message.")
+    client.send({ type: "nonsense" })
+    await client.next("error")
+    client.send({ type: "order", draft: { type: "develop", targetRegionId: "x", workers: "5" } })
+    assert.equal((await client.next("result")).ok, false)
+    client.send({ type: "claim", name: { toString: "x" } })
+    assert.equal((await client.next("result")).ok, false)
+    client.send({ type: "info" })
+    await client.next("state")
+    assert.equal(client.closeCode, null, "the connection survived")
+    await client.close()
+
+    const big = await Client.open(server.port)
+    big.send("x".repeat(10_000))
+    assert.equal(await big.waitClosed(), 1009, "oversized frames are cut off")
+
+    const spammer = await Client.open(server.port)
+    for (let i = 0; i < 60; i++) spammer.send({ type: "info" })
+    assert.equal(await spammer.waitClosed(), 1008, "message floods are cut off")
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("after downtime only a limited number of missed ticks is replayed", async () => {
+  const t = await rig()
+  try {
+    const start = Date.UTC(2026, 10, 29, 12)
+    const first = await t.start({ autoTick: true, tickMs: 1000, now: () => start })
+    assert.equal(first.world.tick, 0)
+    await first.close()
+
+    const second = await t.start({ autoTick: true, tickMs: 1000, maxCatchupTicks: 3, now: () => start + 5500 })
+    assert.equal(second.world.tick, 3)
+    await second.close()
+
+    const third = await t.start({ autoTick: true, tickMs: 1000, maxCatchupTicks: 10, now: () => start + 5500 + 2200 })
+    assert.equal(third.world.tick, 5, "two further ticks were missed")
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a narrator adds faithful flavour text to the log and bad narration is dropped", async () => {
+  const t = await rig()
+  try {
+    let calls = 0
+    const server = await t.start({
+      narrator: async (input) => {
+        calls += 1
+        return calls % 2 === 1 ? "The fields were gold that season." : `The harvest brought ${input.numbers.yield! + 1000} wealth.`
+      },
+    })
+    const { client } = await join(server)
+    client.send({ type: "command", text: "develop farm at Tidehome with 10 workers" })
+    await client.next("result")
+    for (let i = 0; i < 12; i++) await server.tickNow()
+    const narrated = server.world.log.filter((entry) => entry.narration)
+    assert.ok(calls >= 1)
+    assert.ok(narrated.every((entry) => entry.narration === "The fields were gold that season."))
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

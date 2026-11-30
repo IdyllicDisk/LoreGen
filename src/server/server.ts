@@ -1,0 +1,437 @@
+import { createHash, timingSafeEqual } from "node:crypto"
+import { readFile, stat } from "node:fs/promises"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import path from "node:path"
+import { WebSocket, WebSocketServer } from "ws"
+import { narrateOutcome } from "../model/narrate.js"
+import type { Narrator } from "../model/narrate.js"
+import { parseCommand } from "../model/parse.js"
+import { PLAYER_STARTS, acceptOrder, advanceTick, buildInfo, claimNation, createWorld, publicMap, visibleLog } from "../sim/index.js"
+import type { OrderDraft, World } from "../sim/index.js"
+import type { Outcome } from "../sim/types.js"
+import { Store, hashToken, newToken } from "./store.js"
+
+export interface ServerOptions {
+  port: number
+  host?: string
+  /** Where world.json and its backups live. Must be on a persistent disk in production. */
+  dataDir: string
+  /** Folder served to browsers (index.html, style.css, js/). */
+  publicDir: string
+  /** Wall-clock milliseconds per simulation tick. */
+  tickMs: number
+  /** After downtime, at most this many missed ticks are replayed; the rest are skipped. */
+  maxCatchupTicks?: number
+  seed?: number
+  /** When set, claiming a nation requires this code. */
+  inviteCode?: string
+  narrator?: Narrator
+  /** Set false to drive ticks manually (tests). */
+  autoTick?: boolean
+  now?: () => number
+  log?: (line: string) => void
+  maxConnections?: number
+}
+
+export interface GameServer {
+  readonly port: number
+  readonly world: World
+  tickNow(): Promise<void>
+  saveNow(): Promise<void>
+  close(): Promise<void>
+}
+
+interface Conn {
+  ws: WebSocket
+  nationId: string | null
+  stamps: number[]
+  alive: boolean
+}
+
+const RATE_WINDOW_MS = 10_000
+const RATE_MAX_MESSAGES = 40
+const MAX_TIMER_MS = 2_147_000_000
+const FOCI = ["farm", "timber", "ore", "stone"] as const
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+  ".map": "application/json; charset=utf-8",
+}
+
+const SECURITY_HEADERS: Record<string, string> = {
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+}
+
+export async function createGameServer(opts: ServerOptions): Promise<GameServer> {
+  const now = opts.now ?? Date.now
+  const log = opts.log ?? ((line: string) => console.log(line))
+  const tickMs = Math.max(1, Math.floor(opts.tickMs))
+  const autoTick = opts.autoTick ?? true
+  const maxCatchup = opts.maxCatchupTicks ?? 12
+  const maxConnections = opts.maxConnections ?? 200
+  const publicRoot = path.resolve(opts.publicDir)
+  const store = new Store(opts.dataDir)
+
+  // ---- state -------------------------------------------------------------
+  let world: World
+  let lastTickAt: number
+  const players = new Map<string, string>() // sha256(token) -> nation id
+
+  const saved = await store.load()
+  if (saved) {
+    world = saved.world
+    lastTickAt = saved.lastTickAt
+    for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
+    log(`Loaded world at tick ${world.tick} with ${players.size} player(s).`)
+  } else {
+    world = createWorld(opts.seed === undefined ? {} : { seed: opts.seed })
+    lastTickAt = now()
+    log("Created a new world.")
+  }
+
+  if (autoTick) {
+    const missed = Math.floor((now() - lastTickAt) / tickMs)
+    if (missed > 0) {
+      const replay = Math.min(missed, maxCatchup)
+      for (let i = 0; i < replay; i++) advanceTick(world)
+      lastTickAt += missed * tickMs
+      log(`Downtime: replayed ${replay} of ${missed} missed tick(s).`)
+    }
+  }
+
+  let closed = false
+  let ticking = false
+  let tickTimer: ReturnType<typeof setTimeout> | null = null
+  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  const conns = new Set<Conn>()
+
+  // ---- persistence -------------------------------------------------------
+  function saveNow(): Promise<void> {
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) })
+  }
+
+  function requestSave(): void {
+    if (saveTimer || closed) return
+    saveTimer = setTimeout(() => {
+      saveTimer = null
+      saveNow().catch((error) => log(`Save failed: ${(error as Error).message}`))
+    }, 1000)
+    saveTimer.unref()
+  }
+
+  // ---- views -------------------------------------------------------------
+  function stateFor(conn: Conn): Record<string, unknown> {
+    return {
+      type: "state",
+      tick: world.tick,
+      tickMs,
+      serverTime: now(),
+      nextTickAt: lastTickAt + tickMs,
+      homelandsTotal: PLAYER_STARTS.length,
+      homelandsOpen: PLAYER_STARTS.filter((id) => world.regions.find((region) => region.id === id)?.ownerId == null).length,
+      map: publicMap(world),
+      info: conn.nationId ? buildInfo(world, conn.nationId) : null,
+      log: visibleLog(world, conn.nationId ?? "~spectator"),
+    }
+  }
+
+  function send(ws: WebSocket, message: Record<string, unknown>): void {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message))
+  }
+
+  function sendState(conn: Conn): void {
+    send(conn.ws, stateFor(conn))
+  }
+
+  function broadcast(): void {
+    for (const conn of conns) sendState(conn)
+  }
+
+  // ---- ticking -----------------------------------------------------------
+  async function attachNarration(outcomes: Outcome[]): Promise<void> {
+    if (!opts.narrator) return
+    for (const outcome of outcomes) {
+      const text = await narrateOutcome(outcome, opts.narrator)
+      if (!text) continue
+      for (let i = world.log.length - 1; i >= 0; i--) {
+        const entry = world.log[i]!
+        if (entry.tick === world.tick && entry.text === outcome.summary) {
+          entry.narration = text
+          break
+        }
+      }
+    }
+  }
+
+  async function tickNow(): Promise<void> {
+    if (ticking) return
+    ticking = true
+    try {
+      const report = advanceTick(world)
+      lastTickAt += tickMs
+      await attachNarration(report.outcomes)
+      await saveNow().catch((error) => log(`Save failed: ${(error as Error).message}`))
+      broadcast()
+    } finally {
+      ticking = false
+    }
+  }
+
+  function schedule(): void {
+    if (closed || !autoTick) return
+    const delay = Math.min(Math.max(lastTickAt + tickMs - now(), 50), MAX_TIMER_MS)
+    tickTimer = setTimeout(() => {
+      tickTimer = null
+      if (closed) return
+      if (now() < lastTickAt + tickMs) return schedule()
+      tickNow()
+        .catch((error) => log(`Tick failed: ${(error as Error).message}`))
+        .finally(schedule)
+    }, delay)
+    tickTimer.unref()
+  }
+
+  // ---- http --------------------------------------------------------------
+  const httpServer = http.createServer((req, res) => {
+    handleHttp(req, res).catch((error) => {
+      log(`HTTP error: ${(error as Error).message}`)
+      if (!res.headersSent) respond(res, 500, "text/plain; charset=utf-8", "Server error")
+      else res.end()
+    })
+  })
+
+  function respond(res: http.ServerResponse, status: number, type: string, body: string | Buffer, head = false): void {
+    res.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": type, "Cache-Control": "no-cache" })
+    res.end(head ? undefined : body)
+  }
+
+  async function handleHttp(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const head = req.method === "HEAD"
+    if (req.method !== "GET" && !head) return respond(res, 405, "text/plain; charset=utf-8", "Method not allowed")
+    let pathname: string
+    try {
+      pathname = new URL(req.url ?? "/", "http://localhost").pathname
+    } catch {
+      return respond(res, 400, "text/plain; charset=utf-8", "Bad request")
+    }
+
+    if (pathname === "/health") {
+      const body = JSON.stringify({ ok: true, tick: world.tick, players: players.size, nextTickAt: lastTickAt + tickMs })
+      return respond(res, 200, "application/json; charset=utf-8", body, head)
+    }
+    if (pathname === "/api/map") {
+      return respond(res, 200, "application/json; charset=utf-8", JSON.stringify({ tick: world.tick, ...publicMap(world) }), head)
+    }
+
+    let relative: string
+    try {
+      relative = decodeURIComponent(pathname)
+    } catch {
+      return respond(res, 400, "text/plain; charset=utf-8", "Bad request")
+    }
+    if (relative.includes("\0")) return respond(res, 400, "text/plain; charset=utf-8", "Bad request")
+    if (relative.endsWith("/")) relative += "index.html"
+    if (relative.split("/").some((segment) => segment.startsWith("."))) {
+      return respond(res, 404, "text/plain; charset=utf-8", "Not found")
+    }
+    const full = path.join(publicRoot, path.normalize(relative))
+    if (full !== publicRoot && !full.startsWith(publicRoot + path.sep)) {
+      return respond(res, 404, "text/plain; charset=utf-8", "Not found")
+    }
+    try {
+      const info = await stat(full)
+      if (!info.isFile()) return respond(res, 404, "text/plain; charset=utf-8", "Not found")
+      const type = MIME[path.extname(full).toLowerCase()] ?? "application/octet-stream"
+      return respond(res, 200, type, await readFile(full), head)
+    } catch {
+      return respond(res, 404, "text/plain; charset=utf-8", "Not found")
+    }
+  }
+
+  // ---- websocket ---------------------------------------------------------
+  const wss = new WebSocketServer({ server: httpServer, path: "/ws", maxPayload: 4096 })
+
+  function inviteOk(given: unknown): boolean {
+    if (!opts.inviteCode) return true
+    if (typeof given !== "string") return false
+    const a = createHash("sha256").update(given).digest()
+    const b = createHash("sha256").update(opts.inviteCode).digest()
+    return timingSafeEqual(a, b)
+  }
+
+  function finite(value: unknown): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) ? value : undefined
+  }
+
+  function sanitizeDraft(raw: unknown): OrderDraft | null {
+    if (!raw || typeof raw !== "object") return null
+    const d = raw as Record<string, unknown>
+    if (d.type !== "develop" && d.type !== "move" && d.type !== "attack" && d.type !== "alliance") return null
+    const draft: OrderDraft = { type: d.type, targetRegionId: finite(d.targetRegionId) ?? -1 }
+    const from = finite(d.fromRegionId)
+    if (from !== undefined) draft.fromRegionId = from
+    const workers = finite(d.workers)
+    if (workers !== undefined) draft.workers = workers
+    const soldiers = finite(d.soldiers)
+    if (soldiers !== undefined) draft.soldiers = soldiers
+    if (typeof d.focus === "string" && (FOCI as readonly string[]).includes(d.focus)) draft.focus = d.focus as (typeof FOCI)[number]
+    if (d.unit === "workers" || d.unit === "soldiers") draft.unit = d.unit
+    if (typeof d.allyNationId === "string" && d.allyNationId.length <= 64) draft.allyNationId = d.allyNationId
+    return draft
+  }
+
+  function placeOrder(conn: Conn, draft: OrderDraft): void {
+    if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+    const result = acceptOrder(world, conn.nationId, draft)
+    send(conn.ws, { type: "result", ok: result.ok, message: result.message })
+    if (result.ok) {
+      requestSave()
+      sendState(conn)
+    }
+  }
+
+  function handleMessage(conn: Conn, message: Record<string, unknown>): void {
+    switch (message.type) {
+      case "hello": {
+        const token = message.token
+        conn.nationId = null
+        if (typeof token === "string" && /^[0-9a-f]{48}$/.test(token)) {
+          conn.nationId = players.get(hashToken(token)) ?? null
+        }
+        send(conn.ws, { type: "hello", loggedIn: conn.nationId !== null, nationId: conn.nationId })
+        return sendState(conn)
+      }
+      case "claim": {
+        if (conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "You already command a nation." })
+        if (!inviteOk(message.invite)) return send(conn.ws, { type: "result", ok: false, message: "That invite code is not valid." })
+        if (typeof message.name !== "string" || message.name.length > 64) {
+          return send(conn.ws, { type: "result", ok: false, message: "Choose a nation name." })
+        }
+        const claim = claimNation(world, message.name)
+        if (!claim.ok) return send(conn.ws, { type: "result", ok: false, message: claim.message })
+        const token = newToken()
+        players.set(hashToken(token), claim.nation.id)
+        conn.nationId = claim.nation.id
+        send(conn.ws, { type: "claimed", token, nationId: claim.nation.id })
+        saveNow().catch((error) => log(`Save failed: ${(error as Error).message}`))
+        return broadcast()
+      }
+      case "command": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        const parsed = parseCommand(typeof message.text === "string" ? message.text : "", world, conn.nationId)
+        if (!parsed.ok) return send(conn.ws, { type: "result", ok: false, message: parsed.message })
+        return placeOrder(conn, parsed.draft)
+      }
+      case "order": {
+        const draft = sanitizeDraft(message.draft)
+        if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
+        return placeOrder(conn, draft)
+      }
+      case "info":
+        return sendState(conn)
+      default:
+        return send(conn.ws, { type: "error", message: "Unknown message type." })
+    }
+  }
+
+  wss.on("connection", (ws) => {
+    if (conns.size >= maxConnections) {
+      ws.close(1013, "Server is full")
+      return
+    }
+    const conn: Conn = { ws, nationId: null, stamps: [], alive: true }
+    conns.add(conn)
+    ws.on("error", () => undefined)
+    ws.on("pong", () => {
+      conn.alive = true
+    })
+    ws.on("close", () => {
+      conns.delete(conn)
+    })
+    ws.on("message", (data, isBinary) => {
+      conn.alive = true
+      const t = now()
+      conn.stamps = conn.stamps.filter((stamp) => t - stamp < RATE_WINDOW_MS)
+      if (conn.stamps.length >= RATE_MAX_MESSAGES) {
+        ws.close(1008, "Too many messages")
+        return
+      }
+      conn.stamps.push(t)
+      if (isBinary) return send(ws, { type: "error", message: "Text only." })
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(data.toString())
+      } catch {
+        return send(ws, { type: "error", message: "Invalid JSON." })
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return send(ws, { type: "error", message: "Invalid message." })
+      }
+      try {
+        handleMessage(conn, parsed as Record<string, unknown>)
+      } catch (error) {
+        log(`Message error: ${(error as Error).message}`)
+        send(ws, { type: "error", message: "Something went wrong." })
+      }
+    })
+    send(ws, { type: "config", inviteRequired: Boolean(opts.inviteCode) })
+  })
+
+  const heartbeat = setInterval(() => {
+    for (const conn of conns) {
+      if (!conn.alive) {
+        conn.ws.terminate()
+        continue
+      }
+      conn.alive = false
+      conn.ws.ping()
+    }
+  }, 30_000)
+  heartbeat.unref()
+
+  // ---- start / stop ------------------------------------------------------
+  await new Promise<void>((resolve, reject) => {
+    httpServer.once("error", reject)
+    httpServer.listen(opts.port, opts.host ?? "0.0.0.0", () => resolve())
+  })
+  const port = (httpServer.address() as AddressInfo).port
+  await saveNow().catch((error) => log(`Initial save failed: ${(error as Error).message}`))
+  schedule()
+
+  async function close(): Promise<void> {
+    if (closed) return
+    closed = true
+    if (tickTimer) clearTimeout(tickTimer)
+    if (saveTimer) clearTimeout(saveTimer)
+    clearInterval(heartbeat)
+    for (const conn of conns) conn.ws.close(1001, "Server restarting")
+    await new Promise<void>((resolve) => wss.close(() => resolve()))
+    await new Promise<void>((resolve) => {
+      httpServer.close(() => resolve())
+      httpServer.closeAllConnections()
+    })
+    await saveNow().catch((error) => log(`Final save failed: ${(error as Error).message}`))
+  }
+
+  return {
+    port,
+    get world() {
+      return world
+    },
+    tickNow,
+    saveNow,
+    close,
+  }
+}
