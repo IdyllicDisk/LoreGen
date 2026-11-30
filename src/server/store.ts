@@ -27,6 +27,8 @@ export interface SaveStore {
   load(): Promise<SaveData | null>
   save(data: SaveData, options?: { urgent?: boolean }): Promise<void>
   flush(): Promise<void>
+  /** Keeps a named copy of a world that is about to be discarded (an admin reset). Optional. */
+  archive?(name: string, data: SaveData): Promise<void>
 }
 
 export function newToken(): string {
@@ -97,6 +99,12 @@ export class Store implements SaveStore {
     const run = this.chain.catch(() => undefined).then(() => this.write(text, data.savedAt))
     this.chain = run
     return run
+  }
+
+  async archive(name: string, data: SaveData): Promise<void> {
+    const dir = path.join(this.dir, "archive")
+    await mkdir(dir, { recursive: true })
+    await writeFile(path.join(dir, `world-${name.replace(/[^A-Za-z0-9_-]/g, "_")}.json`), JSON.stringify(data), "utf8")
   }
 
   /** Resolves when every save accepted so far has been written. */

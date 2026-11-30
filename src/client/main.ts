@@ -76,7 +76,9 @@ interface StateMsg {
 }
 type ServerMsg =
   | StateMsg
-  | { type: "config"; inviteRequired: boolean }
+  | { type: "config"; inviteRequired: boolean; adminEnabled?: boolean }
+  | { type: "admin"; ok: boolean; message: string }
+  | { type: "reset" }
   | { type: "hello"; loggedIn: boolean; nationId: string | null }
   | { type: "claimed"; token: string; nationId: string }
   | { type: "result"; ok: boolean; message: string }
@@ -177,6 +179,12 @@ const els = {
   own: $("own"),
   border: $("border"),
   log: $("log"),
+  admin: $("admin"),
+  adminToggle: $("admin-toggle"),
+  adminForm: $<HTMLFormElement>("admin-form"),
+  adminKey: $<HTMLInputElement>("admin-key"),
+  adminSubmit: $<HTMLButtonElement>("admin-submit"),
+  adminMsg: $("admin-msg"),
 }
 
 function send(message: Record<string, unknown>): void {
@@ -225,6 +233,20 @@ function handle(message: ServerMsg): void {
     case "config":
       inviteRequired = message.inviteRequired
       els.inviteLabel.hidden = !inviteRequired
+      els.adminToggle.hidden = !message.adminEnabled
+      if (!message.adminEnabled) els.admin.hidden = true
+      break
+    case "admin":
+      disarmAdmin()
+      els.adminKey.value = ""
+      say(els.adminMsg, message.message, message.ok)
+      break
+    case "reset":
+      // The world was replaced: forget the old nation and anything chosen on the old map.
+      saveToken(null)
+      homelandId = null
+      selectedId = null
+      centred = false
       break
     case "hello":
       if (!message.loggedIn && loadToken()) saveToken(null)
@@ -528,6 +550,35 @@ els.claimForm.addEventListener("submit", (event) => {
     return
   }
   send({ type: "claim", name: els.claimName.value, invite: els.claimInvite.value, regionId: homelandId })
+})
+
+// Admin: the button must be clicked twice, because restarting cannot be undone.
+let adminArmed: number | null = null
+function disarmAdmin(): void {
+  if (adminArmed !== null) window.clearTimeout(adminArmed)
+  adminArmed = null
+  els.adminSubmit.textContent = "Restart the world"
+  els.adminSubmit.classList.remove("confirm")
+}
+els.adminToggle.addEventListener("click", () => {
+  els.admin.hidden = !els.admin.hidden
+  if (!els.admin.hidden) els.adminKey.focus()
+})
+els.adminForm.addEventListener("submit", (event) => {
+  event.preventDefault()
+  if (!els.adminKey.value) {
+    say(els.adminMsg, "Enter the admin key.", false)
+    return
+  }
+  if (adminArmed === null) {
+    els.adminSubmit.textContent = "Click again to erase everything"
+    els.adminSubmit.classList.add("confirm")
+    adminArmed = window.setTimeout(disarmAdmin, 8000)
+    els.adminMsg.textContent = ""
+    return
+  }
+  disarmAdmin()
+  send({ type: "admin", action: "reset", key: els.adminKey.value })
 })
 
 els.cmdForm.addEventListener("submit", (event) => {

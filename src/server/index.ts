@@ -20,6 +20,7 @@ function intFromEnv(name: string, fallback: number, min: number, max: number): n
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, "data"))
 const tickSeconds = intFromEnv("TICK_SECONDS", 60, 1, 86_400)
+const adminKey = process.env.ADMIN_KEY?.trim() || undefined
 const seedRaw = process.env.SEED?.trim()
 const seed = seedRaw ? Number(seedRaw) : undefined
 
@@ -78,6 +79,7 @@ try {
     maxCatchupTicks: intFromEnv("MAX_CATCHUP_TICKS", 12, 0, 10_000),
     ...(seed !== undefined && Number.isFinite(seed) ? { seed } : {}),
     ...(process.env.INVITE_CODE ? { inviteCode: process.env.INVITE_CODE } : {}),
+    ...(adminKey ? { adminKey } : {}),
   })
 } catch (error) {
   // Typically: the save could not be read, so starting would risk replacing the real world. Exit and let the host retry.
@@ -87,6 +89,10 @@ try {
 
 console.log(`LoreGen is listening on port ${server.port}. One tick every ${tickSeconds}s. Saves in ${where}.`)
 if (process.env.INVITE_CODE) console.log("Claiming a nation requires the invite code.")
+if (adminKey) {
+  console.log("Admin reset is enabled (ADMIN_KEY is set).")
+  if (adminKey.length < 12) console.warn("ADMIN_KEY is short. Anyone who guesses it can erase the world; a longer key is safer.")
+}
 
 process.on("SIGTERM", () => void stop("SIGTERM"))
 process.on("SIGINT", () => void stop("SIGINT"))

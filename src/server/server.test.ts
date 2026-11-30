@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
@@ -394,6 +394,119 @@ test("a narrator adds faithful flavour text to the log and bad narration is drop
     assert.ok(calls >= 1)
     assert.ok(narrated.every((entry) => entry.narration === "The fields were gold that season."))
     await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+// ---- admin reset ---------------------------------------------------------------------------------------------------
+
+async function connect(server: GameServer): Promise<Client> {
+  const client = await Client.open(server.port)
+  await client.next("config")
+  client.send({ type: "hello" })
+  await client.next("hello")
+  return client
+}
+
+test("admin reset is switched off unless a key is configured", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const client = await Client.open(server.port)
+    assert.equal((await client.next("config")).adminEnabled, false)
+    client.send({ type: "admin", action: "reset", key: "anything" })
+    const reply = await client.next("admin")
+    assert.equal(reply.ok, false)
+    assert.match(reply.message, /not enabled/)
+    assert.equal(server.world.tick, 0)
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a wrong admin key changes nothing, and repeated wrong keys lock the panel", async () => {
+  const t = await rig()
+  try {
+    const logs: string[] = []
+    const server = await t.start({ adminKey: "open-sesame-123", log: (line) => logs.push(line) })
+    const { client } = await join(server)
+    await server.tickNow()
+    const seed = server.world.seed
+    assert.equal((await Client.open(server.port).then(async (c) => { const m = await c.next("config"); await c.close(); return m })).adminEnabled, true)
+
+    for (let i = 0; i < 5; i++) {
+      client.send({ type: "admin", action: "reset", key: i === 0 ? "" : `guess-${i}` })
+      const reply = await client.next("admin")
+      assert.equal(reply.ok, false)
+      assert.match(reply.message, /not valid/)
+    }
+    client.send({ type: "admin", action: "reset", key: "open-sesame-123" })
+    const locked = await client.next("admin")
+    assert.equal(locked.ok, false)
+    assert.match(locked.message, /Too many/)
+
+    client.send({ type: "admin", action: "reset" }) // no key at all
+    assert.equal((await client.next("admin")).ok, false)
+    assert.equal(server.world.tick, 1)
+    assert.equal(server.world.seed, seed)
+    assert.equal(server.world.nations.some((n) => n.name === "Test Realm"), true)
+    assert.ok(!logs.some((line) => line.includes("open-sesame-123") || line.includes("guess-")), "keys must never be logged")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the right key erases the world, signs everyone out and builds a new map that survives a restart", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123" })
+    const { client, token } = await join(server)
+    const watcher = await connect(server)
+    for (let i = 0; i < 3; i++) await server.tickNow()
+    const oldSeed = server.world.seed
+    assert.equal(server.world.tick, 3)
+
+    client.send({ type: "admin", action: "explode", key: "open-sesame-123" })
+    assert.equal((await client.next("admin")).ok, false, "only known actions run")
+    assert.equal(server.world.tick, 3)
+
+    client.send({ type: "admin", action: "reset", key: "open-sesame-123" })
+    const done = await client.next("admin")
+    assert.equal(done.ok, true, done.message)
+    await client.next("reset")
+    await watcher.next("reset")
+
+    assert.equal(server.world.tick, 0)
+    assert.notEqual(server.world.seed, oldSeed)
+    assert.equal(server.world.nations.some((n) => n.name === "Test Realm"), false)
+    const fresh = await client.next("state", (m) => m.tick === 0 && m.info === null)
+    assert.equal(fresh.homelandsOpen, fresh.homelandsTotal, "every homeland is open again")
+    await watcher.next("state", (m) => m.tick === 0 && m.info === null)
+
+    // The old login no longer works; a new nation can be founded.
+    const returning = await Client.open(server.port)
+    await returning.next("config")
+    returning.send({ type: "hello", token })
+    assert.equal((await returning.next("hello")).loggedIn, false)
+    returning.send({ type: "claim", name: "Second Realm" })
+    assert.ok((await returning.next("claimed")).token)
+    await server.tickNow()
+    assert.equal(server.world.tick, 1)
+
+    // The reset is saved: a restart resumes the new world, and the old one is archived.
+    const newSeed = server.world.seed
+    await server.close()
+    const again = await t.start({ adminKey: "open-sesame-123" })
+    assert.equal(again.world.seed, newSeed)
+    assert.equal(again.world.tick, 1)
+    const archived = (await readdir(path.join(t.dataDir, "archive"))).filter((name) => name.startsWith("world-before-reset-"))
+    assert.equal(archived.length, 1)
+    await client.close()
+    await watcher.close()
+    await returning.close()
   } finally {
     await t.cleanup()
   }

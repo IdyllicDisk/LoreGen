@@ -38,6 +38,7 @@ export interface RemoteStoreOptions {
 }
 
 export const SNAPSHOT_TTL_SECONDS = 30 * 24 * 60 * 60
+export const ARCHIVE_TTL_SECONDS = 90 * 24 * 60 * 60
 
 /** Takes the next epoch and returns [epoch, current save, previous save]. Missing keys come back as null. */
 export const LOAD_SCRIPT = `local epoch = redis.call('INCR', KEYS[1])
@@ -206,6 +207,12 @@ export class RemoteStore implements SaveStore {
     }
     this.pump()
     return Promise.resolve()
+  }
+
+  /** Keeps a copy of a world that is about to be discarded, for 90 days. */
+  async archive(name: string, data: SaveData): Promise<void> {
+    const safe = name.replace(/[^A-Za-z0-9_-]/g, "_")
+    await this.command(["SET", this.key(`archive:${safe}`), encodeSave(data), "EX", String(ARCHIVE_TTL_SECONDS)])
   }
 
   /** Waits until the newest save is in the database. Throws if that takes longer than `timeoutMs`. */

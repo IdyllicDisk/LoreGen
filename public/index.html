@@ -65,12 +65,28 @@
         <div id="border" class="table-wrap"></div>
       </section>
 
+      <section id="admin" class="card" hidden>
+        <h2>Admin</h2>
+        <p class="hint">Restarting erases this world, every nation and every player, and builds a new map.</p>
+        <form id="admin-form" autocomplete="off">
+          <label>Admin key
+            <input id="admin-key" type="password" maxlength="128" autocomplete="off">
+          </label>
+          <button type="submit" id="admin-submit">Restart the world</button>
+        </form>
+        <p id="admin-msg" class="msg" role="status"></p>
+      </section>
+
       <section class="card">
         <h2>Chronicle</h2>
         <ol id="log"></ol>
       </section>
     </aside>
   </main>
+
+  <footer>
+    <button type="button" id="admin-toggle" class="small" hidden>Admin</button>
+  </footer>
 
   <script type="module" src="/js/client/main.js"></script>
 </body>

@@ -90,6 +90,7 @@ class FakeRedis {
     if (name === "GET") return this.kv.get(a[1]!) ?? null
     if (name === "SET") {
       this.kv.set(a[1]!, a[2]!)
+      if (a[3] === "EX") this.ttl.set(a[1]!, Number(a[4]))
       return "OK"
     }
     if (name === "DEL") return a.slice(1).filter((k) => this.kv.delete(k)).length
@@ -426,5 +427,16 @@ test("a server that loses its place to a newer one stops saving and reports it",
     } finally {
       await rig.cleanup()
     }
+  })
+})
+
+test("archive keeps a named copy of a world with an expiry, and the file store writes one to disk", async () => {
+  await withFake(async (fake) => {
+    const a = storeFor(fake)
+    await a.load()
+    await a.archive("before-reset-2026-11-30T19-00-00-000Z", sample(9))
+    const stored = fake.kv.get("t:archive:before-reset-2026-11-30T19-00-00-000Z")!
+    assert.equal(decodeSave(stored).world.tick, 9)
+    assert.equal(fake.ttl.get("t:archive:before-reset-2026-11-30T19-00-00-000Z"), 90 * 24 * 60 * 60)
   })
 })

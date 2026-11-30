@@ -134,3 +134,7 @@ summary { cursor: pointer; color: var(--muted); }
 .choice strong { color: var(--accent); }
 button:disabled { opacity: 0.45; cursor: not-allowed; }
 #map .region.home rect { stroke: var(--accent); stroke-width: 5; stroke-dasharray: 8 4; }
+
+footer { padding: 8px 16px 16px; text-align: right; }
+#admin-form label { display: block; margin-bottom: 8px; }
+#admin-form button.confirm { border-color: var(--bad); color: var(--bad); }

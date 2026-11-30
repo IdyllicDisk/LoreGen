@@ -11,7 +11,7 @@ import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homeland
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
-import type { SaveStore } from "./store.js"
+import type { SaveData, SaveStore } from "./store.js"
 
 export interface ServerOptions {
   port: number
@@ -29,6 +29,8 @@ export interface ServerOptions {
   seed?: number
   /** When set, claiming a nation requires this code. */
   inviteCode?: string
+  /** When set, anyone who enters this key in the admin panel can erase the world and start a new one. Unset = disabled. */
+  adminKey?: string
   narrator?: Narrator
   /** Set false to drive ticks manually (tests). */
   autoTick?: boolean
@@ -55,6 +57,8 @@ interface Conn {
 
 const RATE_WINDOW_MS = 10_000
 const RATE_MAX_MESSAGES = 40
+const ADMIN_FAIL_LIMIT = 5
+const ADMIN_FAIL_WINDOW_MS = 10 * 60_000
 const MAX_TIMER_MS = 2_147_000_000
 const FOCI = ["farm", "timber", "ore", "stone"] as const
 const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "mine", "train", "expand", "bolster"] as const
@@ -279,6 +283,67 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     return timingSafeEqual(a, b)
   }
 
+  // ---- admin -------------------------------------------------------------
+  let adminFailures: number[] = []
+
+  function adminKeyOk(given: unknown): boolean {
+    if (!opts.adminKey || typeof given !== "string") return false
+    const a = createHash("sha256").update(given).digest()
+    const b = createHash("sha256").update(opts.adminKey).digest()
+    return timingSafeEqual(a, b)
+  }
+
+  /** Throws the whole world away and starts a new one with a new map. Players must claim nations again. */
+  async function resetWorld(): Promise<string> {
+    const deadline = Date.now() + 10_000
+    while (ticking) {
+      if (Date.now() > deadline) throw new Error("A tick is still running. Try again in a moment.")
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    // Everything from here to the swap is synchronous, so no tick can start halfway through it.
+    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) }
+    const discarded = players.size
+    const seed = randomInt(1, 2_147_483_647)
+    world = createWorld({ seed })
+    lastTickAt = now()
+    players.clear()
+    for (const conn of conns) {
+      conn.nationId = null
+      send(conn.ws, { type: "reset" })
+    }
+    log(`Admin reset: new world (seed ${seed}, ${world.regions.length} regions); ${discarded} player(s) cleared.`)
+    broadcast()
+
+    if (store.archive) {
+      const name = `before-reset-${new Date(before.savedAt).toISOString().replace(/[:.]/g, "-")}`
+      await store.archive(name, before).catch((error) => log(`Could not archive the old world: ${(error as Error).message}`))
+    }
+    await saveNow(true)
+    await store.flush()
+    return `The world was restarted with a new map (${world.regions.length} regions). ${discarded} player(s) must claim nations again.`
+  }
+
+  async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
+    const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
+    if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
+    const t = now()
+    adminFailures = adminFailures.filter((stamp) => t - stamp < ADMIN_FAIL_WINDOW_MS)
+    if (adminFailures.length >= ADMIN_FAIL_LIMIT) return reply(false, "Too many wrong keys. Try again in a few minutes.")
+    if (!adminKeyOk(message.key)) {
+      adminFailures.push(t)
+      log("Admin: a wrong key was entered.")
+      return reply(false, "That key is not valid.")
+    }
+    adminFailures = []
+    if (message.action !== "reset") return reply(false, "Unknown admin action.")
+    try {
+      reply(true, await resetWorld())
+    } catch (error) {
+      log(`Admin reset failed: ${(error as Error).message}`)
+      reply(false, `The world was reset in memory, but saving it failed: ${(error as Error).message}`)
+    }
+  }
+
   function finite(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) ? value : undefined
   }
@@ -353,6 +418,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
         return placeOrder(conn, draft)
       }
+      case "admin":
+        void handleAdmin(conn, message).catch((error) => log(`Admin error: ${(error as Error).message}`))
+        return
       case "info":
         return sendState(conn)
       default:
@@ -400,7 +468,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         send(ws, { type: "error", message: "Something went wrong." })
       }
     })
-    send(ws, { type: "config", inviteRequired: Boolean(opts.inviteCode) })
+    send(ws, { type: "config", inviteRequired: Boolean(opts.inviteCode), adminEnabled: Boolean(opts.adminKey) })
   })
 
   const heartbeat = setInterval(() => {
