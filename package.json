@@ -7,7 +7,8 @@
   },
   "scripts": {
     "build:client": "tsc -p tsconfig.client.json",
-    "test": "tsx --test src/sim/sim.test.ts src/model/parse.test.ts src/model/narrate.test.ts src/server/store.test.ts src/server/server.test.ts",
+    "test": "tsx --test src/sim/sim.test.ts src/model/parse.test.ts src/model/narrate.test.ts src/server/store.test.ts src/server/remote-store.test.ts src/server/server.test.ts",
+    "check:store": "tsx src/server/check-store.ts",
     "start": "npm run build:client && tsx src/server/index.ts"
   },
   "dependencies": {

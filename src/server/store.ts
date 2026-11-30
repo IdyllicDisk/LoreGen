@@ -16,6 +16,19 @@ export interface SaveData {
 
 const SNAPSHOTS_KEPT = 30
 
+/**
+ * What the game server needs from a save backend (disk or remote database).
+ *
+ * `save` hands over the newest state; it may return before the data is durable and may coalesce several saves into one
+ * write. `flush` resolves once everything handed over so far is durable (used when shutting down).
+ * Pass `urgent` for changes that must not wait for a throttled backend (a freshly claimed nation).
+ */
+export interface SaveStore {
+  load(): Promise<SaveData | null>
+  save(data: SaveData, options?: { urgent?: boolean }): Promise<void>
+  flush(): Promise<void>
+}
+
 export function newToken(): string {
   return randomBytes(24).toString("hex")
 }
@@ -54,7 +67,7 @@ type ReadResult = { kind: "ok"; data: SaveData } | { kind: "missing" } | { kind:
  * - One snapshot per UTC day is kept in `snapshots/` (the newest 30).
  * - A corrupt save is never silently replaced by a fresh world: load() throws instead.
  */
-export class Store {
+export class Store implements SaveStore {
   readonly file: string
   private readonly backup: string
   private readonly snapshotDir: string
@@ -84,6 +97,11 @@ export class Store {
     const run = this.chain.catch(() => undefined).then(() => this.write(text, data.savedAt))
     this.chain = run
     return run
+  }
+
+  /** Resolves when every save accepted so far has been written. */
+  async flush(): Promise<void> {
+    await this.chain.catch(() => undefined)
   }
 
   private async read(file: string): Promise<ReadResult> {

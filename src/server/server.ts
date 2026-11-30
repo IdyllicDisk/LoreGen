@@ -11,12 +11,15 @@ import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, homeland
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { Store, hashToken, newToken } from "./store.js"
+import type { SaveStore } from "./store.js"
 
 export interface ServerOptions {
   port: number
   host?: string
-  /** Where world.json and its backups live. Must be on a persistent disk in production. */
+  /** Where world.json and its backups live when no `store` is given. Must be on a persistent disk in production. */
   dataDir: string
+  /** Save backend. Defaults to files in `dataDir`; production on a host with a throwaway disk uses the remote store. */
+  store?: SaveStore
   /** Folder served to browsers (index.html, style.css, js/). */
   publicDir: string
   /** Wall-clock milliseconds per simulation tick. */
@@ -38,6 +41,7 @@ export interface GameServer {
   readonly port: number
   readonly world: World
   tickNow(): Promise<void>
+  /** Saves the world now and resolves when it is durable. */
   saveNow(): Promise<void>
   close(): Promise<void>
 }
@@ -83,7 +87,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   const maxCatchup = opts.maxCatchupTicks ?? 12
   const maxConnections = opts.maxConnections ?? 200
   const publicRoot = path.resolve(opts.publicDir)
-  const store = new Store(opts.dataDir)
+  const store: SaveStore = opts.store ?? new Store(opts.dataDir)
 
   // ---- state -------------------------------------------------------------
   let world: World
@@ -122,8 +126,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   const conns = new Set<Conn>()
 
   // ---- persistence -------------------------------------------------------
-  function saveNow(): Promise<void> {
-    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) })
+  function saveNow(urgent = false): Promise<void> {
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players) }, { urgent })
   }
 
   function requestSave(): void {
@@ -335,7 +339,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         players.set(hashToken(token), claim.nation.id)
         conn.nationId = claim.nation.id
         send(conn.ws, { type: "claimed", token, nationId: claim.nation.id })
-        saveNow().catch((error) => log(`Save failed: ${(error as Error).message}`))
+        saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
         return broadcast()
       }
       case "command": {
@@ -417,7 +421,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     httpServer.listen(opts.port, opts.host ?? "0.0.0.0", () => resolve())
   })
   const port = (httpServer.address() as AddressInfo).port
-  await saveNow().catch((error) => log(`Initial save failed: ${(error as Error).message}`))
+  await saveNow(true).catch((error) => log(`Initial save failed: ${(error as Error).message}`))
   schedule()
 
   async function close(): Promise<void> {
@@ -432,7 +436,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       httpServer.close(() => resolve())
       httpServer.closeAllConnections()
     })
-    await saveNow().catch((error) => log(`Final save failed: ${(error as Error).message}`))
+    await saveNow(true).catch((error) => log(`Final save failed: ${(error as Error).message}`))
+    await store.flush().catch((error) => log(`Final save failed: ${(error as Error).message}`))
   }
 
   return {
@@ -441,7 +446,10 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       return world
     },
     tickNow,
-    saveNow,
+    async saveNow() {
+      await saveNow(true)
+      await store.flush()
+    },
     close,
   }
 }
