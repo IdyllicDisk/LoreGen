@@ -1,0 +1,22 @@
+{
+  "name": "loregen",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build:client": "tsc -p tsconfig.client.json",
+    "test": "tsx --test src/sim/sim.test.ts src/model/parse.test.ts src/model/narrate.test.ts src/server/store.test.ts src/server/server.test.ts",
+    "start": "npm run build:client && tsx src/server/index.ts"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.1",
+    "@types/ws": "^8.18.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

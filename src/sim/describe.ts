@@ -1,0 +1,51 @@
+import type { Outcome, OrderType } from "./types.js"
+
+/** Sentences built only from the outcome's recorded numbers and names. */
+export function describeOutcome(input: {
+  type: OrderType
+  success: boolean
+  interrupted: boolean
+  numbers: Record<string, number>
+  names: { target: string; from?: string; ally?: string; focus?: string }
+}): string {
+  const n = input.numbers
+  const target = input.names.target
+  if (input.type === "develop") {
+    if (input.interrupted) {
+      return `Develop at ${target} (region ${n.regionId}) interrupted. Workers returned ${n.returned}. Workers lost ${n.lost}.`
+    }
+    const focus = input.names.focus ?? "goods"
+    return `Developed ${target} (region ${n.regionId}) with ${n.workers} workers for ${focus}. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.`
+  }
+  if (input.type === "move") {
+    const from = input.names.from ?? "origin"
+    if (input.interrupted) {
+      return `Move from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}) interrupted. Returned ${n.returned}. Lost ${n.lost}.`
+    }
+    return `Moved ${n.count} ${input.names.focus ?? "people"} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
+  }
+  if (input.type === "attack") {
+    if (input.interrupted) {
+      return `Attack on ${target} (region ${n.regionId}) interrupted. Survivors ${n.survivors}. Losses ${n.attackerLosses}.`
+    }
+    const verdict = input.success ? "won" : "failed"
+    return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
+  }
+  if (input.interrupted || !input.success) {
+    return `Alliance with ${input.names.ally ?? "that nation"} failed.`
+  }
+  return `Alliance with ${input.names.ally ?? "that nation"} set to strength ${n.strength}. Your wealth ${n.selfWealth}, their wealth ${n.otherWealth}, your size ${n.selfSize}, their size ${n.otherSize}, prior strength ${n.existing}.`
+}
+
+export function withSummary(input: Omit<Outcome, "summary"> & { names: { target: string; from?: string; ally?: string; focus?: string } }): Outcome {
+  const summary = describeOutcome(input)
+  return {
+    orderId: input.orderId,
+    nationId: input.nationId,
+    type: input.type,
+    success: input.success,
+    interrupted: input.interrupted,
+    numbers: input.numbers,
+    summary,
+  }
+}
