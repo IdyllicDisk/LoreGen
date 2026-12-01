@@ -48,9 +48,11 @@ export interface Region {
   neighbors: number[]
 }
 
+/** Two nations are either allied or not; both hold an entry for the other. */
 export interface Alliance {
   nationId: string
-  strength: number
+  /** The alliance ends peacefully at this tick. Both nations hold the same value. */
+  endsTick: number
 }
 
 /** One nation's offer of an alliance to another. A human target answers it; bots agree on the spot. */
@@ -61,6 +63,8 @@ export interface AllianceRequest {
   createdTick: number
   /** The proposal lapses at this tick if nobody has answered. */
   expiresTick: number
+  /** How many ticks the alliance lasts once it is accepted. */
+  lengthTicks: number
   status: "pending" | "accepted" | "declined" | "expired"
   /** Tick at which it stopped being pending. Declined and lapsed proposals start a cooldown from here. */
   resolvedTick?: number
@@ -102,7 +106,7 @@ export interface GameOrder {
   startedTick: number
   duration: number
   resolvesAtTick: number
-  /** Materials committed up front by train, expand and bolster, the load of a move that carries a resource, or the units a trade buys. */
+  /** Materials committed up front by train, expand and bolster, the load of a move that carries a resource, the units a trade buys, or the length in ticks of the alliance an alliance order proposes. */
   amount?: number
 }
 
@@ -166,6 +170,8 @@ export interface OrderDraft {
   unit?: "workers" | "soldiers" | Resource
   /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */
   amount?: number
+  /** How many ticks an alliance lasts (a whole number, ALLIANCE_MIN_TICKS to ALLIANCE_MAX_TICKS). */
+  ticks?: number
   /** Wealth a trade spends. Must be a multiple of 10: every 10 wealth buys 1 unit of `unit`. */
   wealth?: number
 }

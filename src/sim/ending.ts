@@ -1,9 +1,6 @@
 import { pushLog } from "./map.js"
 import type { GameOver, Nation, World } from "./types.js"
 
-/** Alliance strength at which two nations count as fully allied. */
-export const FULL_ALLIANCE = 100
-
 /** Nations that still hold at least one region. */
 export function survivors(world: World): Nation[] {
   const holding = new Set<string>()
@@ -11,17 +8,17 @@ export function survivors(world: World): Nation[] {
   return world.nations.filter((nation) => holding.has(nation.id))
 }
 
-function strengthWith(nation: Nation, otherId: string): number {
-  return nation.alliances.find((item) => item.nationId === otherId)?.strength ?? 0
+function alliedWith(nation: Nation, otherId: string): boolean {
+  return nation.alliances.some((item) => item.nationId === otherId)
 }
 
-/** True when every pair in the group is allied at full strength, as seen from both sides. */
+/** True when every pair in the group is allied, as seen from both sides. */
 export function fullyAllied(group: Nation[]): boolean {
   for (let i = 0; i < group.length; i++) {
     for (let j = i + 1; j < group.length; j++) {
       const a = group[i]!
       const b = group[j]!
-      if (strengthWith(a, b.id) < FULL_ALLIANCE || strengthWith(b, a.id) < FULL_ALLIANCE) return false
+      if (!alliedWith(a, b.id) || !alliedWith(b, a.id)) return false
     }
   }
   return true
@@ -29,7 +26,7 @@ export function fullyAllied(group: Nation[]): boolean {
 
 /**
  * Has the game been won? Either one nation is all that still holds land, or every surviving nation is allied
- * with every other at full strength (and then the wealthiest of them wins). Nothing ends before a player has
+ * with every other (and then the wealthiest of them wins). Nothing ends before a player has
  * founded a nation, so an empty world is never over.
  */
 export function checkEnding(world: World): GameOver | null {
@@ -52,7 +49,7 @@ export function declareEnding(world: World, over: GameOver): void {
   pushLog(world, {
     tick: world.tick,
     audience: "public",
-    text: last ? "The game has ended. Only one nation still holds land." : "The game has ended. Every surviving nation is allied with every other at full strength.",
+    text: last ? "The game has ended. Only one nation still holds land." : "The game has ended. Every surviving nation is allied with every other.",
   })
   const winner = world.nations.find((nation) => nation.id === over.winnerNationId)
   if (!winner) return

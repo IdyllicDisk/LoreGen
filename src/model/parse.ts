@@ -12,7 +12,7 @@ export const COMMAND_HELP: readonly string[] = [
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
-  "ally <nation>",
+  "ally <nation> for <n> ticks",
 ]
 
 const MAX_LENGTH = 200
@@ -69,12 +69,14 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     return { ok: true, draft }
   }
 
-  m = /^(?:ally|alliance)(?: with)? (.+)$/i.exec(input)
+  // "ally <nation> for 100 ticks"; the length is required. Whether it is a sensible number is checked by the simulation.
+  m = /^(?:ally|alliance)(?: with)? (.+?)(?: for (\d{1,9}(?:\.\d+)?)(?: ticks?)?)?$/i.exec(input)
   if (m) {
     const other = nationRef(world, m[1]!)
     if (!other.ok) return other
     if (other.id === nationId) return fail("You cannot ally with yourself.")
-    return { ok: true, draft: { type: "alliance", targetRegionId: -1, allyNationId: other.id } }
+    if (m[2] === undefined) return fail("Say how long the alliance lasts, e.g. ally <nation> for 100 ticks.")
+    return { ok: true, draft: { type: "alliance", targetRegionId: -1, allyNationId: other.id, ticks: Number(m[2]) } }
   }
 
   // "trade 100 wealth for ore at <region>"; the region is optional. The amount is checked by the simulation.

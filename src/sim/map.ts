@@ -1,4 +1,4 @@
-import { POP_MAX_CAP, skillForRegions } from "./formulas.js"
+import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
 import { hashRandom } from "./rng.js"
 import type { Nation, Region, World } from "./types.js"
@@ -257,6 +257,18 @@ export function normalizeWorld(world: World): World {
     if (typeof region.popMax !== "number") fillPopMax(region)
   }
   if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []
+  for (const request of world.allianceRequests) {
+    if (typeof request.lengthTicks !== "number") request.lengthTicks = BOT_ALLIANCE_TICKS
+  }
+  // Older saves gave each alliance a strength and no end; it is now on or off, and ends at a set tick.
+  for (const nation of world.nations) {
+    const ends = new Map<string, number>()
+    for (const item of nation.alliances as { nationId: string; endsTick?: number }[]) {
+      if (ends.has(item.nationId)) continue
+      ends.set(item.nationId, typeof item.endsTick === "number" && Number.isFinite(item.endsTick) ? item.endsTick : world.tick + BOT_ALLIANCE_TICKS)
+    }
+    nation.alliances = [...ends].map(([nationId, endsTick]) => ({ nationId, endsTick }))
+  }
   return world
 }
 

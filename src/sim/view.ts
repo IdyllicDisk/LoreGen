@@ -1,6 +1,6 @@
-import { TRADE_WEALTH_PER_UNIT, slotLimit, strengthAfterDecline } from "./formulas.js"
+import { TRADE_WEALTH_PER_UNIT, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
-import { nationSize, slotsUsed, strengthIfAccepted } from "./orders.js"
+import { nationSize, slotsUsed } from "./orders.js"
 import { isResource } from "./types.js"
 import type { LogEntry, Region, World } from "./types.js"
 
@@ -33,8 +33,9 @@ export interface StatusView {
   regions: number
   population: number
   orders: OrderView[]
-  alliances: { name: string; strength: number }[]
-  /** Proposals waiting for this nation's answer, with what each answer would do to the alliance strength. */
+  /** The nations this nation is allied with, and the tick at which each alliance ends. */
+  alliances: { name: string; endsTick: number }[]
+  /** Proposals waiting for this nation's answer. */
   allianceRequests: AllianceRequestView[]
   /** Proposals this nation has made that are still waiting for an answer. */
   proposals: { toName: string; expiresTick: number }[]
@@ -46,11 +47,8 @@ export interface AllianceRequestView {
   fromRegions: number
   fromWealth: number
   expiresTick: number
-  /** Current alliance strength with the proposer, or null when there is no alliance yet. */
-  strength: number | null
-  ifAccepted: number
-  /** Strength after declining; 0 means the alliance would end. Null when there is no alliance to lower. */
-  ifDeclined: number | null
+  /** How many ticks the alliance would last. */
+  lengthTicks: number
 }
 
 export interface InfoReport {
@@ -128,16 +126,12 @@ export function statusFor(world: World, nationId: string): StatusView | null {
         resolvesAtTick: order.resolvesAtTick,
         text: orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount),
       })),
-    alliances: nation.alliances.map((item) => ({
-      name: nationById(world, item.nationId)?.name ?? item.nationId,
-      strength: item.strength,
-    })),
+    alliances: nation.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
     allianceRequests: world.allianceRequests
       .filter((request) => request.status === "pending" && request.toNationId === nationId)
       .flatMap((request) => {
         const from = nationById(world, request.fromNationId)
         if (!from) return []
-        const current = nation.alliances.find((item) => item.nationId === from.id)?.strength ?? null
         return [
           {
             id: request.id,
@@ -145,9 +139,7 @@ export function statusFor(world: World, nationId: string): StatusView | null {
             fromRegions: nationSize(world, from.id).regions,
             fromWealth: from.wealth,
             expiresTick: request.expiresTick,
-            strength: current,
-            ifAccepted: strengthIfAccepted(world, from, nation),
-            ifDeclined: current === null ? null : strengthAfterDecline(current),
+            lengthTicks: request.lengthTicks,
           },
         ]
       }),
@@ -191,10 +183,10 @@ export function formatInfo(info: InfoReport): string {
   const lines = [
     `Tick ${info.tick}. ${s.name}. Wealth ${s.wealth}. Skill ${s.skill}. Slots ${s.slotsUsed}/${s.maxActions}. Regions ${s.regions}. Population ${s.population}.`,
     s.alliances.length
-      ? `Alliances: ${s.alliances.map((item) => `${item.name} strength ${item.strength}`).join("; ")}.`
+      ? `Alliances: ${s.alliances.map((item) => `${item.name} until tick ${item.endsTick}`).join("; ")}.`
       : "Alliances: none.",
     ...(s.allianceRequests.length
-      ? [`Alliance proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.fromName} (id ${item.id}, until tick ${item.expiresTick})`).join("; ")}.`]
+      ? [`Alliance proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.fromName} (id ${item.id}, ${item.lengthTicks} ticks, answer by tick ${item.expiresTick})`).join("; ")}.`]
       : []),
     s.orders.length
       ? `In progress: ${s.orders.map((order) => `${order.text} until tick ${order.resolvesAtTick}`).join(" | ")}.`
@@ -254,7 +246,7 @@ function orderLine(
   allyNationId: string | null,
   amount?: number,
 ): string {
-  if (type === "alliance") return `alliance with ${allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"}`
+  if (type === "alliance") return `alliance with ${allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"} for ${amount ?? 0} ticks`
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
   if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
   if (type === "enlist") return `enlist ${workers} workers at ${target}`

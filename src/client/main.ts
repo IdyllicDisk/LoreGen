@@ -26,7 +26,7 @@ interface StatusView {
   regions: number
   population: number
   orders: { id: string; text: string; resolvesAtTick: number }[]
-  alliances: { name: string; strength: number }[]
+  alliances: { name: string; endsTick: number }[]
   allianceRequests: AllianceRequestView[]
   proposals: { toName: string; expiresTick: number }[]
 }
@@ -36,9 +36,7 @@ interface AllianceRequestView {
   fromRegions: number
   fromWealth: number
   expiresTick: number
-  strength: number | null
-  ifAccepted: number
-  ifDeclined: number | null
+  lengthTicks: number
 }
 interface RegionSheet {
   id: number
@@ -127,7 +125,7 @@ const HELP = [
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
-  "ally <nation>",
+  "ally <nation> for <n> ticks",
 ]
 
 function $<T extends HTMLElement>(id: string): T {
@@ -622,7 +620,7 @@ function renderSelected(current: StateMsg): void {
     quick("Trade", `trade 100 wealth for food at ${region.name}`)
   } else {
     quick("Attack", `attack ${region.name} with 10 soldiers`)
-    if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName}`)
+    if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName} for 100 ticks`)
   }
 }
 
@@ -637,11 +635,11 @@ function renderEnding(current: StateMsg): void {
     els.endingText.textContent =
       ending.reason === "last-standing"
         ? "Every other nation has fallen. Yours is the last one standing."
-        : "Every surviving nation stands allied at full strength, and yours is the wealthiest of them."
+        : "Every surviving nation stands allied, and yours is the wealthiest of them."
   } else {
     els.endingTitle.textContent = "The game has ended"
     els.endingText.textContent =
-      ending.reason === "last-standing" ? "Only one nation still holds land." : "Every surviving nation is allied with every other at full strength."
+      ending.reason === "last-standing" ? "Only one nation still holds land." : "Every surviving nation is allied with every other."
   }
 }
 
@@ -657,19 +655,11 @@ function renderRequests(current: StateMsg): void {
       const decline = h("button", { type: "button" }, "Decline")
       accept.addEventListener("click", () => reply(true))
       decline.addEventListener("click", () => reply(false))
-      const now = request.strength === null ? "No alliance yet" : `Alliance strength now ${request.strength}`
-      const onAccept = request.strength === null ? `Accepting forms an alliance at strength ${request.ifAccepted}.` : `Accepting raises it to ${request.ifAccepted}.`
-      const onDecline =
-        request.ifDeclined === null
-          ? "Declining changes nothing, but they cannot ask again for a while."
-          : request.ifDeclined === 0
-            ? "Declining ends the alliance."
-            : `Declining lowers it to ${request.ifDeclined}.`
       return h(
         "div",
         { class: "request" },
         h("p", {}, h("strong", {}, request.fromName), ` proposes an alliance. They hold ${request.fromRegions} region${request.fromRegions === 1 ? "" : "s"} and ${request.fromWealth} wealth.`),
-        h("p", { class: "effects" }, `${now}. ${onAccept} ${onDecline} Answer by tick ${request.expiresTick}.`),
+        h("p", { class: "effects" }, `The alliance would last ${request.lengthTicks} ticks from the moment you accept. Declining changes nothing, but they cannot ask again for a while. Answer by tick ${request.expiresTick}.`),
         h("div", { class: "actions" }, accept, decline),
       )
     }),
@@ -719,7 +709,7 @@ function renderPanel(current: StateMsg): void {
         ["Actions in progress", `${status.slotsUsed} / ${status.maxActions}`],
         ["Regions", String(status.regions)],
         ["Population", String(status.population)],
-        ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (${item.strength})`).join(", ") : "none"],
+        ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (until tick ${item.endsTick})`).join(", ") : "none"],
         ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
         ["Conflicts", info.conflicts.length ? info.conflicts.map((item) => `${item.kind} in ${item.regionName} (${item.intensity})`).join("; ") : "none"],
       ]),

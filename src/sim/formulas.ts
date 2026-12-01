@@ -225,38 +225,18 @@ export function battleOutcome(input: {
   }
 }
 
-export function allianceStrengthValue(
-  selfWealth: number,
-  otherWealth: number,
-  selfSize: number,
-  otherSize: number,
-  existing: number,
-): number {
-  const wealthFactor = selfWealth / (selfWealth + otherWealth + 1)
-  const relative = selfSize / Math.max(1, otherSize)
-  const raw = Math.round(15 + wealthFactor * 40 + Math.min(relative, 2) * 10 + existing * 0.25)
-  return clamp(raw, 1, 100)
-}
-
-/** Strength an accepted proposal adds at least, when the two nations are already allied. */
-export const ALLIANCE_ACCEPT_BONUS = 5
-/** Strength lost when a proposal is declined and the two nations are already allied. At zero the alliance ends. */
-export const ALLIANCE_DECLINE_PENALTY = 10
+/** The shortest and longest alliance a player may propose, in ticks. */
+export const ALLIANCE_MIN_TICKS = 1
+export const ALLIANCE_MAX_TICKS = 1000
+/** Bots always propose alliances of this length. */
+export const BOT_ALLIANCE_TICKS = 100
 /** Ticks a proposal waits for an answer before it lapses. */
 export const ALLIANCE_REQUEST_TTL_TICKS = 12
 /** After a proposal is declined or lapses, the same nation cannot propose to the same target for this many ticks. */
 export const ALLIANCE_COOLDOWN_TICKS = 40
 
-/** Strength once a proposal is accepted: the usual formula, but never less than a small step above what already existed. */
-export function strengthAfterAccept(formula: number, existing: number): number {
-  if (existing <= 0) return formula
-  return clamp(Math.max(formula, existing + ALLIANCE_ACCEPT_BONUS), 1, 100)
-}
-
-/** Strength once a proposal is declined. Zero means the alliance is over. */
-export function strengthAfterDecline(existing: number): number {
-  return Math.max(0, existing - ALLIANCE_DECLINE_PENALTY)
-}
+/** Morale every region of a nation loses when it attacks a nation it is allied with. */
+export const ALLY_ATTACK_MORALE_PENALTY = 5
 
 export function unrestOn(intensity: number): number {
   return clamp(Math.round(intensity), 0, 100)

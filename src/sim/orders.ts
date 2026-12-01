@@ -1,7 +1,10 @@
 import { withSummary } from "./describe.js"
 import {
   ALLIANCE_COOLDOWN_TICKS,
+  ALLIANCE_MAX_TICKS,
+  ALLIANCE_MIN_TICKS,
   ALLIANCE_REQUEST_TTL_TICKS,
+  BOT_ALLIANCE_TICKS,
   DEFENSE_CAP,
   MINE_TICKS,
   POP_MAX_CAP,
@@ -9,7 +12,7 @@ import {
   TRADE_TICKS,
   TRADE_WEALTH_PER_UNIT,
   TRAINING_CAP,
-  allianceStrengthValue,
+  ALLY_ATTACK_MORALE_PENALTY,
   battleOutcome,
   developDurationTicks,
   enlistDurationTicks,
@@ -23,8 +26,6 @@ import {
   movementCost,
   skillForRegions,
   slotLimit,
-  strengthAfterAccept,
-  strengthAfterDecline,
   travelDuration,
   unrestOn,
   weatherPacePercent,
@@ -253,6 +254,10 @@ function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: num
   const cost = movementCost(world.regions, from.id, target.id, nation.id, true)
   if (cost == null) return { ok: false, message: `No route from ${from.name} to ${target.name} through your land.` }
   const duration = travelDuration(cost, from.training, harshest(from.condition, target.condition), "soldiers")
+  // Striking an ally ends the alliance and shakes the whole nation. This happens before the soldiers set out, so
+  // the order carries the lowered morale into the battle.
+  const victim = target.ownerId ? nationById(world, target.ownerId) : undefined
+  if (victim && areAllied(nation, victim)) betrayAlly(world, nation, victim, target)
   from.soldiers -= soldiers
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -283,6 +288,10 @@ function acceptAlliance(world: World, nation: Nation, draft: OrderDraft, used: n
   if (atWar(world, nation.id, other.id)) return { ok: false, message: `You are still in conflict with ${other.name}.` }
   const blocked = allianceBlockReason(world, nation.id, other.id)
   if (blocked) return { ok: false, message: blocked }
+  const length = whole(draft.ticks)
+  if (length == null || length < ALLIANCE_MIN_TICKS || length > ALLIANCE_MAX_TICKS) {
+    return { ok: false, message: `Say how long the alliance lasts: a whole number of ticks from ${ALLIANCE_MIN_TICKS} to ${ALLIANCE_MAX_TICKS}.` }
+  }
   const duration = 4
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -298,8 +307,9 @@ function acceptAlliance(world: World, nation: Nation, draft: OrderDraft, used: n
     health: 0,
     morale: 0,
     duration,
+    amount: length,
   })
-  const message = `Order accepted. Alliance talks with ${other.name}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  const message = `Order accepted. Alliance talks with ${other.name} for an alliance of ${length} ticks. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
   pushLog(world, { tick: world.tick, audience: nation.id, text: message })
   return { ok: true, order, message }
 }
@@ -939,28 +949,45 @@ function finishAlliance(world: World, order: GameOrder, attempted: boolean): Out
   const failed = !attempted || !self || !other || atWar(world, self.id, other.id)
   order.status = failed ? "interrupted" : "resolved"
   if (failed || !self || !other) return failedAlliance(world, order, self, other)
+  if (areAllied(self, other)) {
+    // Both sides proposed at once and the other proposal was answered first.
+    order.status = "resolved"
+    const outcome = withSummary({
+      orderId: order.id,
+      nationId: order.nationId,
+      type: "alliance",
+      success: true,
+      interrupted: false,
+      numbers: { already: 1 },
+      names: { target: other.name, ally: other.name },
+    })
+    record(world, outcome, self.id)
+    return outcome
+  }
 
+  const length = order.amount ?? BOT_ALLIANCE_TICKS
   const reciprocal = pendingRequest(world, other.id, self.id)
   if (other.isBot || reciprocal) {
-    // Both sides want it (or the other side is a bot): no prompt is needed.
+    // Both sides want it (or the other side is a bot): no prompt is needed. If both named a length, the shorter one holds.
     if (!reciprocal && allianceCooldownReason(world, self.id, other.id)) return failedAlliance(world, order, self, other)
+    const agreed = reciprocal ? Math.min(length, reciprocal.lengthTicks) : length
     if (reciprocal) settle(reciprocal, "accepted", world.tick)
-    else recordAgreedAlliance(world, self.id, other.id)
-    const outcome = formAlliance(world, order.id, self, other)
-    record(world, outcome, "public")
+    const outcome = formAlliance(world, order.id, self, other, agreed)
+    record(world, outcome, self.id)
+    pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} and ${other.name} are now allied for ${agreed} ticks, until tick ${world.tick + agreed}.` })
     return outcome
   }
   if (pendingRequest(world, self.id, other.id) || allianceCooldownReason(world, self.id, other.id)) {
     return failedAlliance(world, order, self, other)
   }
-  const request = openAllianceRequest(world, self, other)
+  const request = openAllianceRequest(world, self, other, length)
   const outcome = withSummary({
     orderId: order.id,
     nationId: order.nationId,
     type: "alliance",
     success: true,
     interrupted: false,
-    numbers: { pending: 1, expiresTick: request.expiresTick, strength: 0 },
+    numbers: { pending: 1, expiresTick: request.expiresTick, ticks: length },
     names: { target: other.name, ally: other.name },
   })
   record(world, outcome, self.id)
@@ -974,39 +1001,73 @@ function failedAlliance(world: World, order: GameOrder, self: Nation | undefined
     type: "alliance",
     success: false,
     interrupted: true,
-    numbers: { strength: 0, selfWealth: self?.wealth ?? 0, otherWealth: other?.wealth ?? 0, selfSize: 0, otherSize: 0, existing: 0 },
+    numbers: {},
     names: { target: other?.name ?? "unknown", ally: other?.name ?? "unknown" },
   })
   record(world, outcome, order.nationId)
   return outcome
 }
 
-function allianceStrengthBetween(world: World, a: string, b: string): number {
-  return nationById(world, a)?.alliances.find((item) => item.nationId === b)?.strength ?? 0
+/** True when the two nations are allied. */
+export function areAllied(a: Nation, b: Nation): boolean {
+  return a.alliances.some((item) => item.nationId === b.id) || b.alliances.some((item) => item.nationId === a.id)
 }
 
-/** The strength the alliance would have if `from`'s proposal to `to` were accepted now. */
-export function strengthIfAccepted(world: World, from: Nation, to: Nation): number {
-  const existing = allianceStrengthBetween(world, from.id, to.id)
-  const formula = allianceStrengthValue(from.wealth, to.wealth, nationSize(world, from.id).regions, nationSize(world, to.id).regions, existing)
-  return strengthAfterAccept(formula, existing)
-}
-
-function formAlliance(world: World, orderId: string, self: Nation, other: Nation): Outcome {
-  const existing = allianceStrengthBetween(world, self.id, other.id)
-  const selfSize = nationSize(world, self.id).regions
-  const otherSize = nationSize(world, other.id).regions
-  const strength = strengthIfAccepted(world, self, other)
-  setAlliance(self, other.id, strength)
-  setAlliance(other, self.id, strength)
+function formAlliance(world: World, orderId: string, self: Nation, other: Nation, length: number): Outcome {
+  const endsTick = world.tick + length
+  setAlliance(self, other.id, endsTick)
+  setAlliance(other, self.id, endsTick)
   return withSummary({
     orderId,
     nationId: self.id,
     type: "alliance",
     success: true,
     interrupted: false,
-    numbers: { strength, selfWealth: self.wealth, otherWealth: other.wealth, selfSize, otherSize, existing },
+    numbers: { ticks: length, endsTick },
     names: { target: other.name, ally: other.name },
+  })
+}
+
+/** Ends every alliance whose time is up, on both sides, and says so in the public log. Called once per tick. */
+export function expireAlliances(world: World): void {
+  const due = new Map<string, [Nation, Nation | undefined]>()
+  for (const nation of world.nations) {
+    for (const item of nation.alliances) {
+      if (world.tick < item.endsTick) continue
+      const key = [nation.id, item.nationId].sort().join("|")
+      if (!due.has(key)) due.set(key, [nation, nationById(world, item.nationId)])
+    }
+  }
+  for (const [a, b] of due.values()) {
+    if (!b) {
+      a.alliances = a.alliances.filter((item) => world.tick < item.endsTick)
+      continue
+    }
+    a.alliances = a.alliances.filter((item) => item.nationId !== b.id)
+    b.alliances = b.alliances.filter((item) => item.nationId !== a.id)
+    pushLog(world, { tick: world.tick, audience: "public", text: `The alliance between ${a.name} and ${b.name} has run its course and ended peacefully.` })
+  }
+}
+
+/** Ends the alliance between two nations on both sides and says so in the public log. Returns false if there was none. */
+export function breakAlliance(world: World, breaker: Nation, other: Nation, reason: string): boolean {
+  if (!areAllied(breaker, other)) return false
+  breaker.alliances = breaker.alliances.filter((item) => item.nationId !== other.id)
+  other.alliances = other.alliances.filter((item) => item.nationId !== breaker.id)
+  pushLog(world, { tick: world.tick, audience: "public", text: `The alliance between ${breaker.name} and ${other.name} is broken: ${reason}` })
+  return true
+}
+
+/** The attacker turns on an ally: the alliance ends and every region of the attacking nation loses morale. */
+function betrayAlly(world: World, attacker: Nation, victim: Nation, target: Region): void {
+  breakAlliance(world, attacker, victim, `${attacker.name} attacked ${victim.name} at ${target.name} (region ${target.id}).`)
+  for (const region of world.regions) {
+    if (region.ownerId === attacker.id) region.morale = Math.max(0, region.morale - ALLY_ATTACK_MORALE_PENALTY)
+  }
+  pushLog(world, {
+    tick: world.tick,
+    audience: attacker.id,
+    text: `Attacking your ally ${victim.name} costs every region of ${attacker.name} ${ALLY_ATTACK_MORALE_PENALTY} morale.`,
   })
 }
 
@@ -1028,59 +1089,44 @@ export function pendingRequest(world: World, fromId: string, toId: string): Alli
 export function allianceBlockReason(world: World, fromId: string, toId: string): string | null {
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
+  const self = nationById(world, fromId)
+  if (self && areAllied(self, other)) return `You are already allied with ${other.name}.`
   if (pendingRequest(world, fromId, toId)) return `Your proposal to ${other.name} is still waiting for an answer.`
   if (pendingRequest(world, toId, fromId)) return `${other.name} has already proposed an alliance to you. Answer it first.`
   return allianceCooldownReason(world, fromId, toId)
 }
 
-/**
- * The waiting period between proposals. After a decline or a lapse it holds back the proposer alone; after an
- * agreement it holds back both nations, so an alliance can only be strengthened once every few dozen ticks.
- */
+/** The waiting period between proposals. After a decline or a lapse it holds back the proposer alone. */
 export function allianceCooldownReason(world: World, fromId: string, toId: string): string | null {
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
   let latest: AllianceRequest | undefined
   for (const r of world.allianceRequests) {
     if (r.resolvedTick === undefined || world.tick - r.resolvedTick >= ALLIANCE_COOLDOWN_TICKS) continue
-    const samePair = (r.fromNationId === fromId && r.toNationId === toId) || (r.fromNationId === toId && r.toNationId === fromId)
-    const counts = r.status === "accepted" ? samePair : (r.status === "declined" || r.status === "expired") && r.fromNationId === fromId && r.toNationId === toId
+    const counts = (r.status === "declined" || r.status === "expired") && r.fromNationId === fromId && r.toNationId === toId
     if (!counts) continue
     if (!latest || r.resolvedTick > (latest.resolvedTick ?? 0)) latest = r
   }
   if (!latest) return null
   const when = (latest.resolvedTick ?? 0) + ALLIANCE_COOLDOWN_TICKS
-  if (latest.status === "accepted") return `You and ${other.name} agreed an alliance recently. Try again after tick ${when}.`
   return `${other.name} ${latest.status === "declined" ? "declined your last proposal" : "never answered your last proposal"}. Try again after tick ${when}.`
 }
 
-/** An alliance agreed on the spot (with a bot, or by two simultaneous proposals) still starts the waiting period. */
-function recordAgreedAlliance(world: World, fromId: string, toId: string): void {
-  world.allianceRequests.push({
-    id: `r${world.nextId++}`,
-    fromNationId: fromId,
-    toNationId: toId,
-    createdTick: world.tick,
-    expiresTick: world.tick,
-    status: "accepted",
-    resolvedTick: world.tick,
-  })
-}
-
-function openAllianceRequest(world: World, from: Nation, to: Nation): AllianceRequest {
+function openAllianceRequest(world: World, from: Nation, to: Nation, lengthTicks: number): AllianceRequest {
   const request: AllianceRequest = {
     id: `r${world.nextId++}`,
     fromNationId: from.id,
     toNationId: to.id,
     createdTick: world.tick,
     expiresTick: world.tick + ALLIANCE_REQUEST_TTL_TICKS,
+    lengthTicks,
     status: "pending",
   }
   world.allianceRequests.push(request)
   pushLog(world, {
     tick: world.tick,
     audience: to.id,
-    text: `${from.name} proposes an alliance. Accept or decline before tick ${request.expiresTick}.`,
+    text: `${from.name} proposes an alliance of ${lengthTicks} ticks. Accept or decline before tick ${request.expiresTick}.`,
   })
   return request
 }
@@ -1102,33 +1148,19 @@ export function respondToAllianceRequest(world: World, nationId: string, request
   }
 
   if (accept) {
-    const outcome = formAlliance(world, request.id, from, to)
+    formAlliance(world, request.id, from, to, request.lengthTicks)
     settle(request, "accepted", world.tick)
-    const strength = outcome.numbers.strength ?? 0
-    pushLog(world, { tick: world.tick, audience: "public", text: `${from.name} and ${to.name} are now allied. Strength ${strength}.` })
-    return { ok: true, message: `You are now allied with ${from.name}. Strength ${strength}${outcome.numbers.existing ? ` (was ${outcome.numbers.existing})` : ""}.` }
+    const until = world.tick + request.lengthTicks
+    pushLog(world, { tick: world.tick, audience: "public", text: `${from.name} and ${to.name} are now allied for ${request.lengthTicks} ticks, until tick ${until}.` })
+    return { ok: true, message: `You are now allied with ${from.name} for ${request.lengthTicks} ticks, until tick ${until}.` }
   }
 
-  const existing = allianceStrengthBetween(world, from.id, to.id)
   settle(request, "declined", world.tick)
-  let detail = ""
-  if (existing > 0) {
-    const lowered = strengthAfterDecline(existing)
-    if (lowered <= 0) {
-      from.alliances = from.alliances.filter((item) => item.nationId !== to.id)
-      to.alliances = to.alliances.filter((item) => item.nationId !== from.id)
-      detail = ` Their alliance with you ended (strength was ${existing}).`
-    } else {
-      setAlliance(from, to.id, lowered)
-      setAlliance(to, from.id, lowered)
-      detail = ` Alliance strength fell from ${existing} to ${lowered}.`
-    }
-  }
-  pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} declined your alliance proposal.${detail}` })
-  return { ok: true, message: `You declined ${from.name}'s proposal.${detail.replace("Their alliance with you", "The alliance")}` }
+  pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} declined your alliance proposal.` })
+  return { ok: true, message: `You declined ${from.name}'s proposal.` }
 }
 
-/** Lets unanswered proposals lapse (no change in strength) and forgets old ones. Called once per tick. */
+/** Lets unanswered proposals lapse and forgets old ones. Called once per tick. */
 export function expireAllianceRequests(world: World): void {
   for (const request of world.allianceRequests) {
     if (request.status !== "pending") continue
@@ -1147,9 +1179,9 @@ export function expireAllianceRequests(world: World): void {
   )
 }
 
-function setAlliance(nation: Nation, otherId: string, strength: number): void {
+function setAlliance(nation: Nation, otherId: string, endsTick: number): void {
   nation.alliances = nation.alliances.filter((item) => item.nationId !== otherId)
-  nation.alliances.push({ nationId: otherId, strength })
+  nation.alliances.push({ nationId: otherId, endsTick })
 }
 
 function addSoldiers(region: Region, arriving: number, order: GameOrder): void {

@@ -57,12 +57,13 @@ export function describeOutcome(input: {
     return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
   }
   if (n.pending) {
-    return `Alliance proposal delivered to ${input.names.ally ?? "that nation"}. They can answer until tick ${n.expiresTick}.`
+    return `Alliance proposal of ${n.ticks} ticks delivered to ${input.names.ally ?? "that nation"}. They can answer until tick ${n.expiresTick}.`
   }
   if (input.interrupted || !input.success) {
     return `Alliance with ${input.names.ally ?? "that nation"} failed.`
   }
-  return `Alliance with ${input.names.ally ?? "that nation"} set to strength ${n.strength}. Your wealth ${n.selfWealth}, their wealth ${n.otherWealth}, your size ${n.selfSize}, their size ${n.otherSize}, prior strength ${n.existing}.`
+  if (n.already) return `You and ${input.names.ally ?? "that nation"} are already allied.`
+  return `Alliance formed with ${input.names.ally ?? "that nation"} for ${n.ticks} ticks, until tick ${n.endsTick}.`
 }
 
 export function withSummary(input: Omit<Outcome, "summary"> & { names: { target: string; from?: string; ally?: string; focus?: string } }): Outcome {

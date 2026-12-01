@@ -363,6 +363,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (from !== undefined) draft.fromRegionId = from
     const wealth = finite(d.wealth)
     if (wealth !== undefined) draft.wealth = wealth
+    const ticks = finite(d.ticks)
+    if (ticks !== undefined) draft.ticks = ticks
     const workers = finite(d.workers)
     if (workers !== undefined) draft.workers = workers
     const soldiers = finite(d.soldiers)

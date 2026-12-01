@@ -524,14 +524,14 @@ test("an alliance proposal reaches the other player, who accepts it; the pending
     const a = await join(server, "Alpha Realm")
     const b = await join(server, "Beta Realm")
 
-    a.client.send({ type: "command", text: "ally Beta Realm" })
+    a.client.send({ type: "command", text: "ally Beta Realm for 80 ticks" })
     assert.equal((await a.client.next("result")).ok, true)
     for (let i = 0; i < 4; i++) await server.tickNow()
 
     const prompt = await b.client.next("state", (m) => m.info?.status.allianceRequests.length === 1)
-    const request = prompt.info.status.allianceRequests[0] as { id: string; fromName: string; ifAccepted: number; ifDeclined: number | null }
+    const request = prompt.info.status.allianceRequests[0] as { id: string; fromName: string; lengthTicks: number }
     assert.equal(request.fromName, "Alpha Realm")
-    assert.equal(request.ifDeclined, null)
+    assert.equal(JSON.stringify(request).includes("strength"), false, "alliances carry no strength")
     const sent = await a.client.next("state", (m) => m.info?.status.proposals.length === 1)
     assert.equal(sent.info.status.allianceRequests.length, 0, "the proposer is not prompted")
 
@@ -559,11 +559,11 @@ test("an alliance proposal reaches the other player, who accepts it; the pending
     const reply = await b.client.next("result")
     assert.equal(reply.ok, true, reply.message)
     const bState = await b.client.next("state", (m) => m.info?.status.alliances.length === 1)
-    assert.equal(bState.info.status.alliances[0].name, "Alpha Realm")
-    assert.equal(bState.info.status.alliances[0].strength, request.ifAccepted)
+    assert.equal(request.lengthTicks, 80, "the prompt shows how long the alliance would last")
+    assert.deepEqual(bState.info.status.alliances, [{ name: "Alpha Realm", endsTick: server.world.tick + 80 }])
     assert.equal(bState.info.status.allianceRequests.length, 0)
     const aState = await a.client.next("state", (m) => m.info?.status.alliances.length === 1)
-    assert.equal(aState.info.status.alliances[0].strength, request.ifAccepted)
+    assert.deepEqual(aState.info.status.alliances, [{ name: "Beta Realm", endsTick: server.world.tick + 80 }])
     assert.equal(aState.info.status.proposals.length, 0)
     await spectator.close()
     await a.client.close()
@@ -579,7 +579,7 @@ test("declining a proposal tells the proposer", async () => {
     const server = await t.start()
     const a = await join(server, "Alpha Realm")
     const b = await join(server, "Beta Realm")
-    a.client.send({ type: "command", text: "ally Beta Realm" })
+    a.client.send({ type: "command", text: "ally Beta Realm for 60 ticks" })
     await a.client.next("result")
     for (let i = 0; i < 4; i++) await server.tickNow()
     const prompt = await b.client.next("state", (m) => m.info?.status.allianceRequests.length === 1)

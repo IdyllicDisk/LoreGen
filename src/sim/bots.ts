@@ -1,6 +1,5 @@
 import { acceptOrder, allianceBlockReason, atWar, slotsUsed } from "./orders.js"
-import { FULL_ALLIANCE } from "./ending.js"
-import { foodUpkeep, movementCost, slotLimit } from "./formulas.js"
+import { BOT_ALLIANCE_TICKS, foodUpkeep, movementCost, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import type { OrderDraft, Region, World } from "./types.js"
 
@@ -63,6 +62,8 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
     const targets = region.neighbors
       .map((id) => world.regions.find((item) => item.id === id))
       .filter((item): item is NonNullable<typeof item> => item != null && item.ownerId != null && item.ownerId !== nationId)
+      // Bots keep faith with their allies: breaking an alliance costs every region morale.
+      .filter((item) => !nation.alliances.some((alliance) => alliance.nationId === item.ownerId))
       .sort((a, b) => a.id - b.id)
     for (const target of targets) {
       if (target.soldiers + 8 < region.soldiers) {
@@ -81,13 +82,13 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
     }
   }
 
-  // Every bot works towards full alliance with every other bot, wherever it lies, until none is left below 100.
+  // Every bot works towards an alliance with every other bot, wherever it lies, until none is left.
   for (const other of world.nations) {
     if (!other.isBot || other.id === nationId) continue
-    if ((nation.alliances.find((item) => item.nationId === other.id)?.strength ?? 0) >= FULL_ALLIANCE) continue
+    if (nation.alliances.some((item) => item.nationId === other.id)) continue
     if (!world.regions.some((region) => region.ownerId === other.id)) continue
     if (atWar(world, nationId, other.id) || allianceBlockReason(world, nationId, other.id)) continue
-    return { type: "alliance", targetRegionId: -1, allyNationId: other.id }
+    return { type: "alliance", targetRegionId: -1, allyNationId: other.id, ticks: BOT_ALLIANCE_TICKS }
   }
 
   const neighborNations = new Set<string>()
@@ -106,7 +107,7 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
     if (!other) continue
     const selfRegions = owned.length
     const otherRegions = world.regions.filter((region) => region.ownerId === otherId).length
-    if (otherRegions <= selfRegions) return { type: "alliance", targetRegionId: -1, allyNationId: otherId }
+    if (otherRegions <= selfRegions) return { type: "alliance", targetRegionId: -1, allyNationId: otherId, ticks: BOT_ALLIANCE_TICKS }
   }
   return null
 }
