@@ -1,3 +1,6 @@
+import { TERRAIN_FILL, landPatches } from "./landmass.js"
+import type { LandPatch } from "./landmass.js"
+
 // Browser client. Self-contained on purpose: it shares no imports with the server, so it compiles on its own.
 
 interface RegionPublic {
@@ -507,6 +510,22 @@ function centreOn(region: { x: number; y: number }): void {
   els.mapScroll.scrollTop = (region.y - view.y) * scale - els.mapScroll.clientHeight / 2
 }
 
+/** The land only changes when the map itself does, so it is worked out once and kept. */
+let landKey = ""
+let landCache: LandPatch[] = []
+function landFor(regions: RegionPublic[]): LandPatch[] {
+  const key = regions.map((region) => `${region.id},${region.x},${region.y},${region.neighbors.join(".")}`).join(";")
+  if (key !== landKey) {
+    landKey = key
+    landCache = landPatches(regions)
+  }
+  return landCache
+}
+
+function pointsAttr(patch: LandPatch): string {
+  return patch.points.map((p) => `${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`).join(" ")
+}
+
 function renderMap(current: StateMsg): void {
   const regions = current.map.regions
   const byId = new Map(regions.map((region) => [region.id, region]))
@@ -520,12 +539,30 @@ function renderMap(current: StateMsg): void {
   }
   sizeMap()
   els.map.replaceChildren()
+
+  // Land: every area closed in by paths, coloured by the terrain of the regions around it. Each piece's own stroke
+  // is the same colour as its fill, which keeps hairline gaps from showing between neighbouring pieces.
+  const patches = landFor(regions)
+  const land = s("g", { class: "land" })
+  for (const patch of patches) {
+    const fill = TERRAIN_FILL[byId.get(patch.regionId)?.terrain ?? ""] ?? "#888888"
+    land.append(s("polygon", { points: pointsAttr(patch), fill, stroke: fill, "stroke-width": 1, "stroke-linejoin": "round" }))
+  }
+  els.map.append(land)
+
+  // Paths are drawn twice, a wide black line and a lighter one on top, so each has a black outline.
+  const casing = s("g", { class: "paths-casing" })
+  const paths = s("g", { class: "paths" })
   for (const region of regions) {
     for (const other of region.neighbors) {
       const to = byId.get(other)
-      if (to && other > region.id) els.map.append(s("line", { class: "edge", x1: region.x, y1: region.y, x2: to.x, y2: to.y }))
+      if (!to || other < region.id) continue
+      const line = { x1: region.x, y1: region.y, x2: to.x, y2: to.y }
+      casing.append(s("line", { class: "edge-casing", ...line }))
+      paths.append(s("line", { class: "edge", ...line }))
     }
   }
+  els.map.append(casing, paths)
   for (const region of regions) {
     const classes = ["region"]
     if (mine.has(region.id)) classes.push("own")

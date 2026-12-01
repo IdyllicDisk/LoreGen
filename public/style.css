@@ -62,7 +62,7 @@ main {
 #map-scroll {
   overflow: auto;
   max-height: 72vh;
-  background: #14130f;
+  background: #06303a; /* the sea: SEA_COLOR in src/client/landmass.ts */
   border: 1px solid var(--line);
   border-radius: 10px;
   margin-bottom: 14px;
@@ -70,7 +70,8 @@ main {
 }
 #map-scroll.dragging { cursor: grabbing; user-select: none; }
 #map { display: block; max-width: none; }
-#map .edge { stroke: #4a4538; stroke-width: 2; }
+#map .edge-casing { stroke: #000; stroke-width: 11; stroke-linecap: round; }
+#map .edge { stroke: #e3d6a8; stroke-width: 6; stroke-linecap: round; }
 #map .region { cursor: pointer; outline: none; }
 #map .region rect { stroke: #0c0b09; stroke-width: 2; }
 #map .region.own rect { stroke: var(--accent); stroke-width: 4; }
