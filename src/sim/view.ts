@@ -160,10 +160,7 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
       if (neighbor && neighbor.ownerId !== nationId) borderIds.add(id)
     }
   }
-  const visibleConflicts = world.conflicts.filter((conflict) => {
-    if (owned.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)) return true
-    return conflict.attackerId === nationId || conflict.defenderId === nationId
-  })
+  const visibleConflicts = world.conflicts.filter((conflict) => owned.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId))
   return {
     tick: world.tick,
     status,

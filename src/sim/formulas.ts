@@ -32,13 +32,26 @@ export function slotLimit(skill: number): number {
   return Math.min(SLOT_CAP, 1 + rating)
 }
 
-/** Skill earned by the most regions a nation has ever held. */
+/** The most regions a nation must have held to reach skill 1, 2, 3, 4 and 5 in turn. Skill 5 is the highest, and each level adds an action slot. */
+export const SKILL_REGIONS: readonly number[] = [2, 5, 8, 11, 14]
+
+/** Skill earned by the most regions a nation has ever held: 0 below the first threshold, 5 at the last. */
 export function skillForRegions(maxRegions: number): number {
-  return maxRegions >= 14 ? 4 : maxRegions >= 10 ? 3 : maxRegions >= 6 ? 2 : maxRegions >= 2 ? 1 : 0
+  let skill = 0
+  for (let level = 0; level < SKILL_REGIONS.length; level++) if (maxRegions >= SKILL_REGIONS[level]!) skill = level + 1
+  return skill
 }
 
 export function terrainCost(terrain: Terrain): number {
   return TERRAIN_COST[terrain]
+}
+
+/** A path this long on the map (the distance between two region centres) counts as one standard step. Typical paths run 125 to 360. */
+export const PATH_LENGTH_UNIT = 200
+
+/** How long the path between two regions is, as drawn on the map. */
+export function pathLength(a: { x: number; y: number }, b: { x: number; y: number }): number {
+  return Math.hypot(a.x - b.x, a.y - b.y)
 }
 
 export function temperatureSuit(temperature: number): number {
@@ -84,7 +97,7 @@ export function weatherPacePercent(condition: WeatherCondition): number {
 }
 
 /**
- * Ticks to cross a path. `cost` is the sum of terrain costs of regions entered.
+ * Ticks to cross a route. `cost` is what movementCost returns: each step's terrain cost, scaled by how long its path is.
  * Soldier pace is 60 + training (60–160). Workers use 75.
  */
 export function travelDuration(
@@ -94,15 +107,17 @@ export function travelDuration(
   unit: "workers" | "soldiers",
 ): number {
   const pace = unit === "soldiers" ? 60 + clamp(Math.round(training), 0, 100) : 75
-  const scaled = Math.max(0, Math.round(cost)) * weatherPacePercent(condition)
-  return Math.max(1, ceilDiv(scaled, pace))
+  // Cost is worked in hundredths so that the sum stays exact.
+  const scaled = Math.max(0, Math.round(cost * 100)) * weatherPacePercent(condition)
+  return Math.max(1, ceilDiv(scaled, pace * 100))
 }
 
 /**
  * Shortest path through regions you own.
  * When `allowForeignTarget` is set, the destination may belong to someone else,
  * but every region before it must be yours.
- * Cost is the terrain cost of each region entered (the start is free).
+ * Each step costs the terrain cost of the region entered, scaled by the length of the path taken to it
+ * (a path of PATH_LENGTH_UNIT costs exactly the terrain cost). The start is free. The total is rounded to hundredths.
  */
 export function movementCost(
   regions: Region[],
@@ -139,13 +154,13 @@ export function movementCost(
       }
     }
     if (best == null) return null
-    if (best === toId) return bestD
+    if (best === toId) return Math.round(bestD * 100) / 100
     used.add(best)
     const node = byId.get(best)
     if (!node) continue
     for (const next of node.neighbors) {
       if (!canEnter(next)) continue
-      const step = terrainCost(byId.get(next)!.terrain)
+      const step = (terrainCost(byId.get(next)!.terrain) * pathLength(node, byId.get(next)!)) / PATH_LENGTH_UNIT
       const nd = bestD + step
       if (nd < (dist.get(next) ?? Infinity)) dist.set(next, nd)
     }

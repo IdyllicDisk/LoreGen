@@ -1,4 +1,4 @@
-import { acceptOrder, allianceBlockReason, atWar, slotsUsed } from "./orders.js"
+import { acceptOrder, allianceBlockReason, slotsUsed } from "./orders.js"
 import { BOT_ALLIANCE_TICKS, foodUpkeep, movementCost, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import type { OrderDraft, Region, World } from "./types.js"
@@ -87,7 +87,7 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
     if (!other.isBot || other.id === nationId) continue
     if (nation.alliances.some((item) => item.nationId === other.id)) continue
     if (!world.regions.some((region) => region.ownerId === other.id)) continue
-    if (atWar(world, nationId, other.id) || allianceBlockReason(world, nationId, other.id)) continue
+    if (allianceBlockReason(world, nationId, other.id)) continue
     return { type: "alliance", targetRegionId: -1, allyNationId: other.id, ticks: BOT_ALLIANCE_TICKS }
   }
 
@@ -101,7 +101,6 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
   const candidates = [...neighborNations].sort()
   for (const otherId of candidates) {
     if (nation.alliances.some((item) => item.nationId === otherId)) continue
-    if (atWar(world, nationId, otherId)) continue
     if (allianceBlockReason(world, nationId, otherId)) continue
     const other = nationById(world, otherId)
     if (!other) continue

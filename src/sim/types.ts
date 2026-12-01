@@ -16,7 +16,7 @@ export function isResource(value: unknown): value is Resource {
   return typeof value === "string" && (RESOURCE_KINDS as readonly string[]).includes(value)
 }
 
-export type ConflictKind = "war" | "skirmish" | "bandits" | "riot"
+export type ConflictKind = "bandits" | "riot"
 
 export interface Resources {
   food: number
@@ -115,8 +115,6 @@ export interface Conflict {
   kind: ConflictKind
   regionId: number
   intensity: number
-  attackerId: string | null
-  defenderId: string | null
 }
 
 export interface LogEntry {

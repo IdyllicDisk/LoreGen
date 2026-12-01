@@ -35,6 +35,12 @@ import {
   normalizeWorld,
   playerSlotsFor,
   skillForRegions,
+  movementCost,
+  pathLength,
+  PATH_LENGTH_UNIT,
+  travelDuration,
+  SKILL_REGIONS,
+  SLOT_CAP,
   slotLimit,
   slotsUsed,
   TRADE_TICKS,
@@ -62,8 +68,8 @@ function claim(world: World, name = "Test Realm") {
 
 /** New nations start with one action slot; a few tests need a second one open. */
 function giveSecondSlot(nation: Nation): void {
-  nation.max_regions = 2
-  assert.equal(slotLimit(skillForRegions(nation.max_regions)), 2)
+  nation.max_regions = SKILL_REGIONS[0]
+  assert.equal(slotLimit(skillForRegions(nation.max_regions!)), 2)
 }
 
 /** Breadth-first distance in hops between two regions, or Infinity. */
@@ -278,7 +284,7 @@ test("growth can be switched off, and troubled regions do not grow", () => {
   const { region } = claim(world)
   Object.assign(region, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
   region.resources.food = PLENTY_OF_FOOD
-  world.conflicts.push({ id: "c-test", kind: "riot", regionId: region.id, intensity: 90, attackerId: null, defenderId: region.ownerId })
+  world.conflicts.push({ id: "c-test", kind: "riot", regionId: region.id, intensity: 90 })
   for (let i = 0; i < 50; i++) applyPopulationGrowth(world)
   assert.equal(region.workers, 10, "a riot stops growth")
   world.conflicts.length = 0
@@ -358,7 +364,7 @@ test("troubled regions still eat, and switching growth off switches food use off
   const { region } = claim(world)
   Object.assign(region, { workers: 30, soldiers: 20, popMax: 100, morale: 100, health: 100 })
   region.resources.food = 40
-  world.conflicts.push({ id: "c-food", kind: "bandits", regionId: region.id, intensity: 50, attackerId: null, defenderId: region.ownerId })
+  world.conflicts.push({ id: "c-food", kind: "bandits", regionId: region.id, intensity: 50 })
   applyPopulationGrowth(world)
   assert.equal(region.resources.food, 38, "50 people eat 2 even while bandits hold the roads")
   assert.equal(region.workers, 30, "but nobody is born")
@@ -405,7 +411,7 @@ test("running out counts, troubled regions still go hungry, and neutral land and
   assert.equal(region.resources.food, 0)
   assert.equal(region.morale, 59, "the tick that eats the last of the food already counts")
 
-  world.conflicts.push({ id: "c-hunger", kind: "riot", regionId: region.id, intensity: 40, attackerId: null, defenderId: region.ownerId })
+  world.conflicts.push({ id: "c-hunger", kind: "riot", regionId: region.id, intensity: 40 })
   applyPopulationGrowth(world)
   assert.equal(region.morale, 58, "a riot does not excuse hunger")
 
@@ -608,7 +614,11 @@ test("the action slot limit is enforced", () => {
 })
 
 test("skill follows the most regions a nation has ever held", () => {
-  assert.deepEqual([0, 1, 2, 5, 6, 9, 10, 13, 14, 40].map(skillForRegions), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4])
+  assert.deepEqual([...SKILL_REGIONS], [2, 5, 8, 11, 14])
+  assert.deepEqual([0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 17, 40].map(skillForRegions), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5])
+  assert.equal(slotLimit(skillForRegions(2)), 2, "two regions give skill 1 and two actions")
+  assert.equal(slotLimit(skillForRegions(14)), SLOT_CAP, "skill 5 opens the sixth and last slot")
+  assert.equal(slotLimit(skillForRegions(99)), SLOT_CAP)
 
   const world = quietWorld()
   const { nation } = claim(world)
@@ -622,18 +632,18 @@ test("skill follows the most regions a nation has ever held", () => {
   grant(2)
   advanceTick(world)
   assert.equal(nation.skill, 1, "the tick brings skill up to date without any order")
-  grant(6)
+  grant(5)
   refreshSkill(world, nation)
   assert.equal(nation.skill, 2)
 
   for (const region of world.regions.filter((item) => item.ownerId === nation.id).slice(1)) region.ownerId = null
   advanceTick(world)
   assert.equal(nationSize(world, nation.id).regions, 1)
-  assert.equal(nation.max_regions, 6)
+  assert.equal(nation.max_regions, 5)
   assert.equal(nation.skill, 2, "losing land does not lower skill")
 
   const saved = JSON.parse(JSON.stringify(world)) as World
-  assert.equal(nationById(saved, nation.id)!.max_regions, 6, "the record survives a save")
+  assert.equal(nationById(saved, nation.id)!.max_regions, 5, "the record survives a save")
 })
 
 test("bots start with the skill their land earns, and worlds saved before skill tracking still load", () => {
@@ -1280,19 +1290,6 @@ test("two nations proposing to each other at once agree without a prompt, and th
   assert.equal(world.log.filter((entry) => entry.audience === "public" && entry.text.includes("are now allied")).length, 1)
 })
 
-test("a proposal cannot be accepted, and lapses, once the two nations are at war", () => {
-  const { world, a, b } = twoPlayers()
-  const request = propose(world, a, b)
-  const target = world.regions.find((region) => region.ownerId === b.id)!
-  world.conflicts.push({ id: "c-test", kind: "war", regionId: target.id, intensity: 50, attackerId: a.id, defenderId: b.id })
-  const answer = respondToAllianceRequest(world, b.id, request.id, true)
-  assert.equal(answer.ok, false)
-  assert.match(answer.message, /conflict/)
-  assert.equal(request.status, "expired")
-  assert.equal(alliedWith(a, b), false)
-  assert.equal(statusFor(world, b.id)!.allianceRequests.length, 0)
-})
-
 test("old saves without any proposals gain an empty list, and proposals survive a JSON round trip", () => {
   const { world, a, b } = twoPlayers()
   const request = propose(world, a, b)
@@ -1499,6 +1496,8 @@ function neighbours() {
   second.ownerId = a.id
   homeA.soldiers = 40
   for (const region of world.regions) region.morale = 60
+  giveSecondSlot(a) // two attacks in a row need two open slots
+  refreshSkill(world, a)
   return { world, a, b, homeA, second, border }
 }
 
@@ -1956,4 +1955,49 @@ test("spending on trade lowers wealth, and wealth still decides the all-allied w
   const bought = trade(world, nation.id, 500, "food")
   assert.ok(bought.ok)
   assert.equal(nation.wealth, start, "wealth is the score, and buying spends it")
+})
+
+test("a longer path costs more ticks to cross, and a standard-length path costs its terrain cost", () => {
+  const regions: Region[] = [
+    { id: 0, x: 0, y: 0, terrain: "plains", neighbors: [1, 2], ownerId: "n" },
+    { id: 1, x: PATH_LENGTH_UNIT, y: 0, terrain: "plains", neighbors: [0], ownerId: null },
+    { id: 2, x: 0, y: PATH_LENGTH_UNIT * 3, terrain: "plains", neighbors: [0], ownerId: null },
+  ] as unknown as Region[]
+  assert.equal(pathLength(regions[0]!, regions[2]!), PATH_LENGTH_UNIT * 3)
+  assert.equal(movementCost(regions, 0, 1, "n", true), 1, "a standard path into plains costs 1")
+  assert.equal(movementCost(regions, 0, 2, "n", true), 3, "a path three times as long costs three times as much")
+  assert.ok(travelDuration(3, 40, "clear", "soldiers") > travelDuration(1, 40, "clear", "soldiers"))
+  regions[1]!.terrain = "mountains"
+  assert.equal(movementCost(regions, 0, 1, "n", true), 3, "terrain and length multiply")
+})
+
+test("moves and attacks take longer over a longer path", () => {
+  const near = neighboursAt(PATH_LENGTH_UNIT)
+  const far = neighboursAt(PATH_LENGTH_UNIT * 4)
+  const a = attackOn(near.world, near.a, near.homeA, near.border)
+  const b = attackOn(far.world, far.a, far.homeA, far.border)
+  assert.ok(a.ok && b.ok)
+  assert.ok(b.order.resolvesAtTick - far.world.tick > a.order.resolvesAtTick - near.world.tick)
+  const cost = (message: string) => Number(/Path cost ([\d.]+)\./.exec(message)![1])
+  assert.equal(cost(b.message) / cost(a.message), 4, "the cost scales with the path length")
+})
+
+function neighboursAt(length: number) {
+  const n = neighbours()
+  n.border.x = n.homeA.x + length
+  n.border.y = n.homeA.y
+  return n
+}
+
+test("old saves lose their wars and skirmishes, and conflicts no longer name nations", () => {
+  const world = quietWorld()
+  const region = world.regions[0]!
+  const old = JSON.parse(JSON.stringify(world)) as World
+  ;(old.conflicts as unknown[]).push(
+    { id: "c1", kind: "war", regionId: region.id, intensity: 50, attackerId: "a", defenderId: "b" },
+    { id: "c2", kind: "skirmish", regionId: region.id, intensity: 20, attackerId: "a", defenderId: null },
+    { id: "c3", kind: "riot", regionId: region.id, intensity: 30, attackerId: null, defenderId: "b" },
+  )
+  const loaded = normalizeWorld(old)
+  assert.deepEqual(loaded.conflicts, [{ id: "c3", kind: "riot", regionId: region.id, intensity: 30 }])
 })

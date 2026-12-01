@@ -12,7 +12,6 @@ export function applyEnvironment(world: World): void {
   for (const conflict of world.conflicts) {
     if (conflict.kind === "bandits") pressureBandits(world, conflict.regionId, conflict)
     if (conflict.kind === "riot") pressureRiot(world, conflict.regionId, conflict)
-    if (conflict.kind === "war" || conflict.kind === "skirmish") conflict.intensity -= 4
   }
   for (const region of world.regions) maybeSpawnThreats(world, region)
   world.conflicts = world.conflicts.filter((conflict) => conflict.intensity > 0)
@@ -71,8 +70,6 @@ function maybeSpawnThreats(world: World, region: Region): void {
         kind: "bandits",
         regionId: region.id,
         intensity: 28,
-        attackerId: null,
-        defenderId: region.ownerId,
       })
       pushLog(world, {
         tick: world.tick,
@@ -90,8 +87,6 @@ function maybeSpawnThreats(world: World, region: Region): void {
         kind: "riot",
         regionId: region.id,
         intensity: 36,
-        attackerId: null,
-        defenderId: region.ownerId,
       })
       pushLog(world, {
         tick: world.tick,

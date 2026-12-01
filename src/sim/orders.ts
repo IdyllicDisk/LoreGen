@@ -115,15 +115,6 @@ export function refreshSkill(world: World, nation: Nation): void {
   nation.skill = skillForRegions(nation.max_regions)
 }
 
-export function atWar(world: World, a: string, b: string): boolean {
-  return world.conflicts.some(
-    (conflict) =>
-      (conflict.kind === "war" || conflict.kind === "skirmish") &&
-      ((conflict.attackerId === a && conflict.defenderId === b) ||
-        (conflict.attackerId === b && conflict.defenderId === a)),
-  )
-}
-
 export function acceptOrder(world: World, nationId: string, draft: OrderDraft): AcceptResult {
   if (world.gameOver) return { ok: false, message: "The game has ended." }
   const nation = nationById(world, nationId)
@@ -285,7 +276,6 @@ function acceptAlliance(world: World, nation: Nation, draft: OrderDraft, used: n
   if (!other) return { ok: false, message: "Unknown nation." }
   if (other.id === nation.id) return { ok: false, message: "You cannot ally with yourself." }
   if (!world.regions.some((region) => region.ownerId === other.id)) return { ok: false, message: `${other.name} has been wiped out.` }
-  if (atWar(world, nation.id, other.id)) return { ok: false, message: `You are still in conflict with ${other.name}.` }
   const blocked = allianceBlockReason(world, nation.id, other.id)
   if (blocked) return { ok: false, message: blocked }
   const length = whole(draft.ticks)
@@ -554,7 +544,7 @@ export function interruptBrokenOrders(world: World): Outcome[] {
       outcomes.push(finishAttackInterrupt(world, order))
     } else if (order.type === "alliance") {
       const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
-      if (!other || atWar(world, order.nationId, other.id)) outcomes.push(finishAlliance(world, order, false))
+      if (!other) outcomes.push(finishAlliance(world, order, false))
     }
   }
   return outcomes
@@ -880,15 +870,6 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
     target.training = order.training
     target.health = order.health
     target.morale = Math.max(8, order.morale - 15)
-    const kind = order.lockedSoldiers >= 40 ? "war" : "skirmish"
-    world.conflicts.push({
-      id: `c${world.nextId++}`,
-      kind,
-      regionId: target.id,
-      intensity: Math.max(15, Math.min(100, order.lockedSoldiers)),
-      attackerId: order.nationId,
-      defenderId: defender?.id ?? null,
-    })
   } else {
     target.morale = Math.min(100, target.morale + 4)
     if (from && from.ownerId === order.nationId) addSoldiers(from, calc.survivors, order)
@@ -946,7 +927,7 @@ function finishAttackInterrupt(world: World, order: GameOrder): Outcome {
 function finishAlliance(world: World, order: GameOrder, attempted: boolean): Outcome {
   const self = nationById(world, order.nationId)
   const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
-  const failed = !attempted || !self || !other || atWar(world, self.id, other.id)
+  const failed = !attempted || !self || !other
   order.status = failed ? "interrupted" : "resolved"
   if (failed || !self || !other) return failedAlliance(world, order, self, other)
   if (areAllied(self, other)) {
@@ -1142,10 +1123,6 @@ export function respondToAllianceRequest(world: World, nationId: string, request
     settle(request, "expired", world.tick)
     return { ok: false, message: "That proposal is no longer open." }
   }
-  if (atWar(world, from.id, to.id)) {
-    settle(request, "expired", world.tick)
-    return { ok: false, message: `You are in conflict with ${from.name}, so the proposal lapsed.` }
-  }
 
   if (accept) {
     formAlliance(world, request.id, from, to, request.lengthTicks)
@@ -1166,7 +1143,7 @@ export function expireAllianceRequests(world: World): void {
     if (request.status !== "pending") continue
     const from = nationById(world, request.fromNationId)
     const to = nationById(world, request.toNationId)
-    const dead = !from || !to || atWar(world, from.id, to.id)
+    const dead = !from || !to
     if (!dead && world.tick < request.expiresTick) continue
     settle(request, "expired", world.tick)
     if (from && to) {
@@ -1221,7 +1198,7 @@ function harshest(a: Region["condition"], b: Region["condition"]): Region["condi
   return rank[a] >= rank[b] ? a : b
 }
 
-export function conflictIntensity(world: World, regionId: number, kind: "riot" | "bandits" | "war" | "skirmish"): number {
+export function conflictIntensity(world: World, regionId: number, kind: "riot" | "bandits"): number {
   let best = 0
   for (const conflict of world.conflicts) {
     if (conflict.regionId === regionId && conflict.kind === kind) best = Math.max(best, conflict.intensity)
