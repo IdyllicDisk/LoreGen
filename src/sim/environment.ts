@@ -6,9 +6,13 @@ import {
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
   RIOT_SOLDIER_KILL_CHANCE,
+  SNOW_CHANCE,
+  SNOW_FARMABILITY_LOSS,
+  STORM_FARMABILITY_LOSS,
   SOLDIER_DEATH_MORALE_LOSS,
   UNREST_MIN_PEOPLE,
   banditChance,
+  wornFarmability,
 } from "./formulas.js"
 import { committedPeople, injureCommitted } from "./orders.js"
 import { pushLog } from "./map.js"
@@ -27,6 +31,8 @@ export function applyEnvironment(world: World): void {
     driftWeather(world, region)
     driftCondition(world, region)
     if (region.condition === "rain") region.farmability = Math.min(1, region.farmability + RAIN_FARMABILITY_GAIN)
+    if (region.condition === "storm") region.farmability = wornFarmability(region.farmability, STORM_FARMABILITY_LOSS)
+    if (region.condition === "snow") region.farmability = wornFarmability(region.farmability, SNOW_FARMABILITY_LOSS)
     maybeWildlife(world, region)
   }
   for (const conflict of world.conflicts) {
@@ -46,7 +52,7 @@ function driftWeather(world: World, region: Region): void {
 function driftCondition(world: World, region: Region): void {
   const roll = hashRandom(world.seed, world.tick, `cond:${region.id}`)
   let condition: WeatherCondition = "clear"
-  if (region.temperature <= 0 && roll < 0.55) condition = "snow"
+  if (region.temperature <= 0 && roll < SNOW_CHANCE) condition = "snow"
   else if (roll < 0.06) condition = "storm"
   else if (roll < 0.2) condition = "rain"
   else if (region.temperature >= 32 && roll > 0.4) condition = "heat"

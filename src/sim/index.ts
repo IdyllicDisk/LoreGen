@@ -2,7 +2,7 @@ export { advanceTick } from "./tick.js"
 export type { TickReport } from "./tick.js"
 export { createWorld, claimNation, regionById, findRegion, nationById, playerStartsOf, playerSlotsFor, normalizeWorld, homelandsOpen } from "./map.js"
 export type { WorldOptions } from "./map.js"
-export { acceptOrder, allianceBlockReason, areAllied, breakAlliance, expireAlliances, expireAllianceRequests, refreshSkill, reservedHeadcount, respondToAllianceRequest, slotsUsed, nationSize, chooseFromRegion, isWorkOrder } from "./orders.js"
+export { acceptOrder, allianceBlockReason, areAllied, breakAlliance, expireAlliances, expireAllianceRequests, refreshSkill, reservedHeadcount, respondToAllianceRequest, slotsUsed, nationSize, chooseFromRegion, isWorkOrder, workersOnJobs } from "./orders.js"
 export type { AcceptResult } from "./orders.js"
 export { botIntent } from "./bots.js"
 export { checkEnding, declareEnding, fullyAllied, survivors } from "./ending.js"
@@ -23,7 +23,6 @@ export {
   populationOf,
   regionMarks,
   VILLAGE_MIN_WORKERS,
-  CASTLE_MIN_WORKERS,
   CASTLE_MIN_SOLDIERS,
   FARMHOUSE_MIN_FARMERS,
   MAX_FARMERS,
@@ -38,6 +37,9 @@ export {
   DEVELOP_FARMABILITY_WEAR,
   wornFarmability,
   RAIN_FARMABILITY_GAIN,
+  SNOW_CHANCE,
+  SNOW_FARMABILITY_LOSS,
+  STORM_FARMABILITY_LOSS,
   trainingAfterEnlist,
   TRAINING_CAP,
   DEFENSE_CAP,

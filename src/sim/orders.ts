@@ -116,6 +116,19 @@ export function reservedHeadcount(world: World): Map<number, number> {
   return reserved
 }
 
+/**
+ * Workers away on a job at each region (develop, mine, enlist and the like). They live there, so the map still counts
+ * them towards the region's village even though they are off the region's own worker count.
+ */
+export function workersOnJobs(world: World): Map<number, number> {
+  const away = new Map<number, number>()
+  for (const order of world.orders) {
+    if (order.status !== "active" || !isWorkOrder(order.type) || order.targetRegionId == null || order.lockedWorkers <= 0) continue
+    away.set(order.targetRegionId, (away.get(order.targetRegionId) ?? 0) + order.lockedWorkers)
+  }
+  return away
+}
+
 /** Skill follows the most regions a nation has ever held, so losing land never lowers it. */
 export function refreshSkill(world: World, nation: Nation): void {
   nation.max_regions = Math.max(nation.max_regions ?? 0, nationSize(world, nation.id).regions)

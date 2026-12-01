@@ -98,7 +98,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   farmability: {
     title: "Farmability",
-    text: "How fertile the land is, 0 to 100. It sets how much a farm Develop yields. Rain adds 5 a tick, and every region gains 1 every 10 ticks. Farm Develop wears it by 10% of the yield, and each farmer harvest wears 2.",
+    text: "How fertile the land is, 0 to 100. It sets how much a farm Develop yields. Rain adds 5 a tick, a storm takes 5 a tick, snow takes 10 a tick, and every region gains 1 every 10 ticks. Farm Develop wears it by 10% of the yield, and each farmer harvest wears 2.",
   },
   weather: {
     title: "Temperature and weather",

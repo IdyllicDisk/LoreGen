@@ -57,6 +57,9 @@ import {
   FARMABILITY_REGROW_TICKS,
   FARMABILITY_REGROWTH,
   RAIN_FARMABILITY_GAIN,
+  SNOW_CHANCE,
+  SNOW_FARMABILITY_LOSS,
+  STORM_FARMABILITY_LOSS,
   settleDurationTicks,
   populationOf,
   DEVELOP_FARMABILITY_WEAR,
@@ -2070,6 +2073,8 @@ test("each tick of rain adds 5 points of farmability, up to full, and other weat
         const expected = Math.min(1, before[i]! + RAIN_FARMABILITY_GAIN + (world.tick % FARMABILITY_REGROW_TICKS === 0 ? FARMABILITY_REGROWTH : 0))
         if (expected === 1) capped += 1
         assert.ok(Math.abs(region.farmability - expected) < 1e-9, `region ${region.id} tick ${world.tick}: ${before[i]} to ${region.farmability}`)
+      } else if (region.condition === "storm" || region.condition === "snow") {
+        return // storms and snow take land away: see the next test
       } else {
         const expected = world.tick % FARMABILITY_REGROW_TICKS === 0 ? Math.min(1, before[i]! + FARMABILITY_REGROWTH) : before[i]!
         assert.ok(Math.abs(region.farmability - expected) < 1e-9, "no rain, no change except the regular regrowth")
@@ -2079,6 +2084,81 @@ test("each tick of rain adds 5 points of farmability, up to full, and other weat
   assert.ok(rainy > 50, `it rained often enough to test (${rainy})`)
   assert.ok(capped > 0, "the ceiling was reached")
   assert.ok(world.regions.every((region) => region.farmability <= 1))
+})
+
+test("each tick of storm takes 5 points of farmability and each tick of snow 10, never below zero, and nothing else does", () => {
+  assert.equal(STORM_FARMABILITY_LOSS, 5)
+  assert.equal(SNOW_FARMABILITY_LOSS, 10)
+  const loss = { storm: STORM_FARMABILITY_LOSS, snow: SNOW_FARMABILITY_LOSS } as const
+  for (const kind of ["storm", "snow"] as const) {
+    const world = createWorld({ seed: kind === "storm" ? 21 : 7, randomEvents: true, botsEnabled: false, populationGrowth: false })
+    let seen = 0
+    let floored = 0
+    for (let t = 0; t < 600 && seen < 60; t++) {
+      for (const region of world.regions) if (region.id % 2 === 0) region.farmability = 0.03 // so that some reach the floor
+      const before = world.regions.map((region) => region.farmability)
+      advanceTick(world)
+      world.regions.forEach((region, i) => {
+        if (region.condition !== kind) return
+        seen += 1
+        // The regular regrowth comes first in a tick, then the weather.
+        const grown = Math.min(1, before[i]! + (world.tick % FARMABILITY_REGROW_TICKS === 0 ? FARMABILITY_REGROWTH : 0))
+        if (grown - loss[kind] / 100 < 0) floored += 1
+        const expected = Math.max(0, grown - loss[kind] / 100)
+        assert.ok(Math.abs(region.farmability - expected) < 1e-9, `${kind} in region ${region.id} tick ${world.tick}: ${before[i]} to ${region.farmability}`)
+        assert.ok(region.farmability >= 0)
+      })
+    }
+    assert.ok(seen >= 30, `${kind} came often enough to test (${seen})`)
+    assert.ok(floored > 0, `the floor was reached in ${kind}`)
+  }
+})
+
+test("a region at or below freezing has a 25% chance of snow each tick, and a warmer one has none", () => {
+  assert.equal(SNOW_CHANCE, 0.25)
+  const world = createWorld({ seed: 5, randomEvents: true, botsEnabled: false, populationGrowth: false })
+  let cold = 0
+  let snowy = 0
+  for (let t = 0; t < 4000; t++) {
+    // Hold half the regions well below freezing and half at 15 degrees, so the one-degree drift cannot change which is which.
+    for (const region of world.regions) region.temperature = region.id % 2 === 0 ? -5 : 15
+    applyEnvironment(world)
+    world.tick += 1
+    for (const region of world.regions) {
+      if (region.id % 2 === 0) {
+        cold += 1
+        if (region.condition === "snow") snowy += 1
+      } else {
+        assert.notEqual(region.condition, "snow", "no snow when it is above freezing")
+      }
+    }
+  }
+  const share = snowy / cold
+  assert.ok(share > 0.22 && share < 0.28, `about a quarter of freezing ticks had snow (${share.toFixed(3)} of ${cold})`)
+})
+
+test("workers away on a job still count towards the village on the map, travellers do not", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  Object.assign(region, { workers: 45, soldiers: 25, farmers: 0, farmability: 0.8, temperature: 20, condition: "clear" })
+  const marks = () => publicMap(world).regions[region.id]!.marks
+  assert.deepEqual([marks().village, marks().castle], [true, true])
+
+  // 30 of the 45 go to work: 15 are left standing in the region, but the village stays (and the castle never needed workers).
+  const accepted = acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 30, focus: "farm" })
+  assert.equal(accepted.ok, true, accepted.message)
+  assert.equal(region.workers, 15)
+  assert.deepEqual([marks().village, marks().castle], [true, true], "workers on a job still count")
+
+  // Without the order they would not: the same numbers with the workers simply absent.
+  assert.deepEqual(regionMarks({ workers: 15, soldiers: 25, farmers: 0, defense: 0 }), { village: false, castle: true, farmhouse: false, fortified: false })
+
+  // The job counts only while it runs, and only for the region it is at.
+  const other = world.regions.find((candidate) => candidate.id !== region.id)!
+  other.workers = 5
+  assert.equal(publicMap(world).regions[other.id]!.marks.village, false)
+  world.orders.length = 0
+  assert.equal(marks().village, false, "with the order gone and the workers not back, nothing is counted")
 })
 
 test("every region starts with 1 to 5 farmers on top of its workers, and they count as population", () => {
@@ -2305,14 +2385,14 @@ test("the map marks villages, castles, farmhouses and fortified regions by the s
   assert.deepEqual(marks({}), { village: false, castle: false, farmhouse: false, fortified: false })
   assert.equal(marks({ workers: 19 }).village, false)
   assert.equal(marks({ workers: 20 }).village, true, "a village at 20 workers")
-  assert.equal(marks({ workers: 40, soldiers: 19 }).castle, false)
-  assert.equal(marks({ workers: 39, soldiers: 20 }).castle, false)
-  assert.equal(marks({ workers: 40, soldiers: 20 }).castle, true, "a castle needs 40 workers and 20 soldiers")
+  assert.equal(marks({ workers: 40, soldiers: 19 }).castle, false, "workers alone do not make a castle")
+  assert.equal(marks({ soldiers: 20 }).castle, true, "a castle needs 20 soldiers and nothing else")
+  assert.equal(marks({ workers: 0, soldiers: 20 }).village, false, "a castle does not make a village")
   assert.equal(marks({ farmers: 19 }).farmhouse, false)
   assert.equal(marks({ farmers: 20 }).farmhouse, true, "a farmhouse at 20 farmers")
   assert.equal(marks({ defense: 49 }).fortified, false)
   assert.equal(marks({ defense: 50 }).fortified, true, "a black border at 50 defence")
-  assert.equal(marks({ workers: 40, soldiers: 20 }).village, true, "a castle region is a village too")
+  assert.equal(marks({ workers: 40, soldiers: 20 }).village, true, "a region can be both")
 
   const world = quietWorld()
   const region = world.regions[3]!

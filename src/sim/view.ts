@@ -1,7 +1,7 @@
 import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
 import type { RegionMarks } from "./formulas.js"
 import { nationById } from "./map.js"
-import { nationSize, slotsUsed } from "./orders.js"
+import { nationSize, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
 import type { LogEntry, Region, World } from "./types.js"
 
@@ -91,6 +91,7 @@ export interface RegionSheet {
 }
 
 export function publicMap(world: World): { regions: RegionPublic[]; nations: { id: string; name: string; color: string; isBot: boolean }[] } {
+  const onJobs = workersOnJobs(world)
   return {
     nations: world.nations.map((nation) => ({
       id: nation.id,
@@ -110,7 +111,7 @@ export function publicMap(world: World): { regions: RegionPublic[]; nations: { i
         ownerName: owner?.name ?? null,
         color: owner?.color ?? null,
         neighbors: region.neighbors,
-        marks: regionMarks(region),
+        marks: regionMarks({ ...region, workers: region.workers + (onJobs.get(region.id) ?? 0) }),
       }
     }),
   }

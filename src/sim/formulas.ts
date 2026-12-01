@@ -326,9 +326,17 @@ export function wornFarmability(farmability: number, lossPoints: number): number
 /** Rain adds this much farmability (5 points on the 0-100 index) to a region each tick it falls, up to full. */
 export const RAIN_FARMABILITY_GAIN = 0.05
 
-/** What the map shows on a region: a village at 20+ workers, a castle at 40+ workers and 20+ soldiers, a farmhouse at 20+ farmers, a black border at 50+ defence. */
+/** A storm strips this much farmability (5 points on the 0-100 index) from a region each tick it rages, down to zero. */
+export const STORM_FARMABILITY_LOSS = 5
+
+/** The chance each tick that a region at or below 0 degrees has snow. */
+export const SNOW_CHANCE = 0.25
+
+/** Snow strips this much farmability (10 points on the 0-100 index) from a region each tick it falls, down to zero. */
+export const SNOW_FARMABILITY_LOSS = 10
+
+/** What the map shows on a region: a village at 20+ workers (workers away on a job there still count), a castle at 20+ soldiers, a farmhouse at 20+ farmers, a black border at 50+ defence. */
 export const VILLAGE_MIN_WORKERS = 20
-export const CASTLE_MIN_WORKERS = 40
 export const CASTLE_MIN_SOLDIERS = 20
 export const FARMHOUSE_MIN_FARMERS = 20
 export const FORTIFIED_MIN_DEFENSE = 50
@@ -344,7 +352,7 @@ export interface RegionMarks {
 export function regionMarks(region: { workers: number; soldiers: number; farmers?: number; defense?: number }): RegionMarks {
   return {
     village: region.workers >= VILLAGE_MIN_WORKERS,
-    castle: region.workers >= CASTLE_MIN_WORKERS && region.soldiers >= CASTLE_MIN_SOLDIERS,
+    castle: region.soldiers >= CASTLE_MIN_SOLDIERS,
     farmhouse: (region.farmers ?? 0) >= FARMHOUSE_MIN_FARMERS,
     fortified: (region.defense ?? 0) >= FORTIFIED_MIN_DEFENSE,
   }

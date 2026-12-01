@@ -21,6 +21,8 @@ import {
   MINE_TICKS,
   POP_MAX_CAP,
   RAIN_FARMABILITY_GAIN,
+  SNOW_FARMABILITY_LOSS,
+  STORM_FARMABILITY_LOSS,
   RECRUIT_TRAINING,
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
@@ -122,6 +124,8 @@ test("the numbers in the hover text are the simulation's numbers", () => {
 
   const land = REGION_TIPS.farmability!.text
   assert.ok(land.includes(`Rain adds ${Math.round(RAIN_FARMABILITY_GAIN * 100)} a tick`))
+  assert.ok(land.includes(`a storm takes ${STORM_FARMABILITY_LOSS} a tick`))
+  assert.ok(land.includes(`snow takes ${SNOW_FARMABILITY_LOSS} a tick`))
   assert.ok(land.includes(`gains ${Math.round(FARMABILITY_REGROWTH * 100)} every ${FARMABILITY_REGROW_TICKS} ticks`))
   assert.ok(land.includes(`${Math.round(DEVELOP_FARMABILITY_WEAR * 100)}% of the yield`))
   assert.ok(land.includes(`each farmer harvest wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)}`))
