@@ -1253,7 +1253,6 @@ function addSoldiers(region: Region, arriving: number, order: GameOrder): void {
   const total = existing + arriving
   region.training = Math.round((existing * region.training + arriving * order.training) / total)
   region.health = Math.round((existing * region.health + arriving * order.health) / total)
-  region.morale = Math.round((existing * region.morale + arriving * order.morale) / total)
   region.soldiers = total
 }
 

@@ -6,6 +6,8 @@ import {
   ALLIANCE_MAX_TICKS,
   ALLIANCE_REQUEST_TTL_TICKS,
   ALLY_ATTACK_MORALE_PENALTY,
+  BANDIT_MAX_SOLDIERS,
+  BANDIT_STEAL_MAX,
   DEFENSE_CAP,
   DEVELOP_FARMABILITY_WEAR,
   EXTRACT_PRICE,
@@ -20,6 +22,11 @@ import {
   POP_MAX_CAP,
   RAIN_FARMABILITY_GAIN,
   RECRUIT_TRAINING,
+  RIOT_HEALTH_LOSS_MAX,
+  RIOT_MORALE_BELOW,
+  SOLDIER_DEATH_MORALE_LOSS,
+  UNREST_MIN_PEOPLE,
+  banditChance,
   SKILL_REGIONS,
   STARVATION_MORALE_LOSS,
   TRADE_TICKS,
@@ -122,7 +129,17 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(REGION_TIPS.population!.text.includes(`1 food per ${FOOD_UPKEEP_DIVISOR} people`))
   assert.ok(REGION_TIPS.food!.text.includes(`1 per ${FOOD_UPKEEP_DIVISOR}`))
   assert.ok(REGION_TIPS.morale!.text.includes(`by ${STARVATION_MORALE_LOSS} a tick with no food`))
-  assert.ok(REGION_TIPS.morale!.text.includes(`by ${ALLY_ATTACK_MORALE_PENALTY} when you attack an ally`))
+  assert.ok(REGION_TIPS.morale!.text.includes(`${ALLY_ATTACK_MORALE_PENALTY} when you attack an ally`))
+
+  const conflicts = NATION_TIPS.Conflicts!.text
+  assert.ok(conflicts.includes(`${UNREST_MIN_PEOPLE} or more workers and farmers`))
+  assert.ok(conflicts.includes(`${BANDIT_MAX_SOLDIERS} or fewer soldiers (${Math.round(banditChance(0) * 100)}% a tick with none, ${Math.round(banditChance(BANDIT_MAX_SOLDIERS) * 100)}% with ${BANDIT_MAX_SOLDIERS})`))
+  assert.ok(conflicts.includes(`steal 1 to ${BANDIT_STEAL_MAX} of one resource`))
+  assert.ok(conflicts.includes(`${BANDIT_MAX_SOLDIERS + 1} soldiers drive them out`))
+  assert.ok(conflicts.includes(`below ${RIOT_MORALE_BELOW} morale`) && conflicts.includes(`cost 1 to ${RIOT_HEALTH_LOSS_MAX} health`))
+  const morale = REGION_TIPS.morale!.text
+  assert.ok(morale.includes(`Below ${RIOT_MORALE_BELOW} a riot can start`))
+  assert.ok(morale.includes(`${SOLDIER_DEATH_MORALE_LOSS} when wildlife strikes or a rioter kills a soldier`))
 
   // The skill ladder: level n comes with SKILL_REGIONS[n-1] regions and one more action slot.
   const ladder = SKILL_REGIONS.map((regions, index) => `${index + 1} at ${regions}${index === 0 ? " regions" : ""}`).join(", ")

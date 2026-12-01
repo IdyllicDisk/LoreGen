@@ -253,6 +253,31 @@ export const ALLIANCE_COOLDOWN_TICKS = 40
 /** Morale every region of a nation loses when it attacks a nation it is allied with. */
 export const ALLY_ATTACK_MORALE_PENALTY = 10
 
+/** Idle workers and farmers a region needs together before bandits or a riot can appear in it. */
+export const UNREST_MIN_PEOPLE = 20
+
+/** Bandits only appear where a region has this many soldiers or fewer. */
+export const BANDIT_MAX_SOLDIERS = 5
+
+/** Chance per tick that bandits appear: 6% with no soldiers, one point less for each soldier, none above BANDIT_MAX_SOLDIERS. */
+export function banditChance(soldiers: number): number {
+  const count = Math.max(0, Math.floor(soldiers))
+  return count > BANDIT_MAX_SOLDIERS ? 0 : (BANDIT_MAX_SOLDIERS + 1 - count) / 100
+}
+
+/** Bandits steal between 1 and this many of one resource each tick. */
+export const BANDIT_STEAL_MAX = 5
+
+/** A riot can start in a region whose morale is below this. */
+export const RIOT_MORALE_BELOW = 28
+
+/** Health a riot costs its region each tick: a whole number from 1 to this. */
+export const RIOT_HEALTH_LOSS_MAX = 3
+
+/** Chance per tick that a riot kills one soldier in its region, and the morale that death costs. */
+export const RIOT_SOLDIER_KILL_CHANCE = 0.1
+export const SOLDIER_DEATH_MORALE_LOSS = 2
+
 export function unrestOn(intensity: number): number {
   return clamp(Math.round(intensity), 0, 100)
 }

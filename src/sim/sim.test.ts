@@ -67,7 +67,17 @@ import {
   buildInfo,
   reservedHeadcount,
 } from "./index.js"
-import { maybeWildlife, recoverQuietRegions } from "./environment.js"
+import { applyEnvironment, maybeSpawnThreats, maybeWildlife, recoverQuietRegions } from "./environment.js"
+import {
+  BANDIT_MAX_SOLDIERS,
+  BANDIT_STEAL_MAX,
+  RIOT_HEALTH_LOSS_MAX,
+  RIOT_MORALE_BELOW,
+  RIOT_SOLDIER_KILL_CHANCE,
+  SOLDIER_DEATH_MORALE_LOSS,
+  UNREST_MIN_PEOPLE,
+  banditChance,
+} from "./formulas.js"
 import { MAX_REGIONS, MIN_REGIONS, regionCountFor } from "./mapgen.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
 
@@ -2413,4 +2423,198 @@ test("wildlife still reaches workers away on an order when none are idle", () =>
   wildlifeAttacks(world, region, 2000, () => {})
   assert.ok(accepted.order.lockedWorkers < 10, "a worker on the job was hurt")
   assert.ok(accepted.order.lockedWorkers >= 0)
+})
+
+test("soldiers arriving, or coming home from a failed attack, never change a region's morale", () => {
+  const { world, a, homeA, second } = neighbours()
+  homeA.morale = 30
+  second.morale = 90
+  second.soldiers = 0
+  second.popMax = 100 // room for the arrivals
+  const sent = acceptOrder(world, a.id, { type: "move", fromRegionId: homeA.id, targetRegionId: second.id, unit: "soldiers", soldiers: 10 })
+  assert.ok(sent.ok, sent.ok ? "" : sent.message)
+  while (world.tick < sent.order.resolvesAtTick) advanceTick(world)
+  assert.equal(second.soldiers, 10, "the soldiers arrived")
+  assert.equal(second.morale, 90, "an empty garrison does not take the arrivals' morale")
+  assert.equal(homeA.morale, 30, "and the region they left keeps its own")
+
+  second.soldiers = 10
+  second.morale = 50
+  const more = acceptOrder(world, a.id, { type: "move", fromRegionId: homeA.id, targetRegionId: second.id, unit: "soldiers", soldiers: 10 })
+  assert.ok(more.ok, more.ok ? "" : more.message)
+  while (world.tick < more.order.resolvesAtTick) advanceTick(world)
+  assert.equal(second.soldiers, 20)
+  assert.equal(second.morale, 50, "nor does a larger one blend with the existing soldiers")
+})
+
+test("bandit chance runs from 1% at 5 soldiers to 6% at none, and nothing above that", () => {
+  assert.equal(BANDIT_MAX_SOLDIERS, 5)
+  const expected = [6, 5, 4, 3, 2, 1].map((percent) => percent / 100)
+  for (let soldiers = 0; soldiers <= 5; soldiers++) assert.ok(Math.abs(banditChance(soldiers) - expected[soldiers]!) < 1e-12, `${soldiers} soldiers`)
+  assert.equal(banditChance(6), 0)
+  assert.equal(banditChance(40), 0)
+  assert.equal(banditChance(-3), 0.06, "a nonsense count counts as none")
+})
+
+/** A claimed plains region in a world where nothing random happens unless a test calls for it. */
+function troubleRegion(setup: Partial<Region>) {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  Object.assign(region, { terrain: "plains", popMax: 500, farmers: 0, ...setup })
+  return { world, nation, region }
+}
+
+/** Counts how often bandits appear over many ticks, clearing them each time so every tick is a fresh chance. */
+function banditSpawns(region: Region, world: World, ticks: number): number {
+  let spawns = 0
+  for (let tick = 0; tick < ticks; tick++) {
+    world.tick = tick
+    world.conflicts = []
+    maybeSpawnThreats(world, region)
+    if (world.conflicts.some((conflict) => conflict.kind === "bandits")) spawns += 1
+  }
+  return spawns
+}
+
+test("bandits appear at the soldier-dependent rate, and only where 20 workers and farmers live", () => {
+  assert.equal(UNREST_MIN_PEOPLE, 20)
+  for (const [soldiers, percent] of [[0, 6], [2, 4], [5, 1]] as const) {
+    const { world, region } = troubleRegion({ workers: 30, soldiers, morale: 70 })
+    const spawns = banditSpawns(region, world, 20000)
+    assert.ok(Math.abs(spawns / 20000 - percent / 100) < 0.008, `${soldiers} soldiers: ${spawns / 200}% of ticks, expected ${percent}%`)
+  }
+  const strong = troubleRegion({ workers: 30, soldiers: 6, morale: 70 })
+  assert.equal(banditSpawns(strong.region, strong.world, 5000), 0, "6 soldiers keep them away")
+
+  const few = troubleRegion({ workers: 19, farmers: 0, soldiers: 0, morale: 70 })
+  assert.equal(banditSpawns(few.region, few.world, 5000), 0, "19 people are too few")
+  const mixed = troubleRegion({ workers: 10, farmers: 10, soldiers: 0, morale: 70 })
+  assert.ok(banditSpawns(mixed.region, mixed.world, 5000) > 100, "10 workers and 10 farmers make 20")
+  const farmersOnly = troubleRegion({ workers: 0, farmers: 25, soldiers: 0, morale: 70 })
+  assert.ok(banditSpawns(farmersOnly.region, farmersOnly.world, 5000) > 100, "farmers count too")
+})
+
+test("each tick bandits steal 1 to 5 of one resource the region holds, and wealth is left alone", () => {
+  const { world, nation, region } = troubleRegion({ workers: 30, soldiers: 10, morale: 70 })
+  world.conflicts = [{ id: "b", kind: "bandits", regionId: region.id, intensity: 100000 }]
+  const wealth = nation.wealth
+  const kinds = new Set<string>()
+  const amounts = new Set<number>()
+  for (let tick = 1; tick <= 400; tick++) {
+    world.tick = tick
+    region.resources = { food: 100, timber: 100, ore: 100, stone: 100 }
+    applyEnvironment(world)
+    const lost = Object.entries(region.resources).filter(([, left]) => left < 100)
+    assert.equal(lost.length, 1, "exactly one resource is touched")
+    const [kind, left] = lost[0]!
+    kinds.add(kind)
+    amounts.add(100 - left)
+    assert.ok(100 - left >= 1 && 100 - left <= BANDIT_STEAL_MAX)
+  }
+  assert.deepEqual([...kinds].sort(), ["food", "ore", "stone", "timber"])
+  assert.deepEqual([...amounts].sort(), [1, 2, 3, 4, 5])
+  assert.equal(nation.wealth, wealth, "they take goods, not wealth")
+
+  // Only what is there can be taken.
+  world.conflicts = [{ id: "b2", kind: "bandits", regionId: region.id, intensity: 100000 }]
+  region.resources = { food: 0, timber: 0, ore: 2, stone: 0 }
+  world.tick = 1000
+  applyEnvironment(world)
+  assert.ok(region.resources.ore >= 0 && region.resources.ore <= 1 && region.resources.food === 0, "a stock of 2 loses 1 or 2, never goes negative")
+  region.resources = { food: 0, timber: 0, ore: 0, stone: 0 }
+  world.tick = 1001
+  applyEnvironment(world)
+  assert.ok(!world.log.some((entry) => entry.tick === 1001 && entry.text.includes("steal")), "an empty region has nothing to steal")
+})
+
+test("a riot needs 20 workers and farmers and morale under 28, and costs health and soldiers but not morale", () => {
+  assert.equal(RIOT_MORALE_BELOW, 28)
+  const riots = (region: Region, world: World, ticks: number): number => {
+    let started = 0
+    for (let tick = 0; tick < ticks; tick++) {
+      world.tick = tick
+      world.conflicts = []
+      maybeSpawnThreats(world, region)
+      if (world.conflicts.some((conflict) => conflict.kind === "riot")) started += 1
+    }
+    return started
+  }
+  const angry = troubleRegion({ workers: 30, soldiers: 10, morale: 20 })
+  const rate = riots(angry.region, angry.world, 20000) / 20000
+  assert.ok(Math.abs(rate - 0.08) < 0.01, `8% a tick (${rate})`)
+  const content = troubleRegion({ workers: 30, soldiers: 10, morale: 28 })
+  assert.equal(riots(content.region, content.world, 5000), 0, "28 is not under 28")
+  const small = troubleRegion({ workers: 12, farmers: 7, soldiers: 10, morale: 5 })
+  assert.equal(riots(small.region, small.world, 5000), 0, "19 people are too few")
+  const mixed = troubleRegion({ workers: 12, farmers: 8, soldiers: 10, morale: 5 })
+  assert.ok(riots(mixed.region, mixed.world, 5000) > 200, "12 workers and 8 farmers make 20")
+
+  // What a riot does each tick, with the soldiers' deaths counted separately.
+  const { world, region } = troubleRegion({ workers: 30, soldiers: 100000, morale: 20, health: 100 })
+  world.conflicts = [{ id: "r", kind: "riot", regionId: region.id, intensity: 100000 }]
+  const lossSeen = new Set<number>()
+  let kills = 0
+  const ticks = 5000
+  for (let tick = 1; tick <= ticks; tick++) {
+    world.tick = tick
+    region.health = 100
+    region.morale = 20
+    const soldiers = region.soldiers
+    applyEnvironment(world)
+    lossSeen.add(100 - region.health)
+    const died = soldiers - region.soldiers
+    assert.ok(died === 0 || died === 1)
+    kills += died
+    assert.equal(region.morale, 20 - SOLDIER_DEATH_MORALE_LOSS * died, "morale falls only by the soldier lost")
+  }
+  assert.deepEqual([...lossSeen].sort(), Array.from({ length: RIOT_HEALTH_LOSS_MAX }, (_, i) => i + 1), "1 to 3 health a tick")
+  assert.ok(Math.abs(kills / ticks - RIOT_SOLDIER_KILL_CHANCE) < 0.02, `a soldier dies 10% of ticks (${kills / ticks})`)
+
+  // No soldiers, no deaths, no morale change.
+  const bare = troubleRegion({ workers: 30, soldiers: 0, morale: 20, health: 100 })
+  bare.world.conflicts = [{ id: "r", kind: "riot", regionId: bare.region.id, intensity: 100000 }]
+  for (let tick = 1; tick <= 200; tick++) {
+    bare.world.tick = tick
+    bare.world.conflicts = bare.world.conflicts.filter((conflict) => conflict.kind === "riot") // keep bandits out of it
+    applyEnvironment(bare.world)
+  }
+  assert.equal(bare.region.morale, 20, "the riot itself no longer wears morale down")
+  assert.ok(bare.region.health < 100)
+})
+
+test("morale mends during a riot but not during bandits, and a fed region's riot dies out", () => {
+  const riot = troubleRegion({ workers: 30, soldiers: 0, morale: 20, health: 50 })
+  riot.region.resources.food = 50
+  riot.world.conflicts = [{ id: "r", kind: "riot", regionId: riot.region.id, intensity: 36 }]
+  recoverQuietRegions(riot.world)
+  assert.equal(riot.region.morale, 21, "morale recovers a point")
+  assert.equal(riot.region.health, 50, "health does not, while the riot lasts")
+
+  const bandits = troubleRegion({ workers: 30, soldiers: 0, morale: 20, health: 50 })
+  bandits.region.resources.food = 50
+  bandits.world.conflicts = [{ id: "b", kind: "bandits", regionId: bandits.region.id, intensity: 36 }]
+  recoverQuietRegions(bandits.world)
+  assert.equal(bandits.region.morale, 20)
+  assert.equal(bandits.region.health, 50)
+
+  const hungry = troubleRegion({ workers: 30, soldiers: 0, morale: 20, health: 50 })
+  hungry.region.resources.food = 0
+  hungry.world.conflicts = [{ id: "r", kind: "riot", regionId: hungry.region.id, intensity: 36 }]
+  recoverQuietRegions(hungry.world)
+  assert.equal(hungry.region.morale, 20, "no food, no recovery")
+
+  // A whole riot, in a region that keeps its food: it ends, in a few dozen ticks.
+  const { world, region } = troubleRegion({ workers: 30, soldiers: 10, morale: 20, health: 80 })
+  world.conflicts = [{ id: "r", kind: "riot", regionId: region.id, intensity: 36 }]
+  let ticks = 0
+  while (world.conflicts.some((conflict) => conflict.kind === "riot") && ticks < 400) {
+    ticks += 1
+    world.tick += 1
+    region.resources.food = 50
+    world.conflicts = world.conflicts.filter((conflict) => conflict.kind === "riot")
+    applyEnvironment(world)
+    recoverQuietRegions(world)
+  }
+  assert.ok(ticks < 150, `the riot ended after ${ticks} ticks`)
+  assert.ok(region.morale >= 50, "it ends because morale got back to 50")
 })

@@ -134,7 +134,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   morale: {
     title: "Morale",
-    text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, with unrest, and by 10 when you attack an ally. It recovers slowly, up to 70, while the region is fed. Below 28 a riot can start.",
+    text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, 2 a tick while bandits are about, 2 when wildlife strikes or a rioter kills a soldier, and 10 when you attack an ally. It recovers slowly, up to 70, while the region is fed and free of bandits. Below 28 a riot can start.",
   },
   food: {
     title: "Food",
@@ -189,7 +189,7 @@ export const NATION_TIPS: Record<string, Tip> = {
   },
   Conflicts: {
     title: "Conflicts",
-    text: "Bandits and riots in your regions. The intensity is the percentage cut from what workers produce there. Riots begin when morale falls below 28, and soldiers or good morale wear them down.",
+    text: "Bandits and riots in your regions. Their intensity is the percentage cut from what workers produce there, and population stops growing. Bandits can appear where 20 or more workers and farmers live with 5 or fewer soldiers (6% a tick with none, 1% with 5). Each tick they steal 1 to 5 of one resource, and 6 soldiers drive them out. Riots can start below 28 morale. Each tick they cost 1 to 3 health and may kill a soldier, and they fade once morale is back to 50.",
   },
 }
 

@@ -1,7 +1,19 @@
-import { FARMABILITY_REGROW_TICKS, FARMABILITY_REGROWTH, RAIN_FARMABILITY_GAIN } from "./formulas.js"
+import {
+  BANDIT_STEAL_MAX,
+  FARMABILITY_REGROW_TICKS,
+  FARMABILITY_REGROWTH,
+  RAIN_FARMABILITY_GAIN,
+  RIOT_HEALTH_LOSS_MAX,
+  RIOT_MORALE_BELOW,
+  RIOT_SOLDIER_KILL_CHANCE,
+  SOLDIER_DEATH_MORALE_LOSS,
+  UNREST_MIN_PEOPLE,
+  banditChance,
+} from "./formulas.js"
 import { committedPeople, injureCommitted } from "./orders.js"
-import { nationById, pushLog } from "./map.js"
+import { pushLog } from "./map.js"
 import { clamp, hashRandom } from "./rng.js"
+import { RESOURCE_KINDS } from "./types.js"
 import type { Region, WeatherCondition, World } from "./types.js"
 
 /** Every FARMABILITY_REGROW_TICKS ticks every region regains a point of farmability, rain or not, up to full. */
@@ -87,13 +99,14 @@ export function maybeWildlife(world: World, region: Region): void {
   }
 }
 
-function maybeSpawnThreats(world: World, region: Region): void {
+export function maybeSpawnThreats(world: World, region: Region): void {
   if (!region.ownerId) return
   const hasBandits = world.conflicts.some((conflict) => conflict.kind === "bandits" && conflict.regionId === region.id)
   const hasRiot = world.conflicts.some((conflict) => conflict.kind === "riot" && conflict.regionId === region.id)
-  if (!hasBandits && region.soldiers < 4 && region.workers > 15) {
+  const people = region.workers + region.farmers
+  if (!hasBandits && people >= UNREST_MIN_PEOPLE) {
     const roll = hashRandom(world.seed, world.tick, `bandit:${region.id}`)
-    if (roll < 0.04) {
+    if (roll < banditChance(region.soldiers)) {
       world.conflicts.push({
         id: `c${world.nextId++}`,
         kind: "bandits",
@@ -108,7 +121,7 @@ function maybeSpawnThreats(world: World, region: Region): void {
       })
     }
   }
-  if (!hasRiot && region.morale < 28) {
+  if (!hasRiot && people >= UNREST_MIN_PEOPLE && region.morale < RIOT_MORALE_BELOW) {
     const roll = hashRandom(world.seed, world.tick, `riot:${region.id}`)
     if (roll < 0.08) {
       world.conflicts.push({
@@ -127,15 +140,29 @@ function maybeSpawnThreats(world: World, region: Region): void {
   }
 }
 
+/** Each tick bandits take 1 to 5 of one resource the region holds, chosen at random. A region with nothing to take loses nothing. */
+function stealResource(world: World, region: Region): void {
+  const held = RESOURCE_KINDS.filter((kind) => region.resources[kind] > 0)
+  if (held.length === 0 || !region.ownerId) return
+  const kind = held[Math.min(held.length - 1, Math.floor(hashRandom(world.seed, world.tick, `bandit-res:${region.id}`) * held.length))]!
+  const wanted = 1 + Math.floor(hashRandom(world.seed, world.tick, `bandit-amt:${region.id}`) * BANDIT_STEAL_MAX)
+  const taken = Math.min(wanted, region.resources[kind])
+  region.resources[kind] -= taken
+  pushLog(world, {
+    tick: world.tick,
+    audience: region.ownerId,
+    text: `Bandits in ${region.name} (region ${region.id}) steal ${taken} ${kind}.`,
+    numbers: { regionId: region.id, taken },
+  })
+}
+
 function pressureBandits(world: World, regionId: number, conflict: { intensity: number }): void {
   const region = world.regions.find((item) => item.id === regionId)
   if (!region?.ownerId) {
     conflict.intensity = 0
     return
   }
-  const nation = nationById(world, region.ownerId)
-  const steal = Math.max(1, Math.floor(conflict.intensity / 25))
-  if (nation) nation.wealth = Math.max(0, nation.wealth - steal)
+  stealResource(world, region)
   const bite = hashRandom(world.seed, world.tick, `bandit-bite:${region.id}`)
   if (conflict.intensity >= 45 && bite < 0.5) {
     if (region.workers > 0) region.workers -= 1
@@ -151,19 +178,28 @@ function pressureRiot(world: World, regionId: number, conflict: { intensity: num
     conflict.intensity = 0
     return
   }
-  region.morale = clamp(region.morale - 3, 0, 100)
-  region.health = clamp(region.health - 1, 0, 100)
+  const hurt = 1 + Math.floor(hashRandom(world.seed, world.tick, `riot-hp:${region.id}`) * RIOT_HEALTH_LOSS_MAX)
+  region.health = clamp(region.health - hurt, 0, 100)
+  if (region.soldiers > 0 && hashRandom(world.seed, world.tick, `riot-kill:${region.id}`) < RIOT_SOLDIER_KILL_CHANCE) {
+    region.soldiers -= 1
+    region.morale = clamp(region.morale - SOLDIER_DEATH_MORALE_LOSS, 0, 100)
+    pushLog(world, {
+      tick: world.tick,
+      audience: region.ownerId,
+      text: `Rioters kill a soldier in ${region.name} (region ${region.id}).`,
+      numbers: { regionId: region.id, soldiers: region.soldiers },
+    })
+  }
   conflict.intensity += region.morale >= 50 ? -6 : 2
 }
 
 export function recoverQuietRegions(world: World): void {
   for (const region of world.regions) {
     if (!region.ownerId) continue
-    const troubled = world.conflicts.some(
-      (conflict) => conflict.regionId === region.id && (conflict.kind === "riot" || conflict.kind === "bandits"),
-    )
-    if (troubled) continue
-    if (region.morale < 70 && region.resources.food > 0) region.morale = Math.min(70, region.morale + 1)
-    if (region.health < 80) region.health = Math.min(80, region.health + 1)
+    const has = (kind: "riot" | "bandits") => world.conflicts.some((conflict) => conflict.regionId === region.id && conflict.kind === kind)
+    const bandits = has("bandits")
+    // A riot costs health and soldiers but no longer morale, so morale may mend during one: that is how a riot is ended.
+    if (!bandits && region.morale < 70 && region.resources.food > 0) region.morale = Math.min(70, region.morale + 1)
+    if (!bandits && !has("riot") && region.health < 80) region.health = Math.min(80, region.health + 1)
   }
 }
