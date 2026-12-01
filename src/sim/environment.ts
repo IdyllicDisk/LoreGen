@@ -1,12 +1,20 @@
+import { FARMABILITY_REGROW_TICKS, FARMABILITY_REGROWTH, RAIN_FARMABILITY_GAIN } from "./formulas.js"
 import { injureCommitted } from "./orders.js"
 import { nationById, pushLog } from "./map.js"
 import { clamp, hashRandom } from "./rng.js"
 import type { Region, WeatherCondition, World } from "./types.js"
 
+/** Every FARMABILITY_REGROW_TICKS ticks every region regains a point of farmability, rain or not, up to full. */
+export function regrowFarmability(world: World): void {
+  if (world.tick % FARMABILITY_REGROW_TICKS !== 0) return
+  for (const region of world.regions) region.farmability = Math.min(1, Math.round((region.farmability + FARMABILITY_REGROWTH) * 1e6) / 1e6)
+}
+
 export function applyEnvironment(world: World): void {
   for (const region of world.regions) {
     driftWeather(world, region)
     driftCondition(world, region)
+    if (region.condition === "rain") region.farmability = Math.min(1, region.farmability + RAIN_FARMABILITY_GAIN)
     maybeWildlife(world, region)
   }
   for (const conflict of world.conflicts) {

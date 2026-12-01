@@ -89,6 +89,7 @@ export function generateRegions(seed: number, count: number = regionCountFor(see
     const scatter = (key: string): number => 0.8 + 0.4 * rand(`${key}:${id}`)
     const workers = 3 + Math.floor(rand(`workers:${id}`) * 10) + (terrain === "plains" ? 2 : 0)
     const soldiers = 2 + Math.floor(rand(`soldiers:${id}`) * 12) + (terrain === "hills" || terrain === "mountains" ? 2 : 0)
+    const farmers = 1 + Math.floor(rand(`farmers:${id}`) * 5)
 
     return {
       id,
@@ -107,11 +108,13 @@ export function generateRegions(seed: number, count: number = regionCountFor(see
       },
       workers,
       soldiers,
+      farmers,
+      farmProgress: 0,
       training: 5 + Math.floor(rand(`training:${id}`) * 16),
       health: 60 + Math.floor(rand(`health:${id}`) * 21),
       morale: 50 + Math.floor(rand(`morale:${id}`) * 21),
       defense: 0,
-      popMax: Math.min(POP_MAX_CAP, workers + soldiers),
+      popMax: Math.min(POP_MAX_CAP, workers + soldiers + farmers),
       ownerId: null,
       neighbors: [...(edges[id] ?? [])].sort((a, b) => a - b),
     }

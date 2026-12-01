@@ -16,6 +16,13 @@ import {
   battleOutcome,
   developDurationTicks,
   enlistDurationTicks,
+  FARMER_HARVEST_FOOD,
+  MAX_FARMERS,
+  harvestInterval,
+  DEVELOP_FARMABILITY_WEAR,
+  wornFarmability,
+  settleDurationTicks,
+  populationOf,
   mineYieldAmount,
   trainingAfterEnlist,
   workDurationTicks,
@@ -41,7 +48,7 @@ export type AcceptResult =
 const FOCUS: DevelopFocus[] = ["farm", "timber", "ore", "stone"]
 
 /** Orders that put a region's own workers to a job in that region. */
-const WORK_ORDERS: ReadonlySet<OrderType> = new Set<OrderType>(["develop", "enlist", "mine", "train", "expand", "bolster"])
+const WORK_ORDERS: ReadonlySet<OrderType> = new Set<OrderType>(["develop", "enlist", "settle", "mine", "train", "expand", "bolster"])
 
 export function isWorkOrder(type: OrderType): boolean {
   return WORK_ORDERS.has(type)
@@ -74,7 +81,7 @@ export function nationSize(world: World, nationId: string): { regions: number; p
   for (const region of world.regions) {
     if (region.ownerId !== nationId) continue
     regions += 1
-    population += region.workers + region.soldiers
+    population += populationOf(region)
   }
   for (const order of world.orders) {
     if (order.nationId === nationId && order.status === "active") {
@@ -130,6 +137,7 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (draft.type === "move") return acceptMove(world, nation, draft, used, limit)
   if (draft.type === "attack") return acceptAttack(world, nation, draft, used, limit)
   if (draft.type === "enlist") return acceptEnlist(world, nation, draft, used, limit)
+  if (draft.type === "settle") return acceptSettle(world, nation, draft, used, limit)
   if (draft.type === "trade") return acceptTrade(world, nation, draft, used, limit)
   if (draft.type === "mine") return acceptMine(world, nation, draft, used, limit)
   if (draft.type === "train" || draft.type === "expand" || draft.type === "bolster") {
@@ -196,7 +204,7 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
   }
   const cost = movementCost(world.regions, from.id, to.id, nation.id, false)
   if (cost == null) return { ok: false, message: `No owned route from ${from.name} to ${to.name}.` }
-  const room = to.popMax - (to.workers + to.soldiers + (reservedHeadcount(world).get(to.id) ?? 0))
+  const room = to.popMax - (populationOf(to) + (reservedHeadcount(world).get(to.id) ?? 0))
   if (!carrying && count > room) {
     return {
       ok: false,
@@ -342,6 +350,57 @@ function acceptEnlist(world: World, nation: Nation, draft: OrderDraft, used: num
   return { ok: true, order, message }
 }
 
+/** Workers already committed to Settle orders at a region, not yet farmers. */
+function pendingSettlers(world: World, regionId: number): number {
+  let total = 0
+  for (const order of world.orders) {
+    if (order.status === "active" && order.type === "settle" && order.targetRegionId === regionId) total += order.lockedWorkers
+  }
+  return total
+}
+
+function acceptSettle(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const count = whole(draft.workers)
+  if (count == null || count < 1) return { ok: false, message: "Settle requires at least 1 worker." }
+  const found = ownRegion(world, nation, draft.targetRegionId)
+  if (!found.ok) return found
+  const region = found.region
+  if (region.workers < count) {
+    return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${count}.` }
+  }
+  const pending = pendingSettlers(world, region.id)
+  const room = MAX_FARMERS - region.farmers - pending
+  if (room < 1) {
+    return {
+      ok: false,
+      message: `${region.name} already holds ${region.farmers + pending} of its ${MAX_FARMERS} farmers, counting settlers on their way.`,
+    }
+  }
+  if (count > room) {
+    return { ok: false, message: `${region.name} has room for ${room} more farmers (limit ${MAX_FARMERS}), not ${count}.` }
+  }
+  const duration = settleDurationTicks(count)
+  region.workers -= count
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "settle",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: null,
+    unit: "workers",
+    lockedWorkers: count,
+    lockedSoldiers: 0,
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    duration,
+  })
+  const message = `Order accepted. Settle ${count} workers as farmers at ${region.name} (region ${region.id}). With ${region.farmers + count} farmers the region harvests ${FARMER_HARVEST_FOOD} food every ${harvestInterval(region.farmers + count)} ticks. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
 function acceptTrade(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const unit = draft.unit
   const people = unit === "workers" || unit === "soldiers"
@@ -365,7 +424,7 @@ function acceptTrade(world: World, nation: Nation, draft: OrderDraft, used: numb
 
   const units = wealth / TRADE_WEALTH_PER_UNIT
   if (people) {
-    const room = region.popMax - (region.workers + region.soldiers + (reservedHeadcount(world).get(region.id) ?? 0))
+    const room = region.popMax - (populationOf(region) + (reservedHeadcount(world).get(region.id) ?? 0))
     if (units > room) {
       return {
         ok: false,
@@ -561,6 +620,7 @@ export function resolveDueOrders(world: World): Outcome[] {
     else if (order.type === "move") outcomes.push(resolveMove(world, order))
     else if (order.type === "alliance") outcomes.push(finishAlliance(world, order, true))
     else if (order.type === "enlist") outcomes.push(resolveEnlist(world, order))
+    else if (order.type === "settle") outcomes.push(resolveSettle(world, order))
     else if (order.type === "trade") outcomes.push(resolveTrade(world, order))
     else if (order.type === "mine") outcomes.push(resolveMine(world, order))
     else if (order.type === "train" || order.type === "expand" || order.type === "bolster") outcomes.push(resolveImprove(world, order, order.type))
@@ -585,6 +645,8 @@ function resolveDevelop(world: World, order: GameOrder): Outcome {
     yieldAmount = farmYieldAmount(workers, region.farmability, region.temperature, unrestOn(unrest))
     region.resources.food += yieldAmount
     wealth = yieldAmount
+    // Working the land wears it: 10% of the yield, in points of farmability.
+    region.farmability = wornFarmability(region.farmability, yieldAmount * DEVELOP_FARMABILITY_WEAR)
   } else {
     const richness = region.resources[focus]
     yieldAmount = Math.min(richness, extractYieldAmount(workers, richness, unrestOn(unrest)))
@@ -639,6 +701,30 @@ function resolveEnlist(world: World, order: GameOrder): Outcome {
   return outcome
 }
 
+function resolveSettle(world: World, order: GameOrder): Outcome {
+  const region = findRegion(world, order.targetRegionId)
+  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  }
+  // The cap is checked when the order is placed; clamp again so old saves and odd sequences cannot exceed it.
+  const settled = Math.max(0, Math.min(order.lockedWorkers, MAX_FARMERS - region.farmers))
+  region.farmers += settled
+  region.workers += order.lockedWorkers - settled
+  order.lockedWorkers = 0
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "settle",
+    success: true,
+    interrupted: false,
+    numbers: { regionId: region.id, settled, farmers: region.farmers },
+    names: { target: region.name },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
 function resolveTrade(world: World, order: GameOrder): Outcome {
   const region = findRegion(world, order.targetRegionId)
   if (!region || region.ownerId !== order.nationId) return finishTradeInterrupt(world, order)
@@ -649,7 +735,7 @@ function resolveTrade(world: World, order: GameOrder): Outcome {
   order.status = "resolved"
   let delivered = bought
   if (unit === "workers" || unit === "soldiers") {
-    const room = region.popMax - (region.workers + region.soldiers + (reservedHeadcount(world).get(region.id) ?? 0))
+    const room = region.popMax - (populationOf(region) + (reservedHeadcount(world).get(region.id) ?? 0))
     delivered = Math.max(0, Math.min(bought, room))
     if (unit === "workers") region.workers += delivered
     else {

@@ -13,6 +13,7 @@ interface RegionPublic {
   ownerName: string | null
   color: string | null
   neighbors: number[]
+  marks: { village: boolean; castle: boolean; farmhouse: boolean; fortified: boolean }
 }
 interface MapView {
   regions: RegionPublic[]
@@ -55,6 +56,10 @@ interface RegionSheet {
   stone: number
   workers: number
   soldiers: number
+  farmers: number
+  harvestFood: number
+  harvestEvery: number
+  harvestIn: number
   training: number
   health: number
   morale: number
@@ -114,6 +119,10 @@ type ServerMsg =
 const SVG_NS = "http://www.w3.org/2000/svg"
 const NODE_W = 104
 const NODE_H = 60
+/** Sprite sizes on the map, in map units. */
+const SPRITE = { village: { w: 120, h: 27 }, farmhouse: { w: 68, h: 37 }, castle: { w: 48, h: 57 } }
+/** Gap between a region's coloured box and the black border of a fortified region. */
+const FORT_GAP = 5
 const MAP_PAD = 70
 const TOKEN_KEY = "loregen.token"
 const CHAT_READ_KEY = "loregen.chatRead"
@@ -122,6 +131,7 @@ const HELP = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
   "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
   "enlist <n> workers at <region>",
+  "settle <n> workers at <region>  (they become farmers, up to 45 per region: the region harvests food every so many ticks, fewer with more farmers)",
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
@@ -570,9 +580,25 @@ function renderMap(current: StateMsg): void {
     if (region.id === homelandId) classes.push("home")
     const claimed = region.color !== null
     const ink = claimed ? "#ffffff" : "#2b2418"
+    const marks = region.marks
+    const left = region.x - NODE_W / 2
+    const right = region.x + NODE_W / 2
+    const top = region.y - NODE_H / 2
+    const bottom = region.y + NODE_H / 2
+    // What the region has built shows on the land around it: a village above, a farmhouse to the left, a castle to the right.
+    const sprites: SVGElement[] = []
+    if (marks.village) sprites.push(s("image", { class: "sprite village", href: "img/village.png", x: region.x - SPRITE.village.w / 2, y: top - SPRITE.village.h - 2, width: SPRITE.village.w, height: SPRITE.village.h }))
+    if (marks.farmhouse) sprites.push(s("image", { class: "sprite farmhouse", href: "img/farmhouse.png", x: left - SPRITE.farmhouse.w - 4, y: bottom - SPRITE.farmhouse.h, width: SPRITE.farmhouse.w, height: SPRITE.farmhouse.h }))
+    if (marks.castle) sprites.push(s("image", { class: "sprite castle", href: "img/castle.png", x: right + 4, y: bottom - SPRITE.castle.h, width: SPRITE.castle.w, height: SPRITE.castle.h }))
+    // A region with strong defences gets a black border just outside its coloured area.
+    const ring: SVGElement[] = marks.fortified
+      ? [s("rect", { class: "fortified", x: left - FORT_GAP, y: top - FORT_GAP, width: NODE_W + 2 * FORT_GAP, height: NODE_H + 2 * FORT_GAP, rx: 9 + FORT_GAP, fill: "none" })]
+      : []
     const group = s(
       "g",
       { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}` },
+      ...sprites,
+      ...ring,
       s("rect", { x: region.x - NODE_W / 2, y: region.y - NODE_H / 2, width: NODE_W, height: NODE_H, rx: 9, fill: region.color ?? "#d9ceb2" }),
       s("text", { class: "rname", x: region.x, y: region.y - 8, "text-anchor": "middle", fill: ink }, region.name),
       s("text", { class: "rsub", x: region.x, y: region.y + 7, "text-anchor": "middle", fill: ink }, `${region.terrain} · #${region.id}`),
@@ -628,7 +654,7 @@ function renderSelected(current: StateMsg): void {
     facts.push(
       `Farmability ${sheet.farmabilityPct}`,
       `${sheet.temperature}° ${sheet.condition}`,
-      `Workers ${sheet.workers}, soldiers ${sheet.soldiers} (population ${sheet.workers + sheet.soldiers} of ${sheet.popMax})`,
+      `Workers ${sheet.workers}, soldiers ${sheet.soldiers}, farmers ${sheet.farmers}${sheet.harvestEvery ? ` (${sheet.harvestFood} food every ${sheet.harvestEvery} ticks, next in ${sheet.harvestIn})` : ""} (population ${sheet.workers + sheet.soldiers + sheet.farmers} of ${sheet.popMax})`,
       `Training ${sheet.training}, defense ${sheet.defense}`,
       `Food ${sheet.food}, timber ${sheet.timber}, ore ${sheet.ore}, stone ${sheet.stone}`,
     )
@@ -650,6 +676,7 @@ function renderSelected(current: StateMsg): void {
     quick("Develop", `develop farm at ${region.name} with 5 workers`)
     quick("Mine", `mine ore at ${region.name} with 5 workers`)
     quick("Enlist", `enlist 5 workers at ${region.name}`)
+    quick("Settle", `settle 5 workers at ${region.name}`)
     quick("Train", `train ${region.name} with 10 ore and 5 workers`)
     quick("Expand", `expand ${region.name} with 10 timber and 5 workers`)
     quick("Bolster", `bolster ${region.name} with 10 stone and 5 workers`)
@@ -771,7 +798,7 @@ function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
     ...(showOwner ? ([["Owner", (row) => row.owner]] as [string, (row: RegionSheet) => string][]) : []),
     ["Wkr", (row) => String(row.workers)],
     ["Sol", (row) => String(row.soldiers)],
-    ["Pop", (row) => `${row.workers + row.soldiers}/${row.popMax}`],
+    ["Pop", (row) => `${row.workers + row.soldiers + row.farmers}/${row.popMax}`],
     ["Trn", (row) => String(row.training)],
     ["Def", (row) => String(row.defense)],
     ["HP", (row) => String(row.health)],

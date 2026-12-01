@@ -6,6 +6,7 @@ export const COMMAND_HELP: readonly string[] = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers",
   "mine <timber|ore|stone> at <region> with <n> workers",
   "enlist <n> workers at <region>",
+  "settle <n> workers at <region>",
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
@@ -101,6 +102,13 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     const region = regionRef(world, m[2]!)
     if (!region.ok) return region
     return { ok: true, draft: { type: "enlist", targetRegionId: region.id, workers: Number(m[1]) } }
+  }
+
+  m = /^settle (\d{1,6})(?: workers?)?(?: as farmers)? (?:at|in|from) (.+)$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[2]!)
+    if (!region.ok) return region
+    return { ok: true, draft: { type: "settle", targetRegionId: region.id, workers: Number(m[1]) } }
   }
 
   m = /^mine (timber|ore|stone) (?:at|in) (.+?) with (\d{1,6})(?: workers?)?$/i.exec(input)

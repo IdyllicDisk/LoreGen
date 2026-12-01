@@ -1,4 +1,4 @@
-import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, skillForRegions } from "./formulas.js"
+import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, populationOf, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
 import { hashRandom } from "./rng.js"
 import type { Nation, Region, World } from "./types.js"
@@ -247,13 +247,16 @@ function slug(name: string): string {
 
 /** A region's population max starts at the people living there when the world begins. */
 function fillPopMax(region: Region): void {
-  region.popMax = Math.min(POP_MAX_CAP, Math.max(1, region.workers + region.soldiers))
+  region.popMax = Math.min(POP_MAX_CAP, Math.max(1, populationOf(region)))
 }
 
 /** Fills in fields added after a world was saved, so older saves keep working. Safe to call on any world. */
 export function normalizeWorld(world: World): World {
   for (const region of world.regions) {
     if (typeof region.defense !== "number") region.defense = 0
+    // Older saves had no farmers: give each region a steady 1 to 5, the way a new world does.
+    if (typeof region.farmers !== "number") region.farmers = 1 + Math.floor(hashRandom(world.seed, 0, `farmers:${region.id}`) * 5)
+    if (typeof region.farmProgress !== "number") region.farmProgress = 0
     if (typeof region.popMax !== "number") fillPopMax(region)
   }
   if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []

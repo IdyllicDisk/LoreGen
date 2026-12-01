@@ -48,6 +48,24 @@ import {
   trainingAfterEnlist,
   workDurationTicks,
   workerGrowth,
+  FOOD_GROWTH_REFERENCE,
+  FARMER_HARVEST_FOOD,
+  MAX_FARMERS,
+  FARMER_HARVEST_FARMABILITY,
+  HARVEST_MIN_TICKS,
+  harvestInterval,
+  FARMABILITY_REGROW_TICKS,
+  FARMABILITY_REGROWTH,
+  RAIN_FARMABILITY_GAIN,
+  settleDurationTicks,
+  populationOf,
+  DEVELOP_FARMABILITY_WEAR,
+  farmYieldAmount,
+  wornFarmability,
+  regionMarks,
+  publicMap,
+  buildInfo,
+  reservedHeadcount,
 } from "./index.js"
 import { recoverQuietRegions } from "./environment.js"
 import { MAX_REGIONS, MIN_REGIONS, regionCountFor } from "./mapgen.js"
@@ -56,8 +74,17 @@ import type { Nation, OrderDraft, Region, World } from "./index.js"
 /** Growth tests that are not about food give the region enough to last the whole run. */
 const PLENTY_OF_FOOD = 1_000_000
 
+/** Takes the farmers out of a world, so a test can count people and food without them. Population max drops by the same number. */
+function withoutFarmers(world: World): World {
+  for (const region of world.regions) {
+    region.popMax = Math.max(1, region.popMax - region.farmers)
+    region.farmers = 0
+  }
+  return world
+}
+
 function quietWorld(): World {
-  return createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false })
+  return withoutFarmers(createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false }))
 }
 
 function claim(world: World, name = "Test Realm") {
@@ -215,7 +242,8 @@ test("starting soldiers and workers differ from region to region", () => {
 
   for (const region of world.regions) {
     assert.equal(region.defense, 0, "every region starts unfortified")
-    assert.equal(region.popMax, Math.min(100, region.workers + region.soldiers), "population max starts at the people living there")
+    assert.equal(region.popMax, Math.min(100, region.workers + region.soldiers + region.farmers), "population max starts at the people living there")
+    assert.ok(region.farmers >= 1 && region.farmers <= 5, "every region starts with 1 to 5 farmers")
   }
 
   const first = claim(world, "Alpha Realm")
@@ -228,23 +256,28 @@ test("starting soldiers and workers differ from region to region", () => {
 
 test("worker growth stops at the population max, slows when crowded and needs content people", () => {
   const max = 60
-  assert.equal(workerGrowth(max, max, 80, 80, 0), 0)
-  assert.equal(workerGrowth(max + 5, max, 80, 80, 0), 0)
-  const expectedBorn = (population: number, morale: number, health: number): number => {
+  const food = FOOD_GROWTH_REFERENCE
+  assert.equal(workerGrowth(max, max, 80, 80, 0, food), 0)
+  assert.equal(workerGrowth(max + 5, max, 80, 80, 0, food), 0)
+  const expectedBorn = (population: number, morale: number, health: number, stock = food): number => {
     let born = 0
-    for (let i = 0; i < 1000; i++) born += workerGrowth(population, max, morale, health, (i + 0.5) / 1000)
+    for (let i = 0; i < 1000; i++) born += workerGrowth(population, max, morale, health, (i + 0.5) / 1000, stock)
     return born / 1000
   }
   assert.ok(expectedBorn(20, 80, 80) > expectedBorn(20, 30, 30), "unhappy, unhealthy people breed less")
   assert.ok(expectedBorn(20, 80, 80) > expectedBorn(max - 2, 80, 80), "a crowded region grows more slowly")
+  assert.equal(expectedBorn(20, 80, 80, 0), 0, "no food, no growth")
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.01
+  assert.ok(near(expectedBorn(20, 80, 80, 40), 2 * expectedBorn(20, 80, 80, 20)), "40 food grows twice as fast as 20")
+  assert.ok(near(expectedBorn(20, 80, 80, 60), 3 * expectedBorn(20, 80, 80, 20)), "and 60 food three times as fast")
   for (let i = 0; i < 200; i++) {
-    const born = workerGrowth(max - 1, max, 100, 100, i / 200)
-    assert.ok(born >= 0 && born <= 1, "never exceeds the maximum")
+    const born = workerGrowth(max - 1, max, 100, 100, i / 200, 5000)
+    assert.ok(born >= 0 && born <= 1, "never exceeds the maximum, however much food there is")
   }
 })
 
 test("settled regions regrow up to their population max and no further", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
   region.resources.food = PLENTY_OF_FOOD
@@ -262,7 +295,7 @@ test("settled regions regrow up to their population max and no further", () => {
 })
 
 test("a new homeland starts full, so it only grows after losses or an expansion", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   assert.equal(region.popMax, 68, "40 workers plus 28 soldiers")
   region.resources.food = PLENTY_OF_FOOD
@@ -274,13 +307,13 @@ test("a new homeland starts full, so it only grows after losses or an expansion"
 })
 
 test("growth can be switched off, and troubled regions do not grow", () => {
-  const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const off = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false }))
   const offHome = claim(off).region
   Object.assign(offHome, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
   for (let i = 0; i < 300; i++) advanceTick(off)
   assert.equal(offHome.workers, 10)
 
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 10, soldiers: 10, popMax: 60, morale: 80, health: 80 })
   region.resources.food = PLENTY_OF_FOOD
@@ -298,7 +331,7 @@ test("growth can be switched off, and troubled regions do not grow", () => {
 test("5% of a region's people, rounded down, eat that much food every tick", () => {
   assert.deepEqual([0, 19, 20, 39, 40, 48, 68, 99, 100].map(foodUpkeep), [0, 0, 1, 1, 2, 2, 3, 4, 5])
 
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 30, soldiers: 18, popMax: 48 })
   region.resources.food = 100
@@ -320,7 +353,7 @@ test("5% of a region's people, rounded down, eat that much food every tick", () 
 })
 
 test("each birth costs one food, and a region with no food left stops growing", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 12, soldiers: 8, popMax: 60, morale: 100, health: 100 })
   region.resources.food = PLENTY_OF_FOOD
@@ -343,24 +376,32 @@ test("each birth costs one food, and a region with no food left stops growing", 
   }
   assert.equal(region.workers, before, "no food, no births")
 
-  region.morale = 100
+  Object.assign(region, { workers: 12, soldiers: 8, popMax: 100, morale: 100 }) // room to grow again
   const people = region.workers + region.soldiers
   let allowed = 0
   for (let i = 0; i < 600; i++) {
-    region.resources.food = foodUpkeep(region.workers + region.soldiers) + 1
+    region.resources.food = foodUpkeep(region.workers + region.soldiers) + FOOD_GROWTH_REFERENCE
     const was = region.workers
     advanceTick(world)
     const born = region.workers - was
     allowed += born
-    assert.ok(born <= 1, "one spare food pays for at most one birth")
-    assert.equal(region.resources.food, 1 - born)
+    assert.ok(born <= FOOD_GROWTH_REFERENCE, "the spare food pays for every birth, one each")
+    assert.equal(region.resources.food, FOOD_GROWTH_REFERENCE - born)
   }
   assert.ok(region.workers + region.soldiers >= people)
   assert.ok(allowed > 0, "the spare food was used")
+
+  // A single spare food buys at most one birth, however it is spent.
+  for (let i = 0; i < 100; i++) {
+    region.resources.food = foodUpkeep(region.workers + region.soldiers) + 1
+    const was = region.workers
+    advanceTick(world)
+    assert.ok(region.workers - was <= 1)
+  }
 })
 
 test("troubled regions still eat, and switching growth off switches food use off too", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 30, soldiers: 20, popMax: 100, morale: 100, health: 100 })
   region.resources.food = 40
@@ -369,7 +410,7 @@ test("troubled regions still eat, and switching growth off switches food use off
   assert.equal(region.resources.food, 38, "50 people eat 2 even while bandits hold the roads")
   assert.equal(region.workers, 30, "but nobody is born")
 
-  const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const off = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false }))
   const home = claim(off).region
   home.resources.food = 40
   for (let i = 0; i < 20; i++) advanceTick(off)
@@ -377,7 +418,7 @@ test("troubled regions still eat, and switching growth off switches food use off
 })
 
 test("a region with no food loses 1 morale every tick and wins none back", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 5, soldiers: 2, popMax: 7, morale: 50, health: 80 })
   region.resources.food = 0
@@ -403,7 +444,7 @@ test("a region with no food loses 1 morale every tick and wins none back", () =>
 })
 
 test("running out counts, troubled regions still go hungry, and neutral land and the growth switch are exempt", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { region } = claim(world)
   Object.assign(region, { workers: 30, soldiers: 20, popMax: 50, morale: 60 })
   region.resources.food = foodUpkeep(50)
@@ -421,7 +462,7 @@ test("running out counts, troubled regions still go hungry, and neutral land and
   applyPopulationGrowth(world)
   assert.equal(neutral.morale, 60, "land nobody owns is left alone")
 
-  const off = createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const off = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false, populationGrowth: false }))
   const home = claim(off).region
   home.resources.food = 0
   home.morale = 60
@@ -430,7 +471,7 @@ test("running out counts, troubled regions still go hungry, and neutral land and
 })
 
 test("bots farm the hungriest region first, and ship food to regions that cannot feed themselves", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const bot = world.nations.find((nation) => nation.isBot)!
   const owned = world.regions.filter((region) => region.ownerId === bot.id).sort((a, b) => a.id - b.id)
   assert.ok(owned.length >= 3)
@@ -454,7 +495,7 @@ test("bots farm the hungriest region first, and ship food to regions that cannot
   assert.deepEqual(next, { type: "develop", targetRegionId: third.id, workers: 14, focus: "farm" }, "a region already being farmed is skipped")
 
   // A region with nobody to farm it is fed from a region with food to spare.
-  const world2 = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world2 = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const bot2 = world2.nations.find((nation) => nation.isBot)!
   const regions2 = world2.regions.filter((region) => region.ownerId === bot2.id).sort((a, b) => a.id - b.id)
   for (const region of regions2) Object.assign(region, { workers: 20, soldiers: 10 })
@@ -498,7 +539,7 @@ test("with their farming routine, bots rarely sit at zero food", () => {
 })
 
 test("workers away on a job still count towards the population max", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { nation, region } = claim(world)
   Object.assign(region, { workers: 40, soldiers: 0, popMax: 40, morale: 90, health: 90 })
   assert.ok(acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 30, focus: "farm" }).ok)
@@ -539,7 +580,7 @@ test("a place for one player per 6 regions, up to 10, so small maps are not crow
 })
 
 test("a full world gives every nation its own colour", () => {
-  const world = createWorld({ seed: 5, regionCount: 100, randomEvents: false })
+  const world = withoutFarmers(createWorld({ seed: 5, regionCount: 100, randomEvents: false }))
   for (let i = 1; i <= MAX_PLAYERS; i++) assert.ok(claimNation(world, `Nation ${i}`).ok)
   assert.equal(world.nations.length, 2 + MAX_PLAYERS)
   assert.equal(new Set(world.nations.map((nation) => nation.color)).size, world.nations.length)
@@ -697,7 +738,7 @@ test("people cannot move into a region that has no room, and travellers keep the
 })
 
 test("births leave room for people who are away, so a returning group never overfills its region", () => {
-  const world = createWorld({ seed: 11, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 11, randomEvents: false, botsEnabled: false }))
   const { nation, a, b } = twoOwnedRegions(world)
   b.workers = 1
   b.soldiers = 1
@@ -979,7 +1020,7 @@ test("train spends ore one-for-one on training, capped at 100", () => {
 })
 
 test("expand spends timber to raise the population max, and the region then grows into it", () => {
-  const world = createWorld({ seed: 5, randomEvents: false, botsEnabled: false })
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
   const { nation, region } = claim(world)
   giveSecondSlot(nation)
   region.resources.timber = 50
@@ -1504,7 +1545,7 @@ function neighbours() {
 const attackOn = (world: World, a: Nation, from: Region, target: Region, soldiers = 10) =>
   acceptOrder(world, a.id, { type: "attack", fromRegionId: from.id, targetRegionId: target.id, soldiers })
 
-test("attacking an ally breaks the alliance on both sides and costs every region of the attacker 5 morale", () => {
+test("attacking an ally breaks the alliance on both sides and costs every region of the attacker 10 morale", () => {
   const { world, a, b, homeA, second, border } = neighbours()
   ally(a, b)
   const other = regionById(world, world.regions.find((region) => region.ownerId === null)!.id)
@@ -1512,20 +1553,20 @@ test("attacking an ally breaks the alliance on both sides and costs every region
   const result = attackOn(world, a, homeA, border)
   assert.ok(result.ok, result.message)
 
-  assert.equal(ALLY_ATTACK_MORALE_PENALTY, 5)
+  assert.equal(ALLY_ATTACK_MORALE_PENALTY, 10)
   assert.equal(alliedWith(a, b), false)
   assert.equal(alliedWith(b, a), false)
-  assert.equal(homeA.morale, 55)
-  assert.equal(second.morale, 55, "every region of the attacker, not only the one that sent soldiers")
+  assert.equal(homeA.morale, 50)
+  assert.equal(second.morale, 50, "every region of the attacker, not only the one that sent soldiers")
   assert.equal(border.morale, 60, "the victim's regions are untouched")
   assert.equal(other.morale, 60)
-  assert.equal(result.ok && result.order.morale, 55, "the army marches with the lowered morale")
+  assert.equal(result.ok && result.order.morale, 50, "the army marches with the lowered morale")
 
   const broken = world.log.filter((entry) => entry.text.includes("is broken"))
   assert.equal(broken.length, 1)
   assert.equal(broken[0]!.audience, "public", "everyone sees an alliance break")
   assert.equal(broken[0]!.text, `The alliance between Alpha Realm and Beta Realm is broken: Alpha Realm attacked Beta Realm at ${border.name} (region ${border.id}).`)
-  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("costs every region of Alpha Realm 5 morale")))
+  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("costs every region of Alpha Realm 10 morale")))
   assert.equal(world.log.some((entry) => entry.audience === b.id && entry.text.includes("costs every region")), false, "the penalty note is the attacker's own")
 })
 
@@ -2000,4 +2041,300 @@ test("old saves lose their wars and skirmishes, and conflicts no longer name nat
   )
   const loaded = normalizeWorld(old)
   assert.deepEqual(loaded.conflicts, [{ id: "c3", kind: "riot", regionId: region.id, intensity: 30 }])
+})
+
+// ---- rain, farmers and settling -------------------------------------------
+
+test("each tick of rain adds 5 points of farmability, up to full, and other weather adds none", () => {
+  assert.equal(RAIN_FARMABILITY_GAIN, 0.05)
+  const world = createWorld({ seed: 21, randomEvents: true, botsEnabled: false, populationGrowth: false })
+  world.regions[0]!.farmability = 0.99 // close enough to the top to hit the ceiling
+  let rainy = 0
+  let capped = 0
+  for (let t = 0; t < 80; t++) {
+    const before = world.regions.map((region) => region.farmability)
+    advanceTick(world)
+    world.regions.forEach((region, i) => {
+      if (region.condition === "rain") {
+        rainy += 1
+        const expected = Math.min(1, before[i]! + RAIN_FARMABILITY_GAIN + (world.tick % FARMABILITY_REGROW_TICKS === 0 ? FARMABILITY_REGROWTH : 0))
+        if (expected === 1) capped += 1
+        assert.ok(Math.abs(region.farmability - expected) < 1e-9, `region ${region.id} tick ${world.tick}: ${before[i]} to ${region.farmability}`)
+      } else {
+        const expected = world.tick % FARMABILITY_REGROW_TICKS === 0 ? Math.min(1, before[i]! + FARMABILITY_REGROWTH) : before[i]!
+        assert.ok(Math.abs(region.farmability - expected) < 1e-9, "no rain, no change except the regular regrowth")
+      }
+    })
+  }
+  assert.ok(rainy > 50, `it rained often enough to test (${rainy})`)
+  assert.ok(capped > 0, "the ceiling was reached")
+  assert.ok(world.regions.every((region) => region.farmability <= 1))
+})
+
+test("every region starts with 1 to 5 farmers on top of its workers, and they count as population", () => {
+  for (const seed of [1, 2, 3]) {
+    const world = createWorld({ seed, regionCount: 60 })
+    assert.ok(world.regions.every((region) => region.farmers >= 1 && region.farmers <= 5))
+    assert.ok(new Set(world.regions.map((region) => region.farmers)).size >= 4, "the numbers vary")
+    for (const region of world.regions) assert.equal(populationOf(region), region.workers + region.soldiers + region.farmers)
+  }
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.farmers = 7
+  assert.equal(nationSize(world, nation.id).population, region.workers + region.soldiers + 7)
+  assert.equal(buildInfo(world, nation.id)!.ownRegions[0]!.farmers, 7)
+})
+
+test("harvest comes every so many ticks, sooner with more farmers: 5 farmers 20 ticks, 10 farmers 18", () => {
+  assert.equal(harvestInterval(0), null, "no farmers, no harvest")
+  assert.equal(harvestInterval(5), 20)
+  assert.equal(harvestInterval(10), 18)
+  assert.equal(harvestInterval(15), 16, "every 5 farmers take 2 ticks off")
+  assert.equal(harvestInterval(20), 14)
+  assert.equal(harvestInterval(1), 22, "21.6 rounds up")
+  assert.equal(harvestInterval(50), HARVEST_MIN_TICKS, "bottoms out at the minimum")
+  assert.equal(harvestInterval(500), HARVEST_MIN_TICKS)
+  for (let f = 1; f < 80; f++) assert.ok(harvestInterval(f + 1)! <= harvestInterval(f)!, "more farmers never slow it")
+  assert.equal(FARMER_HARVEST_FOOD, 20)
+  assert.ok(Math.abs(FARMER_HARVEST_FARMABILITY - 0.02) < 1e-12, "2 points")
+})
+
+test("a region harvests 20 food and 2 points of farmability on schedule, however many farmers it has", () => {
+  for (const farmers of [1, 5, 10, 30]) {
+    const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
+    const { region } = claim(world)
+    Object.assign(region, { workers: 30, soldiers: 10, farmers, popMax: 40 + farmers, morale: 100, health: 100, farmability: 0.5, farmProgress: 0 })
+    const every = harvestInterval(farmers)!
+    const upkeep = foodUpkeep(populationOf(region))
+    const harvests: number[] = []
+    for (let t = 1; t <= every * 3; t++) {
+      region.resources.food = 100
+      region.farmability = 0.5 // hold the land still, so only the schedule is tested
+      advanceTick(world)
+      if (region.resources.food - 100 + upkeep === FARMER_HARVEST_FOOD) harvests.push(t)
+      else assert.equal(region.resources.food, 100 - upkeep, `tick ${t} (${farmers} farmers): nothing between harvests`)
+    }
+    assert.deepEqual(harvests, [every, every * 2, every * 3], `${farmers} farmers: 20 food every ${every} ticks`)
+  }
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
+  const { region } = claim(world)
+  Object.assign(region, { workers: 30, soldiers: 10, farmers: 5, popMax: 45, morale: 100, health: 100, farmability: 0.5, farmProgress: 19 })
+  advanceTick(world)
+  assert.ok(Math.abs(region.farmability - 0.48) < 1e-9, `the harvest wears 2 points (0.5 to ${region.farmability})`)
+  assert.equal(region.farmProgress, 0, "and the wait starts again")
+})
+
+test("farmers wait while the land has no farmability, and harvest the moment it has some", () => {
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
+  const { region } = claim(world)
+  Object.assign(region, { workers: 30, soldiers: 10, farmers: 5, popMax: 45, morale: 100, health: 100, farmability: 0, farmProgress: 15 })
+  const upkeep = foodUpkeep(45)
+  for (let t = 0; t < 8; t++) { // ticks 1 to 8, before the regular regrowth at tick 10
+    region.resources.food = 100
+    region.farmability = 0
+    advanceTick(world)
+    assert.equal(region.resources.food, 100 - upkeep, "no farmability, no food")
+  }
+  assert.equal(region.farmProgress, 20, "the harvest is ready and waiting")
+  region.farmability = 0.004 // less than a harvest costs is still something
+  region.resources.food = 100
+  advanceTick(world)
+  assert.equal(region.resources.food, 100 + FARMER_HARVEST_FOOD - upkeep)
+  assert.equal(region.farmability, 0, "it never goes below zero")
+
+  // More farmers shorten the wait of a harvest that is part way there.
+  Object.assign(region, { farmers: 5, farmability: 0.5, farmProgress: 12 })
+  region.farmers = 20 // interval 14
+  region.resources.food = 100
+  advanceTick(world)
+  advanceTick(world) // progress 14
+  assert.ok(region.resources.food > 100 - 2 * upkeep, "it harvested once the new, shorter wait was up")
+})
+
+test("every 10 ticks every region regains a point of farmability, whatever the weather", () => {
+  assert.equal(FARMABILITY_REGROW_TICKS, 10)
+  const world = quietWorld() // no random events, so no rain
+  const dry = world.regions[0]!
+  const nearlyFull = world.regions[1]!
+  dry.farmability = 0.3
+  nearlyFull.farmability = 0.995
+  const others = world.regions.map((region) => region.farmability)
+  for (let t = 1; t <= 9; t++) {
+    advanceTick(world)
+    assert.ok(Math.abs(dry.farmability - 0.3) < 1e-9, `tick ${t}: no change between regrowths`)
+  }
+  advanceTick(world) // tick 10
+  assert.ok(Math.abs(dry.farmability - 0.31) < 1e-9, `tick 10 adds a point (${dry.farmability})`)
+  assert.equal(nearlyFull.farmability, 1, "capped at full")
+  world.regions.forEach((region, i) => {
+    if (region !== dry && region !== nearlyFull) assert.ok(Math.abs(region.farmability - Math.min(1, others[i]! + 0.01)) < 1e-9, "every region, owned or not")
+  })
+  for (let t = 11; t <= 20; t++) advanceTick(world)
+  assert.ok(Math.abs(dry.farmability - 0.32) < 1e-9, "and again at tick 20")
+})
+
+test("a region with more food grows faster, in proportion", () => {
+  const born = (food: number): number => {
+    let total = 0
+    for (let seed = 1; seed <= 400; seed++) {
+      const world = withoutFarmers(createWorld({ seed, randomEvents: false, botsEnabled: false }))
+      const { region } = claim(world)
+      Object.assign(region, { workers: 40, soldiers: 0, popMax: 100, morale: 100, health: 100 })
+      region.resources.food = food + foodUpkeep(40)
+      const was = region.workers
+      advanceTick(world)
+      total += region.workers - was
+    }
+    return total
+  }
+  const low = born(20)
+  const high = born(40)
+  assert.ok(low > 0)
+  assert.ok(high > low * 1.75 && high < low * 2.25, `40 food (${high} born) is about twice 20 food (${low})`)
+})
+
+test("settle turns workers into farmers after a few ticks, and nobody is lost on the way", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  const before = { workers: region.workers, farmers: region.farmers, population: nationSize(world, nation.id).population }
+
+  const accepted = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 10 })
+  assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
+  assert.equal(region.workers, before.workers - 10, "the settlers leave the fields at once")
+  assert.equal(accepted.order.duration, settleDurationTicks(10))
+  assert.equal(settleDurationTicks(10), enlistDurationTicks(10), "settling takes as long as enlisting")
+  assert.equal(accepted.order.resolvesAtTick, world.tick + settleDurationTicks(10))
+  assert.equal(nationSize(world, nation.id).population, before.population, "settlers still count towards population")
+  assert.equal(slotsUsed(world, nation.id), 1, "it takes an action slot")
+  assert.match(accepted.message, /Settle 10 workers as farmers/)
+
+  while (world.tick < accepted.order.resolvesAtTick) advanceTick(world)
+  assert.equal(region.farmers, before.farmers + 10)
+  assert.equal(region.workers, before.workers - 10)
+  assert.equal(nationSize(world, nation.id).population, before.population)
+  assert.equal(accepted.order.status, "resolved")
+  assert.ok(world.log.some((entry) => entry.audience === nation.id && entry.text.includes("Settled 10 workers as farmers")))
+
+  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 0 }).ok, false)
+  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 999 }).ok, false)
+  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 1.5 }).ok, false)
+  const stranger = world.regions.find((item) => item.ownerId === null)!
+  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: stranger.id, workers: 1 }).ok, false, "only your own land")
+})
+
+test("a region holds at most 45 farmers, counting settlers still on their way", () => {
+  assert.equal(MAX_FARMERS, 45)
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.farmers = 40
+  region.workers = 100
+  region.popMax = 500
+
+  const over = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 6 })
+  assert.equal(over.ok, false, "6 more would make 46")
+  assert.match(over.ok ? "" : over.message, /room for 5/)
+  assert.equal(region.workers, 100, "a refused order takes nobody")
+
+  const fits = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 5 })
+  assert.ok(fits.ok, fits.ok ? "" : fits.message)
+  const full = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 1 })
+  assert.equal(full.ok, false, "settlers on their way already fill the last places")
+
+  while (world.tick < fits.order.resolvesAtTick) advanceTick(world)
+  assert.equal(region.farmers, 45)
+  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 1 }).ok, false, "a full region takes no more")
+})
+
+test("settlers beyond the cap at arrival go back to the fields", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.farmers = 30
+  region.workers = 50
+  region.popMax = 500
+  const accepted = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 10 })
+  assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
+  region.farmers = 42 // something else filled the land meanwhile
+  const total = region.workers + region.farmers + 10 // includes the 10 settlers in transit
+  while (world.tick < accepted.order.resolvesAtTick) advanceTick(world)
+  assert.equal(region.farmers, 45)
+  assert.equal(region.workers + region.farmers, total, "nobody is lost")
+})
+
+test("settlers keep their room reserved, and are lost if the region falls before they are done", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  const room = region.popMax - populationOf(region)
+  const accepted = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 8 })
+  assert.ok(accepted.ok)
+  assert.equal(region.popMax - populationOf(region) - (reservedHeadcount(world).get(region.id) ?? 0), room, "room is unchanged while they work")
+
+  region.ownerId = null
+  advanceTick(world)
+  while (world.tick < accepted.order.resolvesAtTick) advanceTick(world)
+  assert.equal(accepted.order.status, "interrupted")
+  assert.equal(accepted.order.lockedWorkers, 0, "the settlers are gone, not left hanging in the order")
+  assert.ok(!world.orders.some((order) => order.status === "active"))
+})
+
+test("old saves without farmers get 1 to 5 in every region when they load", () => {
+  const world = createWorld({ seed: 9 })
+  const old = JSON.parse(JSON.stringify(world)) as World
+  for (const region of old.regions) delete (region as Partial<Region>).farmers
+  const loaded = normalizeWorld(old)
+  assert.ok(loaded.regions.every((region) => region.farmers >= 1 && region.farmers <= 5))
+  assert.deepEqual(
+    normalizeWorld(JSON.parse(JSON.stringify(old)) as World).regions.map((region) => region.farmers),
+    loaded.regions.map((region) => region.farmers),
+    "the same every time it loads",
+  )
+})
+
+test("the map marks villages, castles, farmhouses and fortified regions by the stated thresholds", () => {
+  const base = { workers: 0, soldiers: 0, farmers: 0, defense: 0 }
+  const marks = (over: Partial<typeof base>) => regionMarks({ ...base, ...over })
+  assert.deepEqual(marks({}), { village: false, castle: false, farmhouse: false, fortified: false })
+  assert.equal(marks({ workers: 19 }).village, false)
+  assert.equal(marks({ workers: 20 }).village, true, "a village at 20 workers")
+  assert.equal(marks({ workers: 40, soldiers: 19 }).castle, false)
+  assert.equal(marks({ workers: 39, soldiers: 20 }).castle, false)
+  assert.equal(marks({ workers: 40, soldiers: 20 }).castle, true, "a castle needs 40 workers and 20 soldiers")
+  assert.equal(marks({ farmers: 19 }).farmhouse, false)
+  assert.equal(marks({ farmers: 20 }).farmhouse, true, "a farmhouse at 20 farmers")
+  assert.equal(marks({ defense: 49 }).fortified, false)
+  assert.equal(marks({ defense: 50 }).fortified, true, "a black border at 50 defence")
+  assert.equal(marks({ workers: 40, soldiers: 20 }).village, true, "a castle region is a village too")
+
+  const world = quietWorld()
+  const region = world.regions[3]!
+  Object.assign(region, { workers: 41, soldiers: 21, farmers: 22, defense: 51 })
+  const shown = publicMap(world).regions[3]!
+  assert.deepEqual(shown.marks, { village: true, castle: true, farmhouse: true, fortified: true })
+  assert.equal("workers" in shown, false, "the exact numbers stay private")
+})
+
+test("farming with a develop order wears the land by 10% of the yield, in points of farmability", () => {
+  assert.equal(DEVELOP_FARMABILITY_WEAR, 0.1)
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  Object.assign(region, { workers: 40, farmability: 0.8, temperature: 20, condition: "clear" })
+  const accepted = acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 30, focus: "farm" })
+  assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
+  const expectedYield = farmYieldAmount(30, 0.8, region.temperature, 0)
+  assert.ok(expectedYield >= 20, `a decent yield to measure (${expectedYield})`)
+  const food = region.resources.food
+  untilDone(world, accepted.order)
+  assert.equal(region.resources.food - food, expectedYield, "the yield used the farmability from before the wear")
+  const wornPoints = expectedYield * 0.1
+  assert.ok(Math.abs(region.farmability - (0.8 - wornPoints / 100)) < 1e-9, `yield ${expectedYield} wears ${wornPoints} points (0.8 to ${region.farmability})`)
+
+  // Timber is not farming.
+  region.farmability = 0.8
+  const timber = acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 10, focus: "timber" })
+  assert.ok(timber.ok)
+  untilDone(world, timber.order)
+  assert.equal(region.farmability, 0.8, "only farming wears the land")
+
+  // It cannot go below zero.
+  assert.equal(wornFarmability(0.01, 5), 0)
+  assert.ok(Math.abs(wornFarmability(0.5, 2.5) - 0.475) < 1e-9)
 })

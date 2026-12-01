@@ -1,4 +1,5 @@
-import { TRADE_WEALTH_PER_UNIT, slotLimit } from "./formulas.js"
+import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
+import type { RegionMarks } from "./formulas.js"
 import { nationById } from "./map.js"
 import { nationSize, slotsUsed } from "./orders.js"
 import { isResource } from "./types.js"
@@ -14,6 +15,8 @@ export interface RegionPublic {
   ownerName: string | null
   color: string | null
   neighbors: number[]
+  /** Pictures the map draws on this region. */
+  marks: RegionMarks
 }
 
 export interface OrderView {
@@ -73,6 +76,13 @@ export interface RegionSheet {
   stone: number
   workers: number
   soldiers: number
+  farmers: number
+  /** Food each harvest brings in. */
+  harvestFood: number
+  /** Ticks between harvests, or 0 with no farmers. */
+  harvestEvery: number
+  /** Ticks until the next harvest, or 0 with no farmers. */
+  harvestIn: number
   training: number
   health: number
   morale: number
@@ -100,6 +110,7 @@ export function publicMap(world: World): { regions: RegionPublic[]; nations: { i
         ownerName: owner?.name ?? null,
         color: owner?.color ?? null,
         neighbors: region.neighbors,
+        marks: regionMarks(region),
       }
     }),
   }
@@ -219,16 +230,20 @@ function sheet(world: World, region: Region): RegionSheet {
     stone: region.resources.stone,
     workers: region.workers,
     soldiers: region.soldiers,
+    farmers: region.farmers ?? 0,
+    harvestFood: FARMER_HARVEST_FOOD,
+    harvestEvery: harvestInterval(region.farmers ?? 0) ?? 0,
+    harvestIn: Math.max(0, (harvestInterval(region.farmers ?? 0) ?? 0) - (region.farmProgress ?? 0)),
     training: region.training,
     health: region.health,
     morale: region.morale,
     defense: region.defense ?? 0,
-    popMax: region.popMax ?? region.workers + region.soldiers,
+    popMax: region.popMax ?? populationOf(region),
   }
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.workers + region.soldiers}/${region.popMax}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.workers + region.soldiers + region.farmers}/${region.popMax}.`
 }
 
 function orderLine(
@@ -247,6 +262,7 @@ function orderLine(
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
   if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
   if (type === "enlist") return `enlist ${workers} workers at ${target}`
+  if (type === "settle") return `settle ${workers} workers as farmers at ${target}`
   if (type === "trade") return `trade ${(amount ?? 0) * TRADE_WEALTH_PER_UNIT} wealth for ${amount ?? 0} ${unit} at ${target}`
   if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
   if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`

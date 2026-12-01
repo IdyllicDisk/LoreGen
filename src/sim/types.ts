@@ -2,7 +2,7 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "mine" | "train" | "expand" | "bolster" | "trade"
+export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 
@@ -37,12 +37,16 @@ export interface Region {
   resources: Resources
   workers: number
   soldiers: number
+  /** Settled farmers. They count towards population and stay in the region. With any farmers a region harvests food every so many ticks, fewer the more farmers it has. Made by settle. */
+  farmers: number
+  /** Ticks since the region last harvested. */
+  farmProgress: number
   training: number
   health: number
   morale: number
   /** Fortification, 0 to 100. Raised by bolster; strengthens defenders in battle. */
   defense: number
-  /** Most workers plus soldiers the region supports, up to 100. Raised by expand; growth stops here. */
+  /** Most workers, soldiers and farmers the region supports, up to 100. Raised by expand; growth stops here. */
   popMax: number
   ownerId: string | null
   neighbors: number[]

@@ -226,9 +226,10 @@ test("the new commands work over the wire", async () => {
     const server = await t.start()
     const { client } = await join(server)
     const state = await client.next("state", (m) => m.info !== null)
-    const home = state.info.ownRegions[0] as { id: number; name: string; defense: number; popMax: number; soldiers: number }
+    const home = state.info.ownRegions[0] as { id: number; name: string; defense: number; popMax: number; soldiers: number; farmers: number }
     assert.equal(home.defense, 0)
-    assert.equal(home.popMax, 68)
+    assert.ok(home.farmers >= 1 && home.farmers <= 5, "a homeland has farmers from the start")
+    assert.equal(home.popMax, 68 + home.farmers, "a new homeland starts full: 40 workers, 28 soldiers and its farmers")
 
     client.send({ type: "command", text: `enlist 4 workers at ${home.name}` })
     const enlisted = await client.next("result")

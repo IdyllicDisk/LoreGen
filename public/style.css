@@ -74,6 +74,8 @@ main {
 #map .edge { stroke: #e3d6a8; stroke-width: 6; stroke-linecap: round; }
 #map .region { cursor: pointer; outline: none; }
 #map .region rect { stroke: #0c0b09; stroke-width: 2; }
+#map g.region rect.fortified { stroke: #000; stroke-width: 4; }
+#map .sprite { pointer-events: none; image-rendering: pixelated; }
 #map .region.own rect { stroke: var(--accent); stroke-width: 4; }
 #map .region.sel rect { stroke: #fff; stroke-width: 5; }
 #map .region:focus-visible rect { stroke: #6cb4ff; stroke-width: 5; }

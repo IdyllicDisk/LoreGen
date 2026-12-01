@@ -17,8 +17,8 @@ export function describeOutcome(input: {
     const focus = input.names.focus ?? "goods"
     return `Developed ${target} (region ${n.regionId}) with ${n.workers} workers for ${focus}. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.`
   }
-  if (input.type === "enlist" || input.type === "mine" || input.type === "train" || input.type === "expand" || input.type === "bolster") {
-    const label = { enlist: "Enlist", mine: "Mine", train: "Train", expand: "Expand", bolster: "Bolster" }[input.type]
+  if (input.type === "enlist" || input.type === "settle" || input.type === "mine" || input.type === "train" || input.type === "expand" || input.type === "bolster") {
+    const label = { enlist: "Enlist", settle: "Settle", mine: "Mine", train: "Train", expand: "Expand", bolster: "Bolster" }[input.type]
     const material = input.names.focus ?? "materials"
     if (input.interrupted) {
       const spent = n.amount ? ` ${n.amount} ${material} lost.` : ""
@@ -26,6 +26,9 @@ export function describeOutcome(input: {
     }
     if (input.type === "enlist") {
       return `Enlisted ${n.recruits} workers as soldiers at ${target} (region ${n.regionId}). Soldiers ${n.soldiers}. Training ${n.training}.`
+    }
+    if (input.type === "settle") {
+      return `Settled ${n.settled} workers as farmers at ${target} (region ${n.regionId}). Farmers ${n.farmers}.`
     }
     if (input.type === "mine") {
       return `Mined ${n.yield} ${material} at ${target} (region ${n.regionId}) with ${n.workers} workers. ${material.charAt(0).toUpperCase()}${material.slice(1)} now ${n.total}. Unrest ${n.unrest}.`

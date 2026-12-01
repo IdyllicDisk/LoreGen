@@ -1,5 +1,5 @@
 import { issueBotOrders } from "./bots.js"
-import { applyEnvironment, recoverQuietRegions } from "./environment.js"
+import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
 import { expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { checkEnding, declareEnding } from "./ending.js"
 import { applyPopulationGrowth } from "./population.js"
@@ -14,6 +14,7 @@ export function advanceTick(world: World): TickReport {
   // A finished game stays exactly as it ended.
   if (world.gameOver) return { tick: world.tick, outcomes: [] }
   world.tick += 1
+  regrowFarmability(world)
   if (world.randomEvents) {
     applyEnvironment(world)
     recoverQuietRegions(world)

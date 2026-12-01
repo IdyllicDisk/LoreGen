@@ -1,5 +1,5 @@
 import { acceptOrder, allianceBlockReason, slotsUsed } from "./orders.js"
-import { BOT_ALLIANCE_TICKS, foodUpkeep, movementCost, slotLimit } from "./formulas.js"
+import { BOT_ALLIANCE_TICKS, foodUpkeep, movementCost, populationOf, slotLimit } from "./formulas.js"
 import { nationById } from "./map.js"
 import type { OrderDraft, Region, World } from "./types.js"
 
@@ -32,7 +32,7 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
       .filter((order) => order.status === "active" && order.type === "develop" && order.focus === "farm")
       .map((order) => order.targetRegionId),
   )
-  const need = (region: Region) => Math.max(FOOD_FLOOR, foodUpkeep(region.workers + region.soldiers) * FOOD_RUNWAY_TICKS)
+  const need = (region: Region) => Math.max(FOOD_FLOOR, foodUpkeep(populationOf(region)) * FOOD_RUNWAY_TICKS)
   const hungry = owned
     .filter((region) => region.workers >= 1 && !farming.has(region.id))
     .filter((region) => region.resources.food < need(region))
@@ -44,7 +44,7 @@ export function botIntent(world: World, nationId: string): OrderDraft | null {
   // Poor land and too few workers cannot always feed themselves, so fed regions send food to regions about to run dry.
   const supplied = new Set(world.orders.filter((order) => order.status === "active" && order.type === "move" && order.unit === "food").map((order) => order.targetRegionId))
   const starving = owned
-    .filter((region) => !supplied.has(region.id) && region.resources.food < foodUpkeep(region.workers + region.soldiers) * 3 + 1)
+    .filter((region) => !supplied.has(region.id) && region.resources.food < foodUpkeep(populationOf(region)) * 3 + 1)
     .sort((a, b) => a.resources.food - b.resources.food || a.id - b.id)
   for (const target of starving) {
     const donors = owned

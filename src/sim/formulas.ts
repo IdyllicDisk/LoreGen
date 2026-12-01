@@ -251,7 +251,7 @@ export const ALLIANCE_REQUEST_TTL_TICKS = 12
 export const ALLIANCE_COOLDOWN_TICKS = 40
 
 /** Morale every region of a nation loses when it attacks a nation it is allied with. */
-export const ALLY_ATTACK_MORALE_PENALTY = 5
+export const ALLY_ATTACK_MORALE_PENALTY = 10
 
 export function unrestOn(intensity: number): number {
   return clamp(Math.round(intensity), 0, 100)
@@ -260,16 +260,87 @@ export function unrestOn(intensity: number): number {
 /** Share of a region's workers added per tick at full health and morale, before crowding slows it. */
 export const WORKER_GROWTH_RATE = 0.01
 
+/** Food at which growth runs at the base rate. Growth is proportional to the food in store: 40 food grows twice as fast as 20. */
+export const FOOD_GROWTH_REFERENCE = 20
+
+/** Food a region with at least one farmer makes at each harvest, however many farmers it has. */
+export const FARMER_HARVEST_FOOD = 20
+
+/** Farmability (on the 0-1 scale) each harvest wears from the land: 2 points on the 0-100 index. */
+export const FARMER_HARVEST_FARMABILITY = 0.02
+
+/** Fewest ticks between harvests, reached at 50 farmers. */
+/** The most farmers one region can hold; Settle orders fill it and no further. */
+export const MAX_FARMERS = 45
+export const HARVEST_MIN_TICKS = 2
+
 /**
- * Workers born this tick in a region holding `population` people (workers plus soldiers) out of `popMax`.
- * Slows as the region fills, stops at the maximum, and needs healthy, content people.
+ * Ticks between a region's harvests: 22 ticks less 2 for every 5 farmers (5 farmers harvest every 20 ticks, 10 every 18),
+ * rounded up, never under HARVEST_MIN_TICKS. Null with no farmers.
+ */
+export function harvestInterval(farmers: number): number | null {
+  const count = Math.floor(farmers)
+  if (!(count >= 1)) return null
+  return Math.max(HARVEST_MIN_TICKS, ceilDiv(110 - 2 * count, 5))
+}
+
+/** Every this many ticks every region regains FARMABILITY_REGROWTH, whatever the weather. */
+export const FARMABILITY_REGROW_TICKS = 10
+/** Farmability (on the 0-1 scale) regained at each regrowth: 1 point on the 0-100 index. */
+export const FARMABILITY_REGROWTH = 0.01
+
+/** A develop order for farming wears the land by this share of its yield, counted in points on the 0-100 index. */
+export const DEVELOP_FARMABILITY_WEAR = 0.1
+
+/** Farmability after `loss` points of the 0-100 index are taken away, never below zero. */
+export function wornFarmability(farmability: number, lossPoints: number): number {
+  return Math.max(0, Math.round((farmability - lossPoints / 100) * 1e6) / 1e6)
+}
+
+/** Rain adds this much farmability (5 points on the 0-100 index) to a region each tick it falls, up to full. */
+export const RAIN_FARMABILITY_GAIN = 0.05
+
+/** What the map shows on a region: a village at 20+ workers, a castle at 40+ workers and 20+ soldiers, a farmhouse at 20+ farmers, a black border at 50+ defence. */
+export const VILLAGE_MIN_WORKERS = 20
+export const CASTLE_MIN_WORKERS = 40
+export const CASTLE_MIN_SOLDIERS = 20
+export const FARMHOUSE_MIN_FARMERS = 20
+export const FORTIFIED_MIN_DEFENSE = 50
+
+export interface RegionMarks {
+  village: boolean
+  castle: boolean
+  farmhouse: boolean
+  fortified: boolean
+}
+
+/** Which of the map's pictures a region earns. Players see these on every region, not the numbers behind them. */
+export function regionMarks(region: { workers: number; soldiers: number; farmers?: number; defense?: number }): RegionMarks {
+  return {
+    village: region.workers >= VILLAGE_MIN_WORKERS,
+    castle: region.workers >= CASTLE_MIN_WORKERS && region.soldiers >= CASTLE_MIN_SOLDIERS,
+    farmhouse: (region.farmers ?? 0) >= FARMHOUSE_MIN_FARMERS,
+    fortified: (region.defense ?? 0) >= FORTIFIED_MIN_DEFENSE,
+  }
+}
+
+/** Everyone who lives in a region and counts towards its population max: workers, soldiers and farmers. */
+export function populationOf(region: { workers: number; soldiers: number; farmers?: number }): number {
+  return region.workers + region.soldiers + (region.farmers ?? 0)
+}
+
+/**
+ * Workers born this tick in a region holding `population` people (workers, soldiers and farmers) out of `popMax`,
+ * with `food` in store. Slows as the region fills, stops at the maximum, and needs healthy, content people.
+ * Growth is proportional to food (see FOOD_GROWTH_REFERENCE), so a region with no food does not grow.
  * `roll` (0..1) settles the fractional part so small regions still grow now and then.
  */
-export function workerGrowth(population: number, popMax: number, morale: number, health: number, roll: number): number {
+export function workerGrowth(population: number, popMax: number, morale: number, health: number, roll: number, food: number): number {
   if (population >= popMax) return 0
   const quality = (clamp(morale, 0, 100) / 100) * (clamp(health, 0, 100) / 100)
   const room = (popMax - population) / popMax
-  const expected = Math.max(population, 4) * WORKER_GROWTH_RATE * quality * room
+  const fed = Math.max(0, food) / FOOD_GROWTH_REFERENCE
+  const expected = Math.max(population, 4) * WORKER_GROWTH_RATE * quality * room * fed
   const whole = Math.floor(expected)
   const born = whole + (roll < expected - whole ? 1 : 0)
   return Math.min(born, popMax - population)
@@ -321,6 +392,11 @@ export function workDurationTicks(amount: number, workers: number): number {
 /** Ticks to turn workers into soldiers: one tick per five recruits, never under 2. */
 export function enlistDurationTicks(count: number): number {
   return Math.max(2, ceilDiv(Math.max(1, Math.floor(count)), 5))
+}
+
+/** Ticks to settle workers as farmers: the same pace as enlisting, one tick per five, never under 2. */
+export function settleDurationTicks(count: number): number {
+  return enlistDurationTicks(count)
 }
 
 /** Recruits join at basic training, so they pull a region's average down. */

@@ -90,6 +90,18 @@ test("enlist, mine, train, expand and bolster parse, with materials checked", ()
     ok: true,
     draft: { type: "enlist", targetRegionId: home.id, workers: 7 },
   })
+  assert.deepEqual(parseCommand(`settle 5 workers at ${home.name}`, world, nationId), {
+    ok: true,
+    draft: { type: "settle", targetRegionId: home.id, workers: 5 },
+  })
+  assert.deepEqual(parseCommand(`Settle 9 in region ${home.id}`, world, nationId), {
+    ok: true,
+    draft: { type: "settle", targetRegionId: home.id, workers: 9 },
+  })
+  assert.deepEqual(parseCommand(`settle 3 workers as farmers at ${home.name}`, world, nationId), {
+    ok: true,
+    draft: { type: "settle", targetRegionId: home.id, workers: 3 },
+  })
   assert.deepEqual(parseCommand(`mine stone at ${home.name} with 6 workers`, world, nationId), {
     ok: true,
     draft: { type: "mine", targetRegionId: home.id, workers: 6, focus: "stone" },
