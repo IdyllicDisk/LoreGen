@@ -173,6 +173,7 @@ export const TABLE_COLUMNS: { label: string; tip: string }[] = [
   { label: "Owner", tip: "owner" },
   { label: "Wkr", tip: "workers" },
   { label: "Sol", tip: "soldiers" },
+  { label: "Frm", tip: "farmers" },
   { label: "Pop", tip: "population" },
   { label: "Trn", tip: "training" },
   { label: "Def", tip: "defense" },

@@ -65,6 +65,9 @@ test("an order is found from a command, from the order list's wording, and never
 test("every abbreviation in the region tables and every figure on the nation panel has hover text", () => {
   const labels = TABLE_COLUMNS.map((column) => column.label)
   assert.equal(new Set(labels).size, labels.length)
+  const order = labels.filter((label) => ["Wkr", "Sol", "Frm", "Pop"].includes(label))
+  assert.deepEqual(order, ["Wkr", "Sol", "Frm", "Pop"], "farmers sit between soldiers and population")
+  assert.equal(TABLE_COLUMNS.find((column) => column.label === "Frm")!.tip, "farmers")
   for (const column of TABLE_COLUMNS) {
     const tip = REGION_TIPS[column.tip]
     assert.ok(tip, `${column.label} points at a tip`)

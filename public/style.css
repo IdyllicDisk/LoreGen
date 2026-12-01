@@ -123,7 +123,8 @@ th, td { padding: 3px 7px; text-align: right; border-bottom: 1px solid var(--lin
 th:first-child, td:first-child { text-align: left; }
 th { color: var(--muted); font-weight: 500; }
 
-#log { list-style: none; margin: 0; padding: 0; max-height: 380px; overflow-y: auto; }
+#log { list-style: none; margin: 0; padding: 8px 10px; height: 240px; overflow-y: auto; background: #14130f; border: 1px solid var(--line); border-radius: 8px; }
+#log li:last-child { border-bottom: 0; }
 #log li { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 #log li .tick { color: var(--muted); font-size: 12px; margin-right: 6px; }
 #log li.private { color: #f3dca0; }

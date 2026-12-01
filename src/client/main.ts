@@ -524,9 +524,12 @@ function renderChat(current: StateMsg): void {
   els.chatForm.hidden = !canWrite
   const partnerName = partners.find((nation) => nation.id === chatPartner)?.name
   els.chatInput.placeholder = privateTab && partnerName ? `Message ${partnerName} privately` : "Message everyone"
+  const joinNote = "Claim a nation to join the conversation."
   if (!me) {
-    els.chatMsg.textContent = "Claim a nation to join the conversation."
+    els.chatMsg.textContent = joinNote
     els.chatMsg.className = "msg"
+  } else if (els.chatMsg.textContent === joinNote) {
+    els.chatMsg.textContent = "" // the note was for spectators; this player has just founded a nation
   }
 }
 
@@ -862,6 +865,7 @@ function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
     Owner: (row) => row.owner,
     Wkr: (row) => String(row.workers),
     Sol: (row) => String(row.soldiers),
+    Frm: (row) => String(row.farmers),
     Pop: (row) => `${row.workers + row.soldiers + row.farmers}/${row.popMax}`,
     Trn: (row) => String(row.training),
     Def: (row) => String(row.defense),
