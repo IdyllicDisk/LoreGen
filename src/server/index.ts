@@ -20,6 +20,10 @@ function intFromEnv(name: string, fallback: number, min: number, max: number): n
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, "data"))
 const tickSeconds = intFromEnv("TICK_SECONDS", 30, 1, 86_400)
+// A new world waits in a lobby while players vote on a game mode (see flow.ts). LOBBY_SECONDS=0 skips the lobby, and
+// then every game runs at TICK_SECONDS. A finished game is replaced by a new lobby after REMATCH_SECONDS (0 = never).
+const lobbySeconds = intFromEnv("LOBBY_SECONDS", 600, 0, 86_400)
+const rematchSeconds = intFromEnv("REMATCH_SECONDS", lobbySeconds > 0 ? 600 : 0, 0, 604_800)
 const adminKey = process.env.ADMIN_KEY?.trim() || undefined
 const seedRaw = process.env.SEED?.trim()
 const seed = seedRaw ? Number(seedRaw) : undefined
@@ -76,6 +80,8 @@ try {
     store,
     publicDir: path.join(root, "public"),
     tickMs: tickSeconds * 1000,
+    lobbyMs: lobbySeconds * 1000,
+    rematchMs: rematchSeconds * 1000,
     maxCatchupTicks: intFromEnv("MAX_CATCHUP_TICKS", 12, 0, 10_000),
     ...(seed !== undefined && Number.isFinite(seed) ? { seed } : {}),
     ...(process.env.INVITE_CODE ? { inviteCode: process.env.INVITE_CODE } : {}),
@@ -87,7 +93,9 @@ try {
   process.exit(1)
 }
 
-console.log(`LoreGen is listening on port ${server.port}. One tick every ${tickSeconds}s. Saves in ${where}.`)
+const pace = lobbySeconds > 0 ? `Each game opens with a ${lobbySeconds}s vote on its speed` : `One tick every ${tickSeconds}s`
+console.log(`LoreGen is listening on port ${server.port}. ${pace}. Saves in ${where}.`)
+if (rematchSeconds > 0) console.log(`A finished game is replaced by a new lobby after ${rematchSeconds}s.`)
 if (process.env.INVITE_CODE) console.log("Claiming a nation requires the invite code.")
 if (adminKey) {
   console.log("Admin reset is enabled (ADMIN_KEY is set).")

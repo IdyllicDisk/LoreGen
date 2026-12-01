@@ -920,3 +920,392 @@ test("trade works over the wire, refuses wealth that is not a multiple of 10 and
     await t.cleanup()
   }
 })
+
+// ---- game modes: lobby, vote, rematch -------------------------------------------------------------------------------
+
+const LOBBY = 600_000
+const REMATCH = 600_000
+
+/** A clock the test moves by hand. */
+function clock(start = 5_000_000) {
+  let t = start
+  return { now: () => t, set: (value: number) => (t = value), advance: (ms: number) => (t += ms) }
+}
+
+/** Opens a connection that has said hello, and waits for its first state. */
+async function watch(server: GameServer): Promise<Client> {
+  const client = await Client.open(server.port)
+  await client.next("config")
+  client.send({ type: "hello" })
+  await client.next("state")
+  return client
+}
+
+const flowOf = (state: Msg) => state.flow as { phase: string; lobbyEndsAt: number | null; rematchAt: number | null; mode: string | null; votes: Record<string, number>; myVote: string | null }
+
+test("a new world waits in a lobby: no ticks, no orders, and nobody can vote before founding a nation", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const watcher = await watch(server)
+    watcher.send({ type: "info" })
+    const waiting = await watcher.next("state")
+    assert.equal(flowOf(waiting).phase, "lobby")
+    assert.equal(flowOf(waiting).lobbyEndsAt, null, "the clock has not started")
+    assert.equal(waiting.nextTickAt, null)
+    assert.deepEqual(flowOf(waiting).votes, { campaign: 0, classic: 0, frenzy: 0 })
+    assert.deepEqual((waiting.flow as { modes: { id: string; tickSeconds: number }[] }).modes.map((m) => [m.id, m.tickSeconds]), [["campaign", 3600], ["classic", 45], ["frenzy", 25]])
+
+    await server.tickNow()
+    assert.equal(server.world.tick, 0, "the world does not tick in the lobby")
+
+    watcher.send({ type: "vote", mode: "frenzy" })
+    assert.match((await watcher.next("result")).message, /nation and pick a homeland before you vote/)
+
+    const { client } = await join(server, "Alpha Realm")
+    client.send({ type: "command", text: "enlist 5 workers at region 0" })
+    assert.match((await client.next("result")).message, /has not started/)
+    client.send({ type: "alliance", requestId: "x", accept: true })
+    assert.match((await client.next("result")).message, /has not started/)
+    await watcher.close()
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the vote opens when the first nation is founded and runs for the full lobby time", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const first = await join(server, "Alpha Realm")
+    const open = await first.client.next("state", (m) => flowOf(m).lobbyEndsAt !== null)
+    assert.equal(flowOf(open).lobbyEndsAt, clk.now() + LOBBY)
+
+    clk.advance(120_000)
+    const second = await join(server, "Beta Realm")
+    const later = await second.client.next("state", (m) => flowOf(m).lobbyEndsAt !== null)
+    assert.equal(flowOf(later).lobbyEndsAt, open.flow.lobbyEndsAt, "the second nation does not restart the clock")
+    await first.client.close()
+    await second.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("each nation votes once, can change or remove its vote, and sees only its own; the winner sets the speed when voting closes", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const watcher = await watch(server)
+    const a = await join(server, "Alpha Realm")
+    const b = await join(server, "Beta Realm")
+
+    a.client.send({ type: "vote", mode: "frenzy" })
+    assert.deepEqual([(await a.client.next("result")).message], ["You voted for Frenzy."])
+    const mine = await a.client.next("state", (m) => flowOf(m).myVote === "frenzy")
+    assert.equal(flowOf(mine).votes.frenzy, 1)
+    const seen = await watcher.next("state", (m) => flowOf(m).votes.frenzy === 1)
+    assert.equal(flowOf(seen).myVote, null, "a spectator sees the count but holds no vote")
+    assert.equal(JSON.stringify(seen.flow).includes("Alpha"), false, "who voted for what is not shown")
+
+    a.client.send({ type: "vote", mode: "frenzy" })
+    assert.match((await a.client.next("result", (m) => m.ok === false)).message, /already voted for Frenzy/)
+    a.client.send({ type: "vote", mode: "bogus" })
+    assert.match((await a.client.next("result", (m) => m.ok === false)).message, /not a game mode/)
+    a.client.send({ type: "vote", mode: 5 })
+    assert.equal((await a.client.next("result", (m) => m.ok === false)).ok, false)
+
+    a.client.send({ type: "vote", mode: "campaign" })
+    assert.match((await a.client.next("result")).message, /changed your vote to Campaign/)
+    a.client.send({ type: "vote", mode: null })
+    assert.match((await a.client.next("result")).message, /removed/)
+    a.client.send({ type: "vote", mode: null })
+    assert.match((await a.client.next("result", (m) => m.ok === false)).message, /no vote to remove/)
+    const cleared = await a.client.next("state", (m) => flowOf(m).myVote === null && flowOf(m).votes.campaign === 0)
+    assert.equal(flowOf(cleared).votes.frenzy, 0)
+
+    // Both vote again: a for classic, then b for campaign. One vote each, so the earlier vote (a's) wins the tie.
+    a.client.send({ type: "vote", mode: "classic" })
+    await a.client.next("result")
+    b.client.send({ type: "vote", mode: "campaign" })
+    await b.client.next("result")
+
+    await server.checkFlow()
+    assert.equal(server.world.tick, 0)
+    const stillOpen = await b.client.next("state", (m) => flowOf(m).votes.campaign === 1)
+    assert.equal(flowOf(stillOpen).phase, "lobby", "nothing happens before the deadline")
+
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    const started = await a.client.next("state", (m) => flowOf(m).phase === "playing")
+    assert.equal(flowOf(started).mode, "classic")
+    assert.equal(started.tickMs, 45_000)
+    assert.equal(started.nextTickAt, clk.now() + 45_000)
+    assert.ok((started.log as { text: string }[]).some((entry) => entry.text === "The game begins in Classic mode: one tick every 45 seconds."))
+
+    a.client.send({ type: "vote", mode: "frenzy" })
+    assert.match((await a.client.next("result", (m) => m.ok === false)).message, /Voting is closed/)
+    await server.tickNow()
+    assert.equal(server.world.tick, 1, "ticks run once the game has started")
+    await watcher.close()
+    await a.client.close()
+    await b.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a tie goes to the mode that got there first, and no votes at all means classic", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now })
+    const a = await join(server, "Alpha Realm")
+    const b = await join(server, "Beta Realm")
+    // One vote each. Beta votes first, so frenzy reached the tied score before campaign did (the four-vote case is in flow.test.ts).
+    for (const [who, mode] of [[b, "frenzy"], [a, "campaign"]] as const) {
+      who.client.send({ type: "vote", mode })
+      assert.equal((await who.client.next("result")).ok, true)
+    }
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    const started = await a.client.next("state", (m) => flowOf(m).phase === "playing")
+    assert.equal(flowOf(started).mode, "frenzy")
+    assert.equal(started.tickMs, 25_000)
+    for (const who of [a, b]) await who.client.close()
+  } finally {
+    await t.cleanup()
+  }
+
+  const quietRig = await rig()
+  const quietClock = clock()
+  try {
+    const server = await quietRig.start({ lobbyMs: LOBBY, now: quietClock.now })
+    const { client } = await join(server, "Alpha Realm")
+    quietClock.advance(LOBBY)
+    await server.checkFlow()
+    const started = await client.next("state", (m) => flowOf(m).phase === "playing")
+    assert.equal(flowOf(started).mode, "classic")
+    assert.equal(started.tickMs, 45_000)
+    await client.close()
+  } finally {
+    await quietRig.cleanup()
+  }
+})
+
+test("the lobby, the votes and then the chosen speed all survive a restart", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const first = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const { client, token } = await join(first, "Lasting Realm")
+    client.send({ type: "vote", mode: "campaign" })
+    await client.next("result")
+    const open = await client.next("state", (m) => flowOf(m).votes.campaign === 1)
+    const endsAt = flowOf(open).lobbyEndsAt
+    await client.close()
+    await first.close()
+
+    clk.advance(60_000)
+    const second = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const again = await Client.open(second.port)
+    await again.next("config")
+    again.send({ type: "hello", token })
+    await again.next("hello")
+    const back = await again.next("state")
+    assert.equal(flowOf(back).phase, "lobby")
+    assert.equal(flowOf(back).lobbyEndsAt, endsAt, "the clock keeps its deadline")
+    assert.equal(flowOf(back).myVote, "campaign", "the vote is still there, and still belongs to the same nation")
+
+    clk.set(endsAt!)
+    await second.checkFlow()
+    await again.next("state", (m) => flowOf(m).phase === "playing")
+    await again.close()
+    await second.close()
+
+    // Restarted into the game itself, with a different default speed configured: the voted speed stands.
+    const third = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now, tickMs: 60_000 })
+    const last = await Client.open(third.port)
+    await last.next("config")
+    last.send({ type: "hello", token })
+    await last.next("hello")
+    const playing = await last.next("state")
+    assert.equal(flowOf(playing).phase, "playing")
+    assert.equal(flowOf(playing).mode, "campaign")
+    assert.equal(playing.tickMs, 3_600_000)
+    await last.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a save from before game modes loads as a game under way at the configured speed", async () => {
+  const t = await rig()
+  try {
+    const old = await t.start()
+    const { client } = await join(old, "Old Realm")
+    await client.close()
+    await old.close()
+    const file = path.join(t.dataDir, "world.json")
+    const save = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>
+    delete save.flow
+    await writeFile(file, JSON.stringify(save))
+
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, tickMs: 90_000 })
+    const watcher = await watch(server)
+    watcher.send({ type: "info" })
+    const state = await watcher.next("state")
+    assert.equal(flowOf(state).phase, "playing", "no lobby for a game already begun")
+    assert.equal(state.tickMs, 90_000)
+    assert.equal(flowOf(state).mode, null)
+    await watcher.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("with the lobby switched off the game starts at once at the configured speed", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ tickMs: 30_000 })
+    const watcher = await watch(server)
+    watcher.send({ type: "info" })
+    const state = await watcher.next("state")
+    assert.equal(flowOf(state).phase, "playing")
+    assert.equal(state.tickMs, 30_000)
+    assert.equal(typeof state.nextTickAt, "number")
+    await watcher.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("ten minutes after a game ends a new lobby opens on a new map, and everyone must found a nation again", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const { client, token } = await join(server, "Alpha Realm")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await client.next("state", (m) => flowOf(m).phase === "playing")
+
+    const alpha = server.world.nations.find((nation) => nation.name === "Alpha Realm")!
+    for (const region of server.world.regions) if (region.ownerId) region.ownerId = alpha.id
+    const oldSeed = server.world.seed
+    await server.tickNow()
+    assert.ok(server.world.gameOver)
+    const ended = await client.next("state", (m) => m.ending !== null)
+    assert.equal(ended.nextTickAt, null, "a finished game stops ticking")
+    assert.equal(flowOf(ended).rematchAt, clk.now() + REMATCH)
+
+    clk.advance(REMATCH - 1)
+    await server.checkFlow()
+    assert.ok(server.world.gameOver, "not a moment early")
+
+    clk.advance(1)
+    await server.checkFlow()
+    assert.equal(server.world.gameOver, undefined)
+    assert.equal(server.world.tick, 0)
+    assert.notEqual(server.world.seed, oldSeed, "a new map")
+    await client.next("reset")
+    const lobby = await client.next("state", (m) => flowOf(m).phase === "lobby" && m.ending === null)
+    assert.equal(lobby.info, null, "the old nation is gone")
+    assert.equal(flowOf(lobby).lobbyEndsAt, null, "and the vote clock waits for the next first nation")
+    assert.deepEqual(flowOf(lobby).votes, { campaign: 0, classic: 0, frenzy: 0 })
+    await server.tickNow()
+    assert.equal(server.world.tick, 0, "no ticks in the new lobby")
+
+    client.inbox.length = 0 // anything still queued is from the old game
+    client.send({ type: "claim", name: "Second Realm" })
+    await client.next("claimed")
+    const reopened = await client.next("state", (m) => flowOf(m).phase === "lobby" && flowOf(m).lobbyEndsAt !== null)
+    assert.equal(flowOf(reopened).lobbyEndsAt, clk.now() + LOBBY)
+    await client.close()
+
+    const old = await Client.open(server.port)
+    await old.next("config")
+    old.send({ type: "hello", token })
+    assert.equal((await old.next("hello")).loggedIn, false, "the old login no longer works")
+    await old.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a game that was already over when the server starts still gets its rematch", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const first = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    const { client } = await join(first, "Alpha Realm")
+    clk.advance(LOBBY)
+    await first.checkFlow()
+    const alpha = first.world.nations.find((nation) => nation.name === "Alpha Realm")!
+    for (const region of first.world.regions) if (region.ownerId) region.ownerId = alpha.id
+    await first.tickNow()
+    await client.close()
+    await first.close()
+
+    clk.advance(REMATCH + 1)
+    const second = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now })
+    assert.ok(second.world.gameOver, "the finished game came back as it was")
+    clk.advance(REMATCH)
+    await second.checkFlow()
+    assert.equal(second.world.gameOver, undefined, "and was replaced once the wait was up")
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("an admin reset opens a fresh lobby", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now, adminKey: "open-sesame-123" })
+    const { client } = await join(server, "Alpha Realm")
+    client.send({ type: "vote", mode: "frenzy" })
+    await client.next("result")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await client.next("state", (m) => flowOf(m).phase === "playing")
+
+    client.send({ type: "admin", action: "reset", key: "open-sesame-123" })
+    assert.equal((await client.next("admin")).ok, true)
+    const lobby = await client.next("state", (m) => flowOf(m).phase === "lobby")
+    assert.equal(flowOf(lobby).lobbyEndsAt, null)
+    assert.equal(flowOf(lobby).mode, null)
+    assert.deepEqual(flowOf(lobby).votes, { campaign: 0, classic: 0, frenzy: 0 })
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("on real timers the vote closes by itself, and a finished game is replaced by itself", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ lobbyMs: 400, rematchMs: 400, autoTick: true, tickMs: 60_000 })
+    const { client } = await join(server, "Alpha Realm")
+    client.send({ type: "vote", mode: "frenzy" })
+    await client.next("result")
+    const started = await client.next("state", (m) => flowOf(m).phase === "playing", 4000)
+    assert.equal(flowOf(started).mode, "frenzy")
+    assert.equal(started.tickMs, 25_000)
+
+    const alpha = server.world.nations.find((nation) => nation.name === "Alpha Realm")!
+    for (const region of server.world.regions) if (region.ownerId) region.ownerId = alpha.id
+    await server.tickNow()
+    assert.ok(server.world.gameOver)
+    await client.next("reset", () => true, 4000)
+    const lobby = await client.next("state", (m) => flowOf(m).phase === "lobby", 4000)
+    assert.equal(lobby.ending, null)
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

@@ -1,6 +1,6 @@
 import { TERRAIN_FILL, landPatches } from "./landmass.js"
 import type { LandPatch } from "./landmass.js"
-import { NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "./tips.js"
+import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "./tips.js"
 import type { Tip } from "./tips.js"
 
 // Browser client. Self-contained on purpose: it shares no imports with the server, so it compiles on its own.
@@ -82,12 +82,30 @@ interface LogEntry {
   text: string
   narration?: string
 }
+interface GameModeView {
+  id: string
+  label: string
+  tickSeconds: number
+}
+interface FlowView {
+  phase: "lobby" | "playing"
+  /** When voting closes. Null until the first nation is founded. */
+  lobbyEndsAt: number | null
+  /** When a finished game gives way to a new lobby. */
+  rematchAt: number | null
+  mode: string | null
+  modes: GameModeView[]
+  votes: Record<string, number>
+  myVote: string | null
+}
 interface StateMsg {
   type: "state"
   tick: number
   tickMs: number
   serverTime: number
-  nextTickAt: number
+  /** Null while the game is not ticking: in the lobby, or once it is over. */
+  nextTickAt: number | null
+  flow: FlowView
   homelandsTotal: number
   homelandsOpen: number
   map: MapView
@@ -164,7 +182,7 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
-function tipAttrs(kind: "order" | "region-var" | "nation" | "region", key: string | number): Record<string, string> {
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode", key: string | number): Record<string, string> {
   return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
@@ -221,6 +239,8 @@ let chatRead: Record<string, number> = loadChatRead()
 let chatDrawn = ""
 let chatPartnersDrawn = ""
 let chatLastAttempt = ""
+/** True between sending a vote and hearing the answer, so the answer is shown on the lobby card. */
+let awaitingVote = false
 
 const els = {
   conn: $("conn"),
@@ -251,9 +271,16 @@ const els = {
   own: $("own"),
   border: $("border"),
   log: $("log"),
+  lobby: $("lobby"),
+  lobbyNote: $("lobby-note"),
+  lobbyModes: $("lobby-modes"),
+  lobbyTimer: $("lobby-timer"),
+  lobbyClear: $<HTMLButtonElement>("lobby-clear"),
+  lobbyMsg: $("lobby-msg"),
   ending: $("ending"),
   endingTitle: $("ending-title"),
   endingText: $("ending-text"),
+  endingNext: $("ending-next"),
   requests: $("requests"),
   requestList: $("request-list"),
   admin: $("admin"),
@@ -366,6 +393,11 @@ function handle(message: ServerMsg): void {
       els.claimMsg.textContent = ""
       break
     case "result":
+      if (awaitingVote) {
+        awaitingVote = false
+        say(els.lobbyMsg, message.message, message.ok)
+        break
+      }
       say(state?.info ? els.cmdMsg : els.claimMsg, message.message, message.ok)
       if (message.ok && state?.info) els.cmd.value = ""
       break
@@ -393,6 +425,7 @@ function render(): void {
   if (!state) return
   renderMap(state)
   renderSelected(state)
+  renderLobby(state)
   renderPanel(state)
   renderLog(state)
   renderChat(state)
@@ -684,7 +717,7 @@ function renderSelected(current: StateMsg): void {
   els.selected.append(line)
 
   const me = current.info?.status.nationId
-  if (!me) return
+  if (!me || current.flow.phase === "lobby") return // orders open when the game starts
   const fill = (text: string): void => {
     els.cmd.value = text
     els.cmd.focus()
@@ -715,7 +748,7 @@ function renderEnding(current: StateMsg): void {
   const ending = current.ending
   els.ending.hidden = ending === null
   els.ending.classList.toggle("won", ending?.won === true)
-  els.cmdForm.hidden = ending !== null
+  els.cmdForm.hidden = ending !== null || current.flow.phase === "lobby"
   if (!ending) return
   if (ending.won) {
     els.endingTitle.textContent = "Victory!"
@@ -858,17 +891,75 @@ function renderLog(current: StateMsg): void {
   els.log.replaceChildren(...items)
 }
 
-function renderClock(): void {
-  if (!state) return
-  const remaining = Math.max(0, state.nextTickAt - (Date.now() + clockOffset))
-  const total = Math.ceil(remaining / 1000)
+/** "5m 03s", or "2h 05m" for longer. */
+function leftText(ms: number): string {
+  const total = Math.ceil(Math.max(0, ms) / 1000)
   const hours = Math.floor(total / 3600)
   const minutes = Math.floor((total % 3600) / 60)
   const seconds = total % 60
   const pad = (n: number): string => String(n).padStart(2, "0")
-  const left = hours > 0 ? `${hours}h ${pad(minutes)}m` : `${minutes}m ${pad(seconds)}s`
-  els.clock.textContent = state.ending ? `Tick ${state.tick} · game over` : `Tick ${state.tick} · next in ${left}`
+  return hours > 0 ? `${hours}h ${pad(minutes)}m` : `${minutes}m ${pad(seconds)}s`
 }
+
+/** "one tick an hour", "one tick every 45 seconds". */
+function paceText(seconds: number): string {
+  if (seconds % 3600 === 0) return seconds === 3600 ? "one tick an hour" : `one tick every ${seconds / 3600} hours`
+  if (seconds % 60 === 0) return seconds === 60 ? "one tick a minute" : `one tick every ${seconds / 60} minutes`
+  return `one tick every ${seconds} seconds`
+}
+
+/** The voting card at the top right. It is there only while the lobby is open. */
+function renderLobby(current: StateMsg): void {
+  const flow = current.flow
+  const open = flow.phase === "lobby" && current.ending === null
+  els.lobby.hidden = !open
+  if (!open) return
+  const claimed = current.info !== null
+  els.lobbyNote.textContent = claimed
+    ? "Vote on how fast this game runs. The most votes wins; a tie goes to the mode that got there first, and with no votes the game is Classic."
+    : "Found a nation and pick a homeland on the map first. Only nations can vote."
+  els.lobbyModes.replaceChildren(
+    ...flow.modes.map((mode) => {
+      const votes = flow.votes[mode.id] ?? 0
+      const button = h(
+        "button",
+        { type: "button", class: flow.myVote === mode.id ? "mode chosen" : "mode", ...tipAttrs("mode", mode.id), ...(claimed ? {} : { disabled: "" }) },
+        h("strong", {}, mode.label),
+        h("span", { class: "pace" }, paceText(mode.tickSeconds)),
+        h("span", { class: "count" }, `${votes} vote${votes === 1 ? "" : "s"}`),
+      )
+      button.addEventListener("click", () => {
+        awaitingVote = true
+        send({ type: "vote", mode: mode.id })
+      })
+      return button
+    }),
+  )
+  els.lobbyClear.hidden = flow.myVote === null
+  renderClock()
+}
+
+function renderClock(): void {
+  if (!state) return
+  const now = Date.now() + clockOffset
+  const flow = state.flow
+  const lobby = flow.phase === "lobby" && state.ending === null
+  if (lobby) {
+    const closes = flow.lobbyEndsAt === null ? null : leftText(flow.lobbyEndsAt - now)
+    els.clock.textContent = closes === null ? "Lobby · waiting for the first nation" : `Lobby · voting closes in ${closes}`
+    els.lobbyTimer.textContent = closes === null ? "The vote opens when the first nation is founded, and then lasts 10 minutes." : `Voting closes in ${closes}.`
+  } else if (state.ending) {
+    els.clock.textContent = `Tick ${state.tick} · game over`
+  } else {
+    els.clock.textContent = state.nextTickAt === null ? `Tick ${state.tick}` : `Tick ${state.tick} · next in ${leftText(state.nextTickAt - now)}`
+  }
+  els.endingNext.textContent = flow.rematchAt === null ? "" : `A new lobby opens in ${leftText(flow.rematchAt - now)}.`
+}
+
+els.lobbyClear.addEventListener("click", () => {
+  awaitingVote = true
+  send({ type: "vote", mode: null })
+})
 
 // ---- input ----------------------------------------------------------------
 els.claimForm.addEventListener("submit", (event) => {
@@ -980,6 +1071,7 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "order") return plain(ORDER_TIPS[key])
   if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
   if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
+  if (kind === "mode") return plain(Object.hasOwn(MODE_TIPS, key) ? MODE_TIPS[key] : undefined)
   if (kind === "region" && state) {
     const region = state.map.regions.find((item) => String(item.id) === key)
     if (!region) return null

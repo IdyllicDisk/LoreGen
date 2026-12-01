@@ -46,9 +46,19 @@
     </section>
 
     <aside class="right">
+      <section id="lobby" class="card alert" hidden role="status">
+        <h2>Choose a game mode</h2>
+        <p id="lobby-note"></p>
+        <div id="lobby-modes" class="modes"></div>
+        <p id="lobby-timer" class="hint"></p>
+        <button type="button" id="lobby-clear" class="small" hidden>Remove my vote</button>
+        <p id="lobby-msg" class="msg" role="status"></p>
+      </section>
+
       <section id="ending" class="card ending" hidden role="status">
         <h2 id="ending-title"></h2>
         <p id="ending-text"></p>
+        <p id="ending-next" class="hint"></p>
       </section>
 
       <section id="requests" class="card alert" hidden role="alert">

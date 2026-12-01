@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "../client/tips.js"
+import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "../client/tips.js"
 import {
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_MAX_TICKS,
@@ -167,4 +167,17 @@ test("hovering a region on the map shows a short card, with figures only where t
   assert.equal(far.lines[0], "hills · unclaimed")
   assert.equal(far.lines.length, 2, "no marks line, and no figures")
   assert.ok(!far.lines.some((line) => /\d/.test(line)), "nothing numeric leaks for a region out of sight")
+})
+
+test("every game mode has hover text, and the one the game falls back on is named", () => {
+  const modes = ["campaign", "classic", "frenzy"]
+  assert.deepEqual(Object.keys(MODE_TIPS).sort(), [...modes].sort())
+  for (const id of modes) {
+    const tip = MODE_TIPS[id]
+    assert.ok(tip.text.length > 20 && tip.pros && tip.cons, id)
+  }
+  assert.match(MODE_TIPS.campaign.text, /an hour/)
+  assert.match(MODE_TIPS.classic.text, /45 seconds/)
+  assert.match(MODE_TIPS.frenzy.text, /25 seconds/)
+  assert.match(MODE_TIPS.classic.pros ?? "", /if nobody votes/)
 })

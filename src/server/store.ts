@@ -14,6 +14,8 @@ export interface SaveData {
   players: Record<string, string>
   /** Chat history. Absent in saves written before chat existed. */
   chat?: unknown[]
+  /** Lobby, votes and game speed (see flow.ts). Absent in saves written before game modes; those are games under way. */
+  flow?: unknown
 }
 
 const SNAPSHOTS_KEPT = 30

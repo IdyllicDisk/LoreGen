@@ -7,10 +7,12 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, respondToAllianceRequest, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, respondToAllianceRequest, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import type { Outcome } from "../sim/types.js"
 import { ChatLog, cleanChatText } from "./chat.js"
+import { GAME_MODES, castVote, isModeId, lobbyFlow, modeById, playingFlow, restoreFlow, voteCounts, winningMode } from "./flow.js"
+import type { Flow } from "./flow.js"
 import { Store, hashToken, newToken } from "./store.js"
 import type { SaveData, SaveStore } from "./store.js"
 
@@ -23,8 +25,15 @@ export interface ServerOptions {
   store?: SaveStore
   /** Folder served to browsers (index.html, style.css, js/). */
   publicDir: string
-  /** Wall-clock milliseconds per simulation tick. */
+  /** Wall-clock milliseconds per simulation tick, for a game that had no vote (an older save, or when the lobby is off). */
   tickMs: number
+  /**
+   * How long voting on a game mode stays open once the first nation is founded. A new world waits in a lobby, with no
+   * ticks and no orders, until then. Zero or unset: no lobby, and the game starts at once at `tickMs`.
+   */
+  lobbyMs?: number
+  /** How long after a game ends before the world is replaced by a new lobby. Zero or unset: it never is. */
+  rematchMs?: number
   /** After downtime, at most this many missed ticks are replayed; the rest are skipped. */
   maxCatchupTicks?: number
   seed?: number
@@ -44,6 +53,8 @@ export interface GameServer {
   readonly port: number
   readonly world: World
   tickNow(): Promise<void>
+  /** Moves the game on if a deadline has passed: voting closing, or a finished game's rematch coming due. */
+  checkFlow(): Promise<void>
   /** Saves the world now and resolves when it is durable. */
   saveNow(): Promise<void>
   close(): Promise<void>
@@ -87,7 +98,11 @@ const SECURITY_HEADERS: Record<string, string> = {
 export async function createGameServer(opts: ServerOptions): Promise<GameServer> {
   const now = opts.now ?? Date.now
   const log = opts.log ?? ((line: string) => console.log(line))
-  const tickMs = Math.max(1, Math.floor(opts.tickMs))
+  const baseTickMs = Math.max(1, Math.floor(opts.tickMs))
+  const lobbyMs = Math.max(0, Math.floor(opts.lobbyMs ?? 0))
+  const rematchMs = Math.max(0, Math.floor(opts.rematchMs ?? 0))
+  /** Speed of the game being played. A vote sets it when the lobby closes. */
+  let tickMs = baseTickMs
   const autoTick = opts.autoTick ?? true
   const maxCatchup = opts.maxCatchupTicks ?? 12
   const maxConnections = opts.maxConnections ?? 200
@@ -97,6 +112,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   // ---- state -------------------------------------------------------------
   let world: World
   let lastTickAt: number
+  let flow: Flow
   const players = new Map<string, string>() // sha256(token) -> nation id
 
   const saved = await store.load()
@@ -106,16 +122,20 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     world = normalizeWorld(saved.world)
     lastTickAt = saved.lastTickAt
     for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
+    // A save from before game modes was a game already under way.
+    flow = restoreFlow(saved.flow) ?? playingFlow(baseTickMs)
+    tickMs = flow.tickMs
     log(`Loaded world at tick ${world.tick} with ${players.size} player(s).`)
   } else {
     // Every new world gets its own map unless a seed is pinned.
     const seed = opts.seed ?? randomInt(1, 2_147_483_647)
     world = createWorld({ seed })
     lastTickAt = now()
+    flow = lobbyMs > 0 ? lobbyFlow(baseTickMs) : playingFlow(baseTickMs)
     log(`Created a new world (seed ${seed}, ${world.regions.length} regions).`)
   }
 
-  if (autoTick) {
+  if (autoTick && flow.phase === "playing" && !world.gameOver) {
     const missed = Math.floor((now() - lastTickAt) / tickMs)
     if (missed > 0) {
       const replay = Math.min(missed, maxCatchup)
@@ -128,12 +148,13 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   let closed = false
   let ticking = false
   let tickTimer: ReturnType<typeof setTimeout> | null = null
+  let flowTimer: ReturnType<typeof setTimeout> | null = null
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   const conns = new Set<Conn>()
 
   // ---- persistence -------------------------------------------------------
   function saveNow(urgent = false): Promise<void> {
-    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot() }, { urgent })
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot(), flow }, { urgent })
   }
 
   function requestSave(): void {
@@ -145,6 +166,71 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     saveTimer.unref()
   }
 
+  // ---- game flow: lobby, vote, play, rematch --------------------------------
+  function ticksRunning(): boolean {
+    return flow.phase === "playing" && !world.gameOver
+  }
+
+  function flowFor(conn: Conn): Record<string, unknown> {
+    return {
+      phase: flow.phase,
+      lobbyEndsAt: flow.lobbyEndsAt,
+      rematchAt: world.gameOver && flow.endedAt !== null && rematchMs > 0 ? flow.endedAt + rematchMs : null,
+      mode: flow.mode,
+      modes: GAME_MODES,
+      votes: voteCounts(flow),
+      myVote: conn.nationId ? (flow.votes[conn.nationId]?.mode ?? null) : null,
+    }
+  }
+
+  /** Voting has closed: play at the winning speed. */
+  function startGame(): void {
+    if (flow.phase !== "lobby") return
+    const counts = voteCounts(flow)
+    const mode = modeById(winningMode(flow))!
+    flow.phase = "playing"
+    flow.mode = mode.id
+    flow.tickMs = mode.tickSeconds * 1000
+    tickMs = flow.tickMs
+    lastTickAt = now()
+    const tally = GAME_MODES.map((item) => `${item.label} ${counts[item.id]}`).join(", ")
+    log(`Voting closed (${tally}). ${mode.label} mode: one tick every ${mode.tickSeconds}s.`)
+    pushLog(world, { tick: world.tick, audience: "public", text: `The game begins in ${mode.label} mode: one tick every ${mode.tickSeconds} seconds.` })
+    saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
+    broadcast()
+    schedule()
+  }
+
+  /** Acts on any deadline that has passed. */
+  async function checkFlow(): Promise<void> {
+    const t = now()
+    if (flow.phase === "lobby" && flow.lobbyEndsAt !== null && t >= flow.lobbyEndsAt) startGame()
+    if (world.gameOver && flow.endedAt !== null && rematchMs > 0 && t >= flow.endedAt + rematchMs) {
+      await resetWorld("The game ended, so a new lobby has opened")
+    }
+  }
+
+  /** Arms a timer for the next deadline: voting closing, or the rematch. Needs re-arming whenever either changes. */
+  function scheduleFlow(): void {
+    if (flowTimer) clearTimeout(flowTimer)
+    flowTimer = null
+    if (closed || !autoTick) return
+    let due: number | null = null
+    if (flow.phase === "lobby" && flow.lobbyEndsAt !== null) due = flow.lobbyEndsAt
+    else if (world.gameOver && flow.endedAt !== null && rematchMs > 0) due = flow.endedAt + rematchMs
+    if (due === null) return
+    flowTimer = setTimeout(() => {
+      flowTimer = null
+      if (closed) return
+      checkFlow()
+        .catch((error) => log(`Game flow failed: ${(error as Error).message}`))
+        .finally(scheduleFlow)
+    }, Math.min(Math.max(due - now(), 250), MAX_TIMER_MS))
+    flowTimer.unref()
+  }
+
+  const notStarted = "The game has not started yet. Orders open when voting closes."
+
   // ---- views -------------------------------------------------------------
   function stateFor(conn: Conn): Record<string, unknown> {
     return {
@@ -152,7 +238,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       tick: world.tick,
       tickMs,
       serverTime: now(),
-      nextTickAt: lastTickAt + tickMs,
+      nextTickAt: ticksRunning() ? lastTickAt + tickMs : null,
+      flow: flowFor(conn),
       homelandsTotal: playerStartsOf(world).length,
       homelandsOpen: homelandsOpen(world),
       map: publicMap(world),
@@ -191,11 +278,15 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   }
 
   async function tickNow(): Promise<void> {
-    if (ticking) return
+    if (ticking || flow.phase !== "playing") return
     ticking = true
     try {
       const report = advanceTick(world)
       lastTickAt += tickMs
+      if (world.gameOver && flow.endedAt === null) {
+        flow.endedAt = now()
+        scheduleFlow()
+      }
       await attachNarration(report.outcomes)
       await saveNow().catch((error) => log(`Save failed: ${(error as Error).message}`))
       broadcast()
@@ -205,7 +296,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   }
 
   function schedule(): void {
-    if (closed || !autoTick) return
+    if (tickTimer) clearTimeout(tickTimer)
+    tickTimer = null
+    if (closed || !autoTick || !ticksRunning()) return
     const delay = Math.min(Math.max(lastTickAt + tickMs - now(), 50), MAX_TIMER_MS)
     tickTimer = setTimeout(() => {
       tickTimer = null
@@ -243,7 +336,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     }
 
     if (pathname === "/health") {
-      const body = JSON.stringify({ ok: true, tick: world.tick, players: players.size, nextTickAt: lastTickAt + tickMs })
+      const body = JSON.stringify({ ok: true, tick: world.tick, players: players.size, nextTickAt: ticksRunning() ? lastTickAt + tickMs : null })
       return respond(res, 200, "application/json; charset=utf-8", body, head)
     }
     if (pathname === "/api/map") {
@@ -297,26 +390,30 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   }
 
   /** Throws the whole world away and starts a new one with a new map. Players must claim nations again. */
-  async function resetWorld(): Promise<string> {
+  async function resetWorld(reason = "The world was restarted"): Promise<string> {
     const deadline = Date.now() + 10_000
     while (ticking) {
       if (Date.now() > deadline) throw new Error("A tick is still running. Try again in a moment.")
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     // Everything from here to the swap is synchronous, so no tick can start halfway through it.
-    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot() }
+    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot(), flow }
     const discarded = players.size
     const seed = randomInt(1, 2_147_483_647)
     world = createWorld({ seed })
     lastTickAt = now()
+    flow = lobbyMs > 0 ? lobbyFlow(baseTickMs) : playingFlow(baseTickMs)
+    tickMs = baseTickMs
     players.clear()
     chat.clear()
     for (const conn of conns) {
       conn.nationId = null
       send(conn.ws, { type: "reset" })
     }
-    log(`Admin reset: new world (seed ${seed}, ${world.regions.length} regions); ${discarded} player(s) cleared.`)
+    log(`${reason}: new world (seed ${seed}, ${world.regions.length} regions); ${discarded} player(s) cleared.`)
     broadcast()
+    scheduleFlow()
+    schedule()
 
     if (store.archive) {
       const name = `before-reset-${new Date(before.savedAt).toISOString().replace(/[:.]/g, "-")}`
@@ -324,7 +421,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     }
     await saveNow(true)
     await store.flush()
-    return `The world was restarted with a new map (${world.regions.length} regions). ${discarded} player(s) must claim nations again.`
+    return `${reason} with a new map (${world.regions.length} regions). ${discarded} player(s) must claim nations again.`
   }
 
   async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
@@ -377,6 +474,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
 
   function placeOrder(conn: Conn, draft: OrderDraft): void {
     if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+    if (flow.phase === "lobby") return send(conn.ws, { type: "result", ok: false, message: notStarted })
     const result = acceptOrder(world, conn.nationId, draft)
     send(conn.ws, { type: "result", ok: result.ok, message: result.message })
     if (result.ok) {
@@ -456,6 +554,11 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         players.set(hashToken(token), claim.nation.id)
         conn.nationId = claim.nation.id
         send(conn.ws, { type: "claimed", token, nationId: claim.nation.id })
+        if (flow.phase === "lobby" && flow.lobbyEndsAt === null && lobbyMs > 0) {
+          flow.lobbyEndsAt = now() + lobbyMs
+          scheduleFlow()
+          log(`The first nation was founded: voting is open for ${Math.round(lobbyMs / 1000)}s.`)
+        }
         saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
         return broadcast()
       }
@@ -470,8 +573,21 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
         return placeOrder(conn, draft)
       }
+      case "vote": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Found a nation and pick a homeland before you vote." })
+        if (flow.phase !== "lobby" || flow.lobbyEndsAt === null || now() >= flow.lobbyEndsAt) {
+          return send(conn.ws, { type: "result", ok: false, message: "Voting is closed." })
+        }
+        if (message.mode !== null && !isModeId(message.mode)) return send(conn.ws, { type: "result", ok: false, message: "That is not a game mode." })
+        const result = castVote(flow, conn.nationId, message.mode as Parameters<typeof castVote>[2])
+        send(conn.ws, { type: "result", ok: result.ok, message: result.message })
+        if (!result.ok) return
+        requestSave()
+        return broadcast()
+      }
       case "alliance": {
         if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        if (flow.phase === "lobby") return send(conn.ws, { type: "result", ok: false, message: notStarted })
         if (typeof message.requestId !== "string" || message.requestId.length > 64 || typeof message.accept !== "boolean") {
           return send(conn.ws, { type: "result", ok: false, message: "That answer is not valid." })
         }
@@ -552,13 +668,19 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     httpServer.listen(opts.port, opts.host ?? "0.0.0.0", () => resolve())
   })
   const port = (httpServer.address() as AddressInfo).port
+  // A save made with the lobby on may be loaded with it off, and a game found over has not yet had its rematch clock started.
+  if (flow.phase === "lobby" && lobbyMs === 0) startGame()
+  if (world.gameOver && flow.endedAt === null) flow.endedAt = now()
   await saveNow(true).catch((error) => log(`Initial save failed: ${(error as Error).message}`))
   schedule()
+  scheduleFlow()
+  if (autoTick) void checkFlow().catch((error) => log(`Game flow failed: ${(error as Error).message}`)).finally(scheduleFlow)
 
   async function close(): Promise<void> {
     if (closed) return
     closed = true
     if (tickTimer) clearTimeout(tickTimer)
+    if (flowTimer) clearTimeout(flowTimer)
     if (saveTimer) clearTimeout(saveTimer)
     clearInterval(heartbeat)
     for (const conn of conns) conn.ws.close(1001, "Server restarting")
@@ -577,6 +699,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       return world
     },
     tickNow,
+    checkFlow,
     async saveNow() {
       await saveNow(true)
       await store.flush()

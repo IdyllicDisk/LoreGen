@@ -53,3 +53,4 @@ export { slotLimit, skillForRegions, SKILL_REGIONS, battleOutcome, developDurati
 export { hashRandom } from "./rng.js"
 export { SLOT_CAP, MAX_PLAYERS, REGIONS_PER_PLAYER, PLAYER_STARTS, RESOURCE_KINDS, isResource } from "./types.js"
 export type { AllianceRequest, GameOver, World, OrderDraft, OrderType, Outcome, Region, Nation, GameOrder, DevelopFocus, Material, Resource } from "./types.js"
+export { pushLog } from "./map.js"

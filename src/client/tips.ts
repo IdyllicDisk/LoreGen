@@ -145,6 +145,28 @@ export const REGION_TIPS: Record<string, Tip> = {
   stone: { title: "Stone", text: "The region's stock. Bolster spends 1 per point of defense. Develop sells it for 2 wealth each. Mine adds to it." },
 }
 
+/** The game modes players vote on, keyed by mode id. */
+export const MODE_TIPS: Record<string, Tip> = {
+  campaign: {
+    title: "Campaign",
+    text: "One tick an hour. A slow game played over days: orders take hours to finish, and you can check in now and then.",
+    pros: "Time to plan, trade and bargain, and it fits around a busy day.",
+    cons: "Slow. It needs players who keep coming back, and a game takes a long while to finish.",
+  },
+  classic: {
+    title: "Classic",
+    text: "One tick every 45 seconds. A live game: orders finish within minutes.",
+    pros: "Quick games you can finish in a sitting. It is the mode if nobody votes.",
+    cons: "You need to be at the keyboard, and what you do not watch changes without you.",
+  },
+  frenzy: {
+    title: "Frenzy",
+    text: "One tick every 25 seconds. The fastest game: orders, harvests, weather and raids all come round quickly.",
+    pros: "Short, tense games.",
+    cons: "Demands constant attention, and a slow reply can cost you a region.",
+  },
+}
+
 /** The tables' abbreviated headings and the figure each stands for. */
 export const TABLE_COLUMNS: { label: string; tip: string }[] = [
   { label: "Region", tip: "region" },
