@@ -67,7 +67,7 @@ import {
   buildInfo,
   reservedHeadcount,
 } from "./index.js"
-import { recoverQuietRegions } from "./environment.js"
+import { maybeWildlife, recoverQuietRegions } from "./environment.js"
 import { MAX_REGIONS, MIN_REGIONS, regionCountFor } from "./mapgen.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
 
@@ -2337,4 +2337,80 @@ test("farming with a develop order wears the land by 10% of the yield, in points
   // It cannot go below zero.
   assert.equal(wornFarmability(0.01, 5), 0)
   assert.ok(Math.abs(wornFarmability(0.5, 2.5) - 0.475) < 1e-9)
+})
+
+/** Calls the wildlife check at tick after tick, and returns how many attacks it saw. */
+function wildlifeAttacks(world: World, region: Region, ticks: number, onAttack: (before: { w: number; s: number; f: number }) => void): number {
+  let attacks = 0
+  for (let tick = 0; tick < ticks; tick++) {
+    world.tick = tick
+    const before = { w: region.workers, s: region.soldiers, f: region.farmers }
+    const logged = world.log.length
+    maybeWildlife(world, region)
+    if (world.log.length > logged) {
+      attacks += 1
+      onAttack(before)
+    }
+  }
+  return attacks
+}
+
+test("a wildlife attack hurts one worker, soldier or farmer, picked at random", () => {
+  const world = quietWorld()
+  const { region } = claim(world)
+  region.terrain = "forest"
+  region.workers = 100000
+  region.soldiers = 100000
+  region.farmers = 100000
+  const hurt = { worker: 0, soldier: 0, farmer: 0 }
+  const attacks = wildlifeAttacks(world, region, 6000, (before) => {
+    const lost = { worker: before.w - region.workers, soldier: before.s - region.soldiers, farmer: before.f - region.farmers }
+    assert.equal(lost.worker + lost.soldier + lost.farmer, 1, "exactly one person is hurt")
+    for (const kind of ["worker", "soldier", "farmer"] as const) hurt[kind] += lost[kind]
+    assert.match(world.log[world.log.length - 1]!.text, /injures a (worker|soldier|farmer)\./)
+  })
+  assert.ok(attacks > 200 && attacks < 400, `about 5% of 6000 ticks (${attacks})`)
+  for (const kind of ["worker", "soldier", "farmer"] as const) {
+    assert.ok(hurt[kind] > attacks * 0.2, `${kind}s are hurt about a third of the time (${hurt[kind]} of ${attacks})`)
+  }
+})
+
+test("wildlife only picks from the people actually there, and does nothing in an empty region", () => {
+  const world = quietWorld()
+  const { region } = claim(world)
+  region.terrain = "hills"
+  region.workers = 0
+  region.soldiers = 0
+  region.farmers = 5000
+  const morale = region.morale
+  const start = region.farmers
+  const attacks = wildlifeAttacks(world, region, 2000, () => {
+    assert.match(world.log[world.log.length - 1]!.text, /injures a farmer\./)
+  })
+  assert.ok(attacks > 40)
+  assert.equal(region.farmers, start - attacks, "each attack costs one farmer")
+  assert.equal(region.workers + region.soldiers, 0)
+  assert.ok(region.morale < morale, "attacks still shake morale")
+
+  region.farmers = 0
+  region.morale = 60
+  const logged = world.log.length
+  assert.equal(wildlifeAttacks(world, region, 2000, () => {}), 0, "nobody there, nobody hurt, nothing logged")
+  assert.equal(world.log.length, logged)
+  assert.equal(region.morale, 60)
+})
+
+test("wildlife still reaches workers away on an order when none are idle", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.terrain = "forest"
+  region.soldiers = 0
+  region.farmers = 0
+  region.workers = 10
+  const accepted = acceptOrder(world, nation.id, { type: "develop", focus: "farm", targetRegionId: region.id, workers: 10 })
+  assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
+  assert.equal(region.workers, 0)
+  wildlifeAttacks(world, region, 2000, () => {})
+  assert.ok(accepted.order.lockedWorkers < 10, "a worker on the job was hurt")
+  assert.ok(accepted.order.lockedWorkers >= 0)
 })

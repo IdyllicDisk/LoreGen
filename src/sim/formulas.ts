@@ -269,9 +269,10 @@ export const FARMER_HARVEST_FOOD = 20
 /** Farmability (on the 0-1 scale) each harvest wears from the land: 2 points on the 0-100 index. */
 export const FARMER_HARVEST_FARMABILITY = 0.02
 
-/** Fewest ticks between harvests, reached at 50 farmers. */
 /** The most farmers one region can hold; Settle orders fill it and no further. */
 export const MAX_FARMERS = 45
+
+/** Fewest ticks between harvests, reached at 50 farmers. */
 export const HARVEST_MIN_TICKS = 2
 
 /**

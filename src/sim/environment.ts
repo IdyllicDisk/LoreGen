@@ -1,5 +1,5 @@
 import { FARMABILITY_REGROW_TICKS, FARMABILITY_REGROWTH, RAIN_FARMABILITY_GAIN } from "./formulas.js"
-import { injureCommitted } from "./orders.js"
+import { committedPeople, injureCommitted } from "./orders.js"
 import { nationById, pushLog } from "./map.js"
 import { clamp, hashRandom } from "./rng.js"
 import type { Region, WeatherCondition, World } from "./types.js"
@@ -49,19 +49,40 @@ function driftCondition(world: World, region: Region): void {
   region.condition = condition
 }
 
-function maybeWildlife(world: World, region: Region): void {
+type WildlifeVictim = "worker" | "soldier" | "farmer"
+
+/**
+ * In forest and hills, each tick a region has a 5% chance of a wildlife attack. It hurts one person, chosen at random
+ * from the kinds actually there: a worker, a soldier or a farmer. Workers and soldiers away on orders at the region
+ * count as there. If nobody is there, nobody is hurt.
+ */
+export function maybeWildlife(world: World, region: Region): void {
   if (region.terrain !== "forest" && region.terrain !== "hills") return
   const roll = hashRandom(world.seed, world.tick, `wild:${region.id}`)
   if (roll >= 0.05) return
-  if (region.workers > 0) region.workers -= 1
-  else injureCommitted(world, region.id, "workers")
+  const victims: WildlifeVictim[] = []
+  if (region.workers > 0 || committedPeople(world, region.id, "workers") > 0) victims.push("worker")
+  if (region.soldiers > 0 || committedPeople(world, region.id, "soldiers") > 0) victims.push("soldier")
+  if (region.farmers > 0) victims.push("farmer")
+  if (victims.length === 0) return
+  const pick = hashRandom(world.seed, world.tick, `wild-who:${region.id}`)
+  const victim = victims[Math.min(victims.length - 1, Math.floor(pick * victims.length))]!
+  if (victim === "worker") {
+    if (region.workers > 0) region.workers -= 1
+    else injureCommitted(world, region.id, "workers")
+  } else if (victim === "soldier") {
+    if (region.soldiers > 0) region.soldiers -= 1
+    else injureCommitted(world, region.id, "soldiers")
+  } else {
+    region.farmers -= 1
+  }
   if (region.ownerId) {
     region.morale = clamp(region.morale - 2, 0, 100)
     pushLog(world, {
       tick: world.tick,
       audience: region.ownerId,
-      text: `Wildlife in ${region.name} (region ${region.id}) injures a worker.`,
-      numbers: { regionId: region.id, workers: region.workers },
+      text: `Wildlife in ${region.name} (region ${region.id}) injures a ${victim}.`,
+      numbers: { regionId: region.id, workers: region.workers, soldiers: region.soldiers, farmers: region.farmers },
     })
   }
 }

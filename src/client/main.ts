@@ -1,5 +1,7 @@
 import { TERRAIN_FILL, landPatches } from "./landmass.js"
 import type { LandPatch } from "./landmass.js"
+import { NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "./tips.js"
+import type { Tip } from "./tips.js"
 
 // Browser client. Self-contained on purpose: it shares no imports with the server, so it compiles on its own.
 
@@ -159,6 +161,11 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value))
   node.append(...kids)
   return node
+}
+
+/** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region", key: string | number): Record<string, string> {
+  return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
 function loadToken(): string | undefined {
@@ -390,6 +397,7 @@ function render(): void {
   renderLog(state)
   renderChat(state)
   renderClock()
+  refreshTip()
 }
 
 // ---- chat -----------------------------------------------------------------
@@ -596,7 +604,7 @@ function renderMap(current: StateMsg): void {
       : []
     const group = s(
       "g",
-      { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}` },
+      { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}`, ...tipAttrs("region", region.id) },
       ...sprites,
       ...ring,
       s("rect", { x: region.x - NODE_W / 2, y: region.y - NODE_H / 2, width: NODE_W, height: NODE_H, rx: 9, fill: region.color ?? "#d9ceb2" }),
@@ -649,17 +657,31 @@ function renderSelected(current: StateMsg): void {
   }
   const sheet = [...(current.info?.ownRegions ?? []), ...(current.info?.borderRegions ?? [])].find((item) => item.id === region.id)
   els.selected.append(h("h2", {}, `${region.name} (region ${region.id})`))
-  const facts = [`Terrain: ${region.terrain}`, `Owner: ${region.ownerName ?? "unclaimed"}`]
+  // Each figure's name carries its hover text.
+  const word = (key: string, label: string): HTMLElement => h("span", { class: "term", ...tipAttrs("region-var", key) }, label)
+  const facts: (Node | string)[][] = [
+    [word("terrain", "Terrain"), `: ${region.terrain}`],
+    [word("owner", "Owner"), `: ${region.ownerName ?? "unclaimed"}`],
+  ]
   if (sheet) {
+    const harvest = sheet.harvestEvery ? ` (${sheet.harvestFood} food every ${sheet.harvestEvery} ticks, next in ${sheet.harvestIn})` : ""
     facts.push(
-      `Farmability ${sheet.farmabilityPct}`,
-      `${sheet.temperature}° ${sheet.condition}`,
-      `Workers ${sheet.workers}, soldiers ${sheet.soldiers}, farmers ${sheet.farmers}${sheet.harvestEvery ? ` (${sheet.harvestFood} food every ${sheet.harvestEvery} ticks, next in ${sheet.harvestIn})` : ""} (population ${sheet.workers + sheet.soldiers + sheet.farmers} of ${sheet.popMax})`,
-      `Training ${sheet.training}, defense ${sheet.defense}`,
-      `Food ${sheet.food}, timber ${sheet.timber}, ore ${sheet.ore}, stone ${sheet.stone}`,
+      [word("farmability", "Farmability"), ` ${sheet.farmabilityPct}`],
+      [word("weather", `${sheet.temperature}° ${sheet.condition}`)],
+      [
+        word("workers", "Workers"), ` ${sheet.workers}, `, word("soldiers", "soldiers"), ` ${sheet.soldiers}, `, word("farmers", "farmers"), ` ${sheet.farmers}${harvest} (`,
+        word("population", "population"), ` ${sheet.workers + sheet.soldiers + sheet.farmers} of ${sheet.popMax})`,
+      ],
+      [word("training", "Training"), ` ${sheet.training}, `, word("defense", "defense"), ` ${sheet.defense}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
+      [word("food", "Food"), ` ${sheet.food}, `, word("timber", "timber"), ` ${sheet.timber}, `, word("ore", "ore"), ` ${sheet.ore}, `, word("stone", "stone"), ` ${sheet.stone}`],
     )
   }
-  els.selected.append(h("p", {}, facts.join(" · ")))
+  const line = h("p", { class: "facts" })
+  facts.forEach((fact, index) => {
+    if (index > 0) line.append(" · ")
+    line.append(...fact)
+  })
+  els.selected.append(line)
 
   const me = current.info?.status.nationId
   if (!me) return
@@ -668,7 +690,8 @@ function renderSelected(current: StateMsg): void {
     els.cmd.focus()
   }
   const quick = (label: string, text: string): void => {
-    const button = h("button", { type: "button", class: "small" }, label)
+    const key = orderTipKey(text)
+    const button = h("button", { type: "button", class: "small", ...(key ? tipAttrs("order", key) : {}) }, label)
     button.addEventListener("click", () => fill(text))
     els.selected.append(button)
   }
@@ -779,41 +802,50 @@ function renderPanel(current: StateMsg): void {
       ]),
     ),
     ...(status.orders.length
-      ? [h("p", {}, "In progress:"), h("ul", {}, ...status.orders.map((order) => h("li", {}, `${order.text}, done at tick ${order.resolvesAtTick}`)))]
+      ? [h("p", {}, "In progress:"), h("ul", {}, ...status.orders.map((order) => {
+        const key = orderTipKey(order.text)
+        return h("li", key ? tipAttrs("order", key) : {}, `${order.text}, done at tick ${order.resolvesAtTick}`)
+      }))]
       : [h("p", { class: "hint" }, "No orders in progress.")]),
   )
   els.cmd.placeholder = `develop farm at ${info.ownRegions[0]?.name ?? "Region"} with 10 workers`
-  if (els.help.childElementCount === 0) els.help.append(...HELP.map((line) => h("li", {}, line)))
+  if (els.help.childElementCount === 0) els.help.append(
+      ...HELP.map((line) => {
+        const key = orderTipKey(line)
+        return h("li", key ? tipAttrs("order", key) : {}, line)
+      }),
+    )
   els.own.replaceChildren(table(info.ownRegions, false))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
 }
 
 function pairs(rows: [string, string][]): HTMLElement[] {
-  return rows.flatMap(([label, value]) => [h("dt", {}, label), h("dd", {}, value)])
+  return rows.flatMap(([label, value]) => [h("dt", Object.hasOwn(NATION_TIPS, label) ? { class: "term", ...tipAttrs("nation", label) } : {}, label), h("dd", {}, value)])
 }
 
 function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
-  const columns: [string, (row: RegionSheet) => string][] = [
-    ["Region", (row) => `${row.name} (${row.id})`],
-    ...(showOwner ? ([["Owner", (row) => row.owner]] as [string, (row: RegionSheet) => string][]) : []),
-    ["Wkr", (row) => String(row.workers)],
-    ["Sol", (row) => String(row.soldiers)],
-    ["Pop", (row) => `${row.workers + row.soldiers + row.farmers}/${row.popMax}`],
-    ["Trn", (row) => String(row.training)],
-    ["Def", (row) => String(row.defense)],
-    ["HP", (row) => String(row.health)],
-    ["Mor", (row) => String(row.morale)],
-    ["Food", (row) => String(row.food)],
-    ["Tim", (row) => String(row.timber)],
-    ["Ore", (row) => String(row.ore)],
-    ["Stn", (row) => String(row.stone)],
-    ["Wx", (row) => `${row.temperature}° ${row.condition}`],
-  ]
+  const cells: Record<string, (row: RegionSheet) => string> = {
+    Region: (row) => `${row.name} (${row.id})`,
+    Owner: (row) => row.owner,
+    Wkr: (row) => String(row.workers),
+    Sol: (row) => String(row.soldiers),
+    Pop: (row) => `${row.workers + row.soldiers + row.farmers}/${row.popMax}`,
+    Trn: (row) => String(row.training),
+    Def: (row) => String(row.defense),
+    HP: (row) => String(row.health),
+    Mor: (row) => String(row.morale),
+    Food: (row) => String(row.food),
+    Tim: (row) => String(row.timber),
+    Ore: (row) => String(row.ore),
+    Stn: (row) => String(row.stone),
+    Wx: (row) => `${row.temperature}° ${row.condition}`,
+  }
+  const columns = TABLE_COLUMNS.filter((column) => showOwner || column.label !== "Owner")
   return h(
     "table",
     {},
-    h("thead", {}, h("tr", {}, ...columns.map(([label]) => h("th", {}, label)))),
-    h("tbody", {}, ...rows.map((row) => h("tr", {}, ...columns.map(([, get]) => h("td", {}, get(row)))))),
+    h("thead", {}, h("tr", {}, ...columns.map((column) => h("th", { class: "term", ...tipAttrs("region-var", column.tip) }, column.label)))),
+    h("tbody", {}, ...rows.map((row) => h("tr", {}, ...columns.map((column) => h("td", {}, cells[column.label]!(row)))))),
   )
 }
 
@@ -925,6 +957,108 @@ els.zoomHome.addEventListener("click", () => {
 })
 window.addEventListener("resize", () => {
   if (zoom === "fit") sizeMap()
+})
+
+// ---- hover text -------------------------------------------------------------
+// One floating box serves every tooltip. Elements opt in with data-tip-kind and data-tip-key; the text is looked up when the
+// pointer arrives, so it always matches the latest state. The page is redrawn on every tick, so the box is re-checked after each draw.
+const tipBox = h("div", { id: "tip", role: "tooltip", hidden: "" })
+document.body.append(tipBox)
+let tipFor: Element | null = null
+let tipPointer: { x: number; y: number } | null = null
+
+function tipContent(el: Element): Node[] | null {
+  const kind = el.getAttribute("data-tip-kind")
+  const key = el.getAttribute("data-tip-key") ?? ""
+  const plain = (tip: Tip | undefined): Node[] | null => {
+    if (!tip) return null
+    const out: Node[] = [h("strong", { class: "tip-title" }, tip.title), h("p", {}, tip.text)]
+    if (tip.pros) out.push(h("p", { class: "tip-pro" }, h("b", {}, "+ "), tip.pros))
+    if (tip.cons) out.push(h("p", { class: "tip-con" }, h("b", {}, "− "), tip.cons))
+    return out
+  }
+  if (kind === "order") return plain(ORDER_TIPS[key])
+  if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
+  if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
+  if (kind === "region" && state) {
+    const region = state.map.regions.find((item) => String(item.id) === key)
+    if (!region) return null
+    const sheet = [...(state.info?.ownRegions ?? []), ...(state.info?.borderRegions ?? [])].find((item) => item.id === region.id)
+    const hover = regionHover(region, sheet)
+    return [h("strong", { class: "tip-title" }, hover.title), ...hover.lines.map((text) => h("p", {}, text))]
+  }
+  return null
+}
+
+function placeTip(): void {
+  const gap = 14
+  const box = tipBox.getBoundingClientRect()
+  let x: number
+  let y: number
+  if (tipPointer) {
+    x = tipPointer.x + gap
+    y = tipPointer.y + gap
+  } else if (tipFor) {
+    const at = tipFor.getBoundingClientRect()
+    x = at.left
+    y = at.bottom + 6
+  } else return
+  if (x + box.width > window.innerWidth - 8) x = Math.max(8, (tipPointer ? tipPointer.x - gap : x) - box.width)
+  if (y + box.height > window.innerHeight - 8) y = Math.max(8, (tipPointer ? tipPointer.y - gap : y) - box.height)
+  tipBox.style.left = `${Math.round(x)}px`
+  tipBox.style.top = `${Math.round(y)}px`
+}
+
+function showTip(el: Element): void {
+  const content = tipContent(el)
+  if (!content) return hideTip()
+  tipFor = el
+  tipBox.replaceChildren(...content)
+  tipBox.hidden = false
+  placeTip()
+}
+
+function hideTip(): void {
+  tipFor = null
+  tipBox.hidden = true
+}
+
+/** After the page is redrawn the element under the pointer is a new one, so look again. */
+function refreshTip(): void {
+  if (tipBox.hidden) return
+  const el = tipPointer ? document.elementFromPoint(tipPointer.x, tipPointer.y)?.closest("[data-tip-kind]") : tipFor?.isConnected ? tipFor : null
+  if (el) showTip(el)
+  else hideTip()
+}
+
+document.addEventListener("pointerover", (event) => {
+  if (event.pointerType !== "mouse" || drag) return
+  tipPointer = { x: event.clientX, y: event.clientY }
+  const el = (event.target as Element).closest?.("[data-tip-kind]")
+  if (el) showTip(el)
+  else hideTip()
+})
+document.addEventListener("pointermove", (event) => {
+  if (event.pointerType !== "mouse") return
+  tipPointer = { x: event.clientX, y: event.clientY }
+  if (drag?.moved) hideTip()
+  else if (!tipBox.hidden) placeTip()
+})
+document.addEventListener("pointerdown", hideTip)
+document.documentElement.addEventListener("pointerleave", hideTip)
+document.addEventListener("focusin", (event) => {
+  const target = event.target as Element
+  const el = target.closest?.("[data-tip-kind]")
+  if (el && target.matches(":focus-visible")) {
+    tipPointer = null
+    showTip(el)
+  }
+})
+document.addEventListener("focusout", () => {
+  if (!tipPointer) hideTip()
+})
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") hideTip()
 })
 
 // Drag the map to pan it.

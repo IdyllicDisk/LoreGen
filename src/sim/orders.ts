@@ -1292,15 +1292,24 @@ export function conflictIntensity(world: World, regionId: number, kind: "riot" |
   return best
 }
 
+/** Whether an active order has people in, or heading to or from, the region. */
+function orderTouchesRegion(order: GameOrder, regionId: number): boolean {
+  return order.status === "active" && (order.targetRegionId === regionId || order.fromRegionId === regionId)
+}
+
+/** Workers or soldiers already committed to orders at a region, who can still be hurt there. */
+export function committedPeople(world: World, regionId: number, kind: "workers" | "soldiers"): number {
+  let total = 0
+  for (const order of world.orders) {
+    if (orderTouchesRegion(order, regionId)) total += kind === "workers" ? order.lockedWorkers : order.lockedSoldiers
+  }
+  return total
+}
+
 /** Wildlife and raids reduce people already committed to a develop or march. */
 export function injureCommitted(world: World, regionId: number, kind: "workers" | "soldiers"): void {
   for (const order of world.orders) {
-    if (order.status !== "active") continue
-    const located =
-      order.targetRegionId === regionId ||
-      order.fromRegionId === regionId ||
-      (order.type === "attack" && order.targetRegionId === regionId)
-    if (!located) continue
+    if (!orderTouchesRegion(order, regionId)) continue
     if (kind === "workers" && order.lockedWorkers > 0) order.lockedWorkers -= 1
     if (kind === "soldiers" && order.lockedSoldiers > 0) order.lockedSoldiers -= 1
   }

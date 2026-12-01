@@ -1,0 +1,238 @@
+// Hover text for the game's orders, region figures and nation figures.
+// Pure data and string-building, with no DOM, so the tests can check it against the simulation's own constants.
+// The client shares no imports with the server, so the numbers here are written out; src/model/tips.test.ts keeps them honest.
+
+export interface Tip {
+  title: string
+  text: string
+  /** What the thing is good for. */
+  pros?: string
+  /** What it costs or risks. */
+  cons?: string
+}
+
+/** Orders, keyed by the word a command starts with. An alliance order is listed as "alliance" in the order list and "ally" in commands. */
+export const ORDER_TIPS: Record<string, Tip> = {
+  develop: {
+    title: "Develop",
+    text: "Put idle workers on the land. Farming adds the harvest to the region's food and earns the same amount in wealth. Timber, ore or stone sells the region's stock for 2, 3 and 2 wealth each. The workers come home when it finishes, sooner with more workers and better land.",
+    pros: "The main way to earn wealth, and farming feeds the region too.",
+    cons: "The workers are tied up until it ends. Farming wears farmability by 10% of the yield, and riots or bandits cut the yield.",
+  },
+  mine: {
+    title: "Mine",
+    text: "Send idle workers to dig timber, ore or stone into the region's stock. It always takes 4 ticks, however many workers. Ore comes best from mountains and hills, timber from forest, stone from mountains and hills.",
+    pros: "Stock feeds Train, Expand and Bolster, and can be sold later with Develop.",
+    cons: "It earns no wealth by itself, and poor terrain yields less than 1 per worker.",
+  },
+  enlist: {
+    title: "Enlist",
+    text: "Turn idle workers into soldiers. It takes 1 tick for every 5 recruits, and at least 2.",
+    pros: "Soldiers defend the region and are the only ones who can attack.",
+    cons: "Recruits start at training 10, which drags the region's average down. Soldiers cannot work or farm, and cannot go back to being workers.",
+  },
+  settle: {
+    title: "Settle",
+    text: "Turn idle workers into farmers, up to 45 in a region. A region with farmers harvests 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 45 farmers take 4).",
+    pros: "Steady food whatever the weather, and food drives population growth.",
+    cons: "Each harvest wears 2 points of farmability. Farmers cannot be turned back, and no longer take orders.",
+  },
+  train: {
+    title: "Train",
+    text: "Spend ore and workers to drill the region's soldiers: +1 training for each ore, up to 100. It takes 2 worker-ticks per ore, and at least 2 ticks.",
+    pros: "Trained soldiers fight harder (strength scales with 50 + training) and march faster.",
+    cons: "Needs soldiers already there. The ore is gone even if the order is interrupted, and later recruits pull the average down.",
+  },
+  expand: {
+    title: "Expand",
+    text: "Spend timber and workers to raise the region's population max: +1 for each timber, up to 100. It takes 2 worker-ticks per timber, and at least 2 ticks.",
+    pros: "More room means faster growth and space for people to move in or settle.",
+    cons: "The timber is gone even if the order is interrupted, and the workers are busy until it ends.",
+  },
+  bolster: {
+    title: "Bolster",
+    text: "Spend stone and workers to fortify the region: +1 defense for each stone, up to 100. It takes 2 worker-ticks per stone, and at least 2 ticks.",
+    pros: "Each point adds 1% to the defenders' strength.",
+    cons: "Helps only when you are attacked. The stone is spent even if the order is interrupted, and at 50 defense a black border shows everyone the region is strong.",
+  },
+  move: {
+    title: "Move",
+    text: "Send workers, soldiers, food, timber, ore or stone from one region of yours to another. Travel time depends on path length, terrain, weather and, for soldiers, training.",
+    pros: "Rebalances people and supplies, such as food to a starving region or soldiers to a border.",
+    cons: "Only through your own land. People in transit cannot work or fight, and the destination needs room under its population max.",
+  },
+  attack: {
+    title: "Attack",
+    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed).",
+    pros: "The only way to gain regions, which raise your skill and so your action slots.",
+    cons: "A failed attack loses at least half the soldiers. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. Attacking an ally breaks the alliance and costs every region of yours 10 morale.",
+  },
+  trade: {
+    title: "Trade",
+    text: "Spend wealth to buy workers, soldiers, food, timber, ore or stone: 10 wealth for each unit, delivered 3 ticks later.",
+    pros: "Fills any gap at once, with no workers or good terrain needed.",
+    cons: "Dear: Develop earns only 1 to 3 wealth per unit. Bought people still need room in the region.",
+  },
+  ally: {
+    title: "Ally",
+    text: "Propose an alliance to another nation for 1 to 1000 ticks. They have 12 ticks to answer.",
+    pros: "Protection from that nation, and if every surviving nation is allied, the wealthiest wins.",
+    cons: "They may refuse, and a refused or ignored proposal cannot be repeated for 40 ticks. Attacking an ally later breaks the pact and costs every region of yours 10 morale.",
+  },
+}
+
+/** The key into ORDER_TIPS for the start of a command or an order description, or null if it is not an order. */
+export function orderTipKey(text: string): string | null {
+  const word = text.trim().split(/\s+/)[0]?.toLowerCase() ?? ""
+  const key = word === "alliance" ? "ally" : word
+  return Object.prototype.hasOwnProperty.call(ORDER_TIPS, key) ? key : null
+}
+
+/** Region figures, keyed by what they are. The same figures are shown spelled out on the region card and abbreviated in the tables. */
+export const REGION_TIPS: Record<string, Tip> = {
+  region: { title: "Region", text: "The region's name and number. Commands accept either." },
+  owner: { title: "Owner", text: "The nation that holds the region." },
+  terrain: {
+    title: "Terrain",
+    text: "Decides what mining yields, how slowly armies cross it, and how well it defends: mountains +60% for defenders, hills +35%, forest +20%, desert +5%, plains and coast none.",
+  },
+  farmability: {
+    title: "Farmability",
+    text: "How fertile the land is, 0 to 100. It sets how much a farm Develop yields. Rain adds 5 a tick, and every region gains 1 every 10 ticks. Farm Develop wears it by 10% of the yield, and each farmer harvest wears 2.",
+  },
+  weather: {
+    title: "Temperature and weather",
+    text: "Farming suits 8 to 26 degrees best and falls off in cold and heat. Rain refills farmability. Storms and snow slow travel by 40% and weaken attackers, and rain or heat slow it by 15%.",
+  },
+  workers: {
+    title: "Workers",
+    text: "Idle people who can take orders. Develop, Mine, Enlist, Settle, Train, Expand and Bolster all use workers, who are away until the order ends. Only workers are born, while there is food and room.",
+  },
+  soldiers: {
+    title: "Soldiers",
+    text: "Idle soldiers. They defend the region and can be sent to Attack or Move. Made by Enlist, and they cannot work.",
+  },
+  farmers: {
+    title: "Farmers",
+    text: "Settled people who harvest 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 45 farmers take 4). Each harvest wears 2 farmability, and a region with no farmability waits. At most 45 a region.",
+  },
+  population: {
+    title: "Population",
+    text: "Workers, soldiers and farmers in the region, out of its population max. Growth slows as it fills and stops at the max. Everyone eats: 1 food per 20 people each tick. Raise the max with Expand.",
+  },
+  training: {
+    title: "Training",
+    text: "How drilled the soldiers are, 0 to 100. Fighting strength scales with 50 + training, and trained soldiers march faster. New recruits start at 10. Raised by Train, using ore.",
+  },
+  defense: {
+    title: "Defense",
+    text: "Fortification, 0 to 100. Each point adds 1% to the defenders' strength. At 50 a black border shows it on the map. Raised by Bolster, using stone.",
+  },
+  health: {
+    title: "Health",
+    text: "0 to 100. Scales both fighting strength and population growth. It recovers slowly, up to 80, while the region is calm, and falls during riots.",
+  },
+  morale: {
+    title: "Morale",
+    text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, with unrest, and by 10 when you attack an ally. It recovers slowly, up to 70, while the region is fed. Below 28 a riot can start.",
+  },
+  food: {
+    title: "Food",
+    text: "The region's store. Births need it and grow in proportion to it, and people eat 1 per 20 of them each tick. At zero, morale falls. Made by farmers and farm Develop, or bought with Trade.",
+  },
+  timber: { title: "Timber", text: "The region's stock. Expand spends 1 per point of population max. Develop sells it for 2 wealth each. Mine adds to it." },
+  ore: { title: "Ore", text: "The region's stock. Train spends 1 per point of training. Develop sells it for 3 wealth each. Mine adds to it." },
+  stone: { title: "Stone", text: "The region's stock. Bolster spends 1 per point of defense. Develop sells it for 2 wealth each. Mine adds to it." },
+}
+
+/** The tables' abbreviated headings and the figure each stands for. */
+export const TABLE_COLUMNS: { label: string; tip: string }[] = [
+  { label: "Region", tip: "region" },
+  { label: "Owner", tip: "owner" },
+  { label: "Wkr", tip: "workers" },
+  { label: "Sol", tip: "soldiers" },
+  { label: "Pop", tip: "population" },
+  { label: "Trn", tip: "training" },
+  { label: "Def", tip: "defense" },
+  { label: "HP", tip: "health" },
+  { label: "Mor", tip: "morale" },
+  { label: "Food", tip: "food" },
+  { label: "Tim", tip: "timber" },
+  { label: "Ore", tip: "ore" },
+  { label: "Stn", tip: "stone" },
+  { label: "Wx", tip: "weather" },
+]
+
+/** Your nation's figures, keyed by the label the panel shows. */
+export const NATION_TIPS: Record<string, Tip> = {
+  Wealth: {
+    title: "Wealth",
+    text: "Your treasury. Develop earns it, and Trade spends it at 10 wealth a unit. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
+  },
+  Skill: {
+    title: "Skill",
+    text: "Earned by the most regions you have ever held: 1 at 2 regions, 2 at 5, 3 at 8, 4 at 11, 5 at 14. Each level adds one action slot, so more orders can run at once. It is never lost.",
+  },
+  "Actions in progress": {
+    title: "Actions in progress",
+    text: "Orders under way against the number you may run at once. Every order holds a slot until it resolves, so a new order is refused when they are all taken.",
+  },
+  Regions: { title: "Regions", text: "How many regions you hold now. Taking more raises your skill. Lose them all and your nation falls." },
+  Population: { title: "Population", text: "Workers, soldiers and farmers across all your regions. People on the move are counted too." },
+  Alliances: {
+    title: "Alliances",
+    text: "Nations allied with you, and the tick each pact ends. Attacking an ally breaks the pact and costs every region of yours 10 morale. If every surviving nation is allied, the game ends.",
+  },
+  "Proposals sent": {
+    title: "Proposals sent",
+    text: "Alliance offers still waiting for an answer. Each lapses after 12 ticks, and a refused or lapsed one cannot be repeated for 40.",
+  },
+  Conflicts: {
+    title: "Conflicts",
+    text: "Bandits and riots in your regions. The intensity is the percentage cut from what workers produce there. Riots begin when morale falls below 28, and soldiers or good morale wear them down.",
+  },
+}
+
+export interface HoverRegion {
+  id: number
+  name: string
+  terrain: string
+  ownerName: string | null
+  marks: { village: boolean; castle: boolean; farmhouse: boolean; fortified: boolean }
+}
+
+export interface HoverSheet {
+  farmabilityPct: number
+  temperature: number
+  condition: string
+  workers: number
+  soldiers: number
+  farmers: number
+  popMax: number
+  training: number
+  defense: number
+  health: number
+  morale: number
+  food: number
+  timber: number
+  ore: number
+  stone: number
+}
+
+/** A short version of the region card, for hovering over a region on the map. */
+export function regionHover(region: HoverRegion, sheet?: HoverSheet): { title: string; lines: string[] } {
+  const lines = [`${region.terrain} · ${region.ownerName ?? "unclaimed"}`]
+  const shown = (["village", "farmhouse", "castle", "fortified"] as const).filter((mark) => region.marks[mark])
+  if (shown.length) lines.push(`Shows: ${shown.join(", ")}`)
+  if (sheet) {
+    lines.push(
+      `Farmability ${sheet.farmabilityPct} · ${sheet.temperature}° ${sheet.condition}`,
+      `Workers ${sheet.workers} · soldiers ${sheet.soldiers} · farmers ${sheet.farmers} · pop ${sheet.workers + sheet.soldiers + sheet.farmers}/${sheet.popMax}`,
+      `Training ${sheet.training} · defense ${sheet.defense} · health ${sheet.health} · morale ${sheet.morale}`,
+      `Food ${sheet.food} · timber ${sheet.timber} · ore ${sheet.ore} · stone ${sheet.stone}`,
+    )
+  } else {
+    lines.push("Figures show only for your regions and the ones that border them.")
+  }
+  return { title: `${region.name} (region ${region.id})`, lines }
+}

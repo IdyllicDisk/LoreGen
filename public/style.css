@@ -193,3 +193,24 @@ footer { padding: 8px 16px 16px; text-align: right; }
 .chat-log li .who { font-weight: 600; }
 .chat-log li.mine .who { color: var(--accent); }
 .chat-log li.empty { color: var(--muted); font-size: 13px; }
+
+/* Hover text: one floating box, filled by src/client/main.ts. */
+.term { cursor: help; text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+#tip {
+  position: fixed;
+  z-index: 50;
+  max-width: 320px;
+  padding: 8px 11px;
+  background: var(--panel-2);
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  font-size: 13px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+#tip p { margin: 4px 0 0; }
+#tip .tip-title { display: block; color: var(--accent); }
+#tip .tip-pro b { color: var(--good); }
+#tip .tip-con b { color: var(--bad); }

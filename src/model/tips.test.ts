@@ -1,0 +1,153 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "../client/tips.js"
+import {
+  ALLIANCE_COOLDOWN_TICKS,
+  ALLIANCE_MAX_TICKS,
+  ALLIANCE_REQUEST_TTL_TICKS,
+  ALLY_ATTACK_MORALE_PENALTY,
+  DEFENSE_CAP,
+  DEVELOP_FARMABILITY_WEAR,
+  EXTRACT_PRICE,
+  FARMABILITY_REGROWTH,
+  FARMABILITY_REGROW_TICKS,
+  FARMER_HARVEST_FARMABILITY,
+  FARMER_HARVEST_FOOD,
+  FOOD_UPKEEP_DIVISOR,
+  FORTIFIED_MIN_DEFENSE,
+  MAX_FARMERS,
+  MINE_TICKS,
+  POP_MAX_CAP,
+  RAIN_FARMABILITY_GAIN,
+  RECRUIT_TRAINING,
+  SKILL_REGIONS,
+  STARVATION_MORALE_LOSS,
+  TRADE_TICKS,
+  TRADE_WEALTH_PER_UNIT,
+  TRAINING_CAP,
+  harvestInterval,
+  slotLimit,
+} from "../sim/formulas.js"
+import { COMMAND_HELP } from "./parse.js"
+
+const everyTip = (): string => [...Object.values(ORDER_TIPS), ...Object.values(REGION_TIPS), ...Object.values(NATION_TIPS)].map((tip) => tip.text).join("\n")
+
+test("every command has hover text with what it does, a pro and a con", () => {
+  const verbs = COMMAND_HELP.map((line) => orderTipKey(line))
+  assert.ok(verbs.every((verb) => verb !== null), "every help line starts with an order that has a tip")
+  assert.deepEqual([...new Set(verbs)].sort(), Object.keys(ORDER_TIPS).sort(), "no tip without a command, no command without a tip")
+  for (const [key, tip] of Object.entries(ORDER_TIPS)) {
+    assert.ok(tip.title.length > 0 && tip.text.length > 20, `${key} says what it does`)
+    assert.ok(tip.pros && tip.pros.length > 10, `${key} gives an upside`)
+    assert.ok(tip.cons && tip.cons.length > 10, `${key} gives a downside`)
+  }
+})
+
+test("an order is found from a command, from the order list's wording, and never from a stray word", () => {
+  assert.equal(orderTipKey("develop farm at Redridge with 10 workers"), "develop")
+  assert.equal(orderTipKey("  Settle 5 workers at Redridge"), "settle")
+  assert.equal(orderTipKey("alliance with Rivals for 100 ticks"), "ally")
+  assert.equal(orderTipKey("ally Rivals for 100 ticks"), "ally")
+  assert.equal(orderTipKey("hello there"), null)
+  assert.equal(orderTipKey("constructor at x"), null, "object prototype names are not orders")
+  assert.equal(orderTipKey(""), null)
+})
+
+test("every abbreviation in the region tables and every figure on the nation panel has hover text", () => {
+  const labels = TABLE_COLUMNS.map((column) => column.label)
+  assert.equal(new Set(labels).size, labels.length)
+  for (const column of TABLE_COLUMNS) {
+    const tip = REGION_TIPS[column.tip]
+    assert.ok(tip, `${column.label} points at a tip`)
+    assert.ok(tip.title.length > 0 && tip.text.length > 20)
+  }
+  for (const key of ["farmability", "weather", "workers", "soldiers", "farmers", "population", "training", "defense", "health", "morale", "food", "timber", "ore", "stone", "terrain", "owner"]) {
+    assert.ok(REGION_TIPS[key], `the region card explains ${key}`)
+  }
+  for (const label of ["Wealth", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Proposals sent", "Conflicts"]) {
+    assert.ok(NATION_TIPS[label], `the nation panel explains ${label}`)
+  }
+})
+
+test("the numbers in the hover text are the simulation's numbers", () => {
+  const text = (tip: { text: string; pros?: string; cons?: string }): string => [tip.text, tip.pros, tip.cons].join(" ")
+
+  const settle = text(ORDER_TIPS.settle!)
+  assert.ok(settle.includes(`up to ${MAX_FARMERS} in a region`))
+  assert.ok(settle.includes(`harvests ${FARMER_HARVEST_FOOD} food`))
+  const cycle = `(1 farmer takes ${harvestInterval(1)} ticks while ${MAX_FARMERS} farmers take ${harvestInterval(MAX_FARMERS)})`
+  assert.ok(settle.includes(`The more farmers in a region, the fewer ticks for it to produce food ${cycle}`))
+  assert.ok(settle.includes(`wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)} points`))
+  const farmers = REGION_TIPS.farmers!.text
+  assert.ok(farmers.includes(`harvest ${FARMER_HARVEST_FOOD} food`) && farmers.includes(`At most ${MAX_FARMERS}`))
+  assert.ok(farmers.includes(`The more farmers in a region, the fewer ticks for it to produce food ${cycle}`))
+  assert.ok(farmers.includes(`wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)} farmability`))
+
+  const develop = text(ORDER_TIPS.develop!)
+  assert.ok(develop.includes(`${EXTRACT_PRICE.timber}, ${EXTRACT_PRICE.ore} and ${EXTRACT_PRICE.stone} wealth`))
+  assert.ok(develop.includes(`${Math.round(DEVELOP_FARMABILITY_WEAR * 100)}% of the yield`))
+  assert.ok(REGION_TIPS.timber!.text.includes(`${EXTRACT_PRICE.timber} wealth`))
+  assert.ok(REGION_TIPS.ore!.text.includes(`${EXTRACT_PRICE.ore} wealth`))
+  assert.ok(REGION_TIPS.stone!.text.includes(`${EXTRACT_PRICE.stone} wealth`))
+
+  assert.ok(text(ORDER_TIPS.mine!).includes(`${MINE_TICKS} ticks`))
+  assert.ok(text(ORDER_TIPS.enlist!).includes(`training ${RECRUIT_TRAINING}`))
+  assert.ok(REGION_TIPS.training!.text.includes(`start at ${RECRUIT_TRAINING}`))
+  assert.ok(text(ORDER_TIPS.train!).includes(`up to ${TRAINING_CAP}`))
+  assert.ok(text(ORDER_TIPS.expand!).includes(`up to ${POP_MAX_CAP}`))
+  assert.ok(text(ORDER_TIPS.bolster!).includes(`up to ${DEFENSE_CAP}`))
+  assert.ok(text(ORDER_TIPS.bolster!).includes(`at ${FORTIFIED_MIN_DEFENSE} defense`))
+  assert.ok(REGION_TIPS.defense!.text.includes(`At ${FORTIFIED_MIN_DEFENSE}`))
+
+  const trade = text(ORDER_TIPS.trade!)
+  assert.ok(trade.includes(`${TRADE_WEALTH_PER_UNIT} wealth for each unit`) && trade.includes(`${TRADE_TICKS} ticks later`))
+  assert.ok(NATION_TIPS.Wealth!.text.includes(`${TRADE_WEALTH_PER_UNIT} wealth a unit`))
+
+  const ally = text(ORDER_TIPS.ally!)
+  assert.ok(ally.includes(`1 to ${ALLIANCE_MAX_TICKS} ticks`))
+  assert.ok(ally.includes(`${ALLIANCE_REQUEST_TTL_TICKS} ticks to answer`))
+  assert.ok(ally.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS} ticks`))
+  assert.ok(ally.includes(`costs every region of yours ${ALLY_ATTACK_MORALE_PENALTY} morale`))
+  assert.ok(text(ORDER_TIPS.attack!).includes(`costs every region of yours ${ALLY_ATTACK_MORALE_PENALTY} morale`))
+  assert.ok(NATION_TIPS.Alliances!.text.includes(`${ALLY_ATTACK_MORALE_PENALTY} morale`))
+  assert.ok(NATION_TIPS["Proposals sent"]!.text.includes(`after ${ALLIANCE_REQUEST_TTL_TICKS} ticks`))
+  assert.ok(NATION_TIPS["Proposals sent"]!.text.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS}`))
+
+  const land = REGION_TIPS.farmability!.text
+  assert.ok(land.includes(`Rain adds ${Math.round(RAIN_FARMABILITY_GAIN * 100)} a tick`))
+  assert.ok(land.includes(`gains ${Math.round(FARMABILITY_REGROWTH * 100)} every ${FARMABILITY_REGROW_TICKS} ticks`))
+  assert.ok(land.includes(`${Math.round(DEVELOP_FARMABILITY_WEAR * 100)}% of the yield`))
+  assert.ok(land.includes(`each farmer harvest wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)}`))
+
+  assert.ok(REGION_TIPS.population!.text.includes(`1 food per ${FOOD_UPKEEP_DIVISOR} people`))
+  assert.ok(REGION_TIPS.food!.text.includes(`1 per ${FOOD_UPKEEP_DIVISOR}`))
+  assert.ok(REGION_TIPS.morale!.text.includes(`by ${STARVATION_MORALE_LOSS} a tick with no food`))
+  assert.ok(REGION_TIPS.morale!.text.includes(`by ${ALLY_ATTACK_MORALE_PENALTY} when you attack an ally`))
+
+  // The skill ladder: level n comes with SKILL_REGIONS[n-1] regions and one more action slot.
+  const ladder = SKILL_REGIONS.map((regions, index) => `${index + 1} at ${regions}${index === 0 ? " regions" : ""}`).join(", ")
+  assert.ok(NATION_TIPS.Skill!.text.includes(ladder), `skill tip lists ${ladder}`)
+  assert.ok(slotLimit(1) === slotLimit(0) + 1, "each skill level adds a slot")
+  assert.ok(everyTip().length > 0)
+})
+
+test("hovering a region on the map shows a short card, with figures only where the player can see them", () => {
+  const region = { id: 7, name: "Redridge", terrain: "hills", ownerName: "Rivals", marks: { village: true, castle: false, farmhouse: false, fortified: true } }
+  const sheet = {
+    farmabilityPct: 62, temperature: 18, condition: "rain", workers: 12, soldiers: 4, farmers: 3, popMax: 40,
+    training: 10, defense: 55, health: 80, morale: 70, food: 21, timber: 4, ore: 0, stone: 2,
+  }
+  const seen = regionHover(region, sheet)
+  assert.equal(seen.title, "Redridge (region 7)")
+  assert.equal(seen.lines[0], "hills · Rivals")
+  assert.ok(seen.lines.includes("Shows: village, fortified"))
+  assert.ok(seen.lines.includes("Farmability 62 · 18° rain"))
+  assert.ok(seen.lines.includes("Workers 12 · soldiers 4 · farmers 3 · pop 19/40"))
+  assert.ok(seen.lines.includes("Training 10 · defense 55 · health 80 · morale 70"))
+  assert.ok(seen.lines.includes("Food 21 · timber 4 · ore 0 · stone 2"))
+
+  const far = regionHover({ ...region, ownerName: null, marks: { village: false, castle: false, farmhouse: false, fortified: false } })
+  assert.equal(far.lines[0], "hills · unclaimed")
+  assert.equal(far.lines.length, 2, "no marks line, and no figures")
+  assert.ok(!far.lines.some((line) => /\d/.test(line)), "nothing numeric leaks for a region out of sight")
+})
