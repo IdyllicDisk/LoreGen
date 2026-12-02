@@ -57,9 +57,9 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   move: {
     title: "Move",
-    text: "Send workers, soldiers, food, timber, ore or stone from one region of yours to another. Travel time depends on path length, terrain, weather and, for soldiers, training.",
-    pros: "Rebalances people and supplies, such as food to a starving region or soldiers to a border.",
-    cons: "Only through your own land. People in transit cannot work or fight, and the destination needs room under its population max.",
+    text: "Send workers, soldiers, food, timber, ore or stone from one region of yours to another, or send any of them to a region of an ally, where they become theirs. Travel time depends on path length, terrain, weather and, for soldiers, training.",
+    pros: "Rebalances people and supplies, such as food to a starving region or soldiers to a border, and lets you help an ally.",
+    cons: "The route must run through your land and your allies' land, never unclaimed or hostile regions. A region you took by sea is cut off until land of yours or an ally's joins it. People in transit cannot work or fight, the destination needs room under its population max, and if the pact ends, or the destination is captured, before they arrive, they turn back to where they set out from (and are lost if that region has fallen too).",
   },
   attack: {
     title: "Attack",

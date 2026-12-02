@@ -190,7 +190,7 @@ const HELP = [
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
-  "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
+  "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>  (sent to an ally's region, they become the ally's; the route may only cross your land and allies' land)",
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "ally <nation> for <n> ticks",
@@ -961,6 +961,11 @@ function renderSelected(current: StateMsg): void {
   } else {
     quick("Attack", `attack ${region.name} with 10 soldiers`)
     if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName} for 100 ticks`)
+    // An ally's land can be sent goods, from any region of yours with a route through friendly land.
+    const source = current.info?.ownRegions[0]
+    if (source && region.ownerName && current.info?.status.alliances.some((item) => item.name === region.ownerName)) {
+      quick("Send food here", `move 10 food from ${source.name} to ${region.name}`)
+    }
   }
 }
 

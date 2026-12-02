@@ -79,6 +79,7 @@ export function describeOutcome(input: {
     if (input.interrupted) {
       return `Move from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}) interrupted. Returned ${n.returned}. Lost ${n.lost}.`
     }
+    if (input.names.ally) return `Sent ${n.count} ${input.names.focus} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}), a region of ${input.names.ally}. It now belongs to them.`
     return `Moved ${n.count} ${input.names.focus ?? "people"} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
   }
   if (input.type === "attack") {

@@ -226,15 +226,17 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
   const from = findRegion(world, draft.fromRegionId)
   const to = findRegion(world, draft.targetRegionId)
   if (!from || !to) return { ok: false, message: "Unknown region." }
-  if (from.ownerId !== nation.id || to.ownerId !== nation.id) {
-    return { ok: false, message: "Move only travels between regions you own. Use attack to enter foreign land." }
+  const allies = alliesOf(world, nation)
+  const toAllied = to.ownerId !== null && to.ownerId !== nation.id && allies.has(to.ownerId)
+  if (from.ownerId !== nation.id || (to.ownerId !== nation.id && !toAllied)) {
+    return { ok: false, message: "Move only travels between regions you own, or from yours to an ally's. Use attack to enter foreign land." }
   }
   const available = carrying ? from.resources[unit] : unit === "workers" ? from.workers : from.soldiers
   if (available < count) {
     return { ok: false, message: carrying ? `${from.name} has ${available} ${unit}, not ${count}.` : `${from.name} has ${available} idle ${unit}, not ${count}.` }
   }
-  const cost = movementCost(world.regions, from.id, to.id, nation.id, false)
-  if (cost == null) return { ok: false, message: `No owned route from ${from.name} to ${to.name}.` }
+  const cost = movementCost(world.regions, from.id, to.id, nation.id, false, allies)
+  if (cost == null) return { ok: false, message: `No route from ${from.name} to ${to.name} through your land and your allies' land.` }
   const room = to.popMax - (populationOf(to) + (reservedHeadcount(world).get(to.id) ?? 0))
   if (!carrying && count > room) {
     return {
@@ -629,7 +631,7 @@ export function interruptBrokenOrders(world: World): Outcome[] {
       if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishTradeInterrupt(world, order))
     } else if (order.type === "move") {
       const dest = findRegion(world, order.targetRegionId)
-      if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishMoveInterrupt(world, order))
+      if (!deliverable(world, order, dest)) outcomes.push(finishMoveInterrupt(world, order))
     } else if (order.type === "attack" && order.lockedSoldiers <= 0) {
       outcomes.push(finishAttackInterrupt(world, order))
     } else if (order.type === "alliance") {
@@ -896,10 +898,26 @@ function finishWorkInterrupt(world: World, order: GameOrder, returnFraction: num
   return outcome
 }
 
+/** The ids of the nations allied with this one right now. */
+export function alliesOf(world: World, nation: Nation): Set<string> {
+  const ids = new Set<string>()
+  for (const other of world.nations) if (other.id !== nation.id && areAllied(nation, other)) ids.add(other.id)
+  return ids
+}
+
+/** Whether a move may still be delivered: the region is the sender's, or an ally's while the pact stands. */
+function deliverable(world: World, order: GameOrder, dest: Region | undefined): boolean {
+  if (!dest) return false
+  if (dest.ownerId === order.nationId) return true
+  const sender = nationById(world, order.nationId)
+  return !!sender && dest.ownerId !== null && alliesOf(world, sender).has(dest.ownerId)
+}
+
 function resolveMove(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
-  if (!dest || dest.ownerId !== order.nationId) return finishMoveInterrupt(world, order)
+  if (!dest || !deliverable(world, order, dest)) return finishMoveInterrupt(world, order)
+  const gift = dest.ownerId !== order.nationId
   const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   if (isResource(order.unit)) dest.resources[order.unit] += count
   else if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
@@ -920,9 +938,18 @@ function resolveMove(world: World, order: GameOrder): Outcome {
       returned: count,
       lost: 0,
     },
-    names: { target: dest.name, from: from?.name ?? "origin", focus: order.unit ?? "people" },
+    names: { target: dest.name, from: from?.name ?? "origin", focus: order.unit ?? "people", ...(gift ? { ally: nationById(world, dest.ownerId ?? "")?.name ?? "an ally" } : {}) },
   })
   record(world, outcome, order.nationId)
+  if (gift && dest.ownerId) {
+    // The ally is told what arrived on their land.
+    pushLog(world, {
+      tick: world.tick,
+      audience: dest.ownerId,
+      text: `${nationById(world, order.nationId)?.name ?? "An ally"} sent ${count} ${order.unit} to ${dest.name} (region ${dest.id}).`,
+      numbers: { count, regionId: dest.id },
+    })
+  }
   return outcome
 }
 

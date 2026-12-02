@@ -116,9 +116,9 @@ export function travelDuration(
 }
 
 /**
- * Shortest path through regions you own.
- * When `allowForeignTarget` is set, the destination may belong to someone else,
- * but every region before it must be yours.
+ * Shortest path through regions you own, and through those of the nations in `alliedIds`, which are friendly ground too.
+ * Unclaimed and hostile regions are never crossed. Without `allowForeignTarget` the destination must be friendly;
+ * with it, the destination may belong to anyone, but every region before it must be friendly.
  * Each step costs the terrain cost of the region entered, scaled by the length of the path taken to it
  * (a path of PATH_LENGTH_UNIT costs exactly the terrain cost). The start is free. The total is rounded to hundredths.
  */
@@ -128,6 +128,7 @@ export function movementCost(
   toId: number,
   ownerId: string,
   allowForeignTarget: boolean,
+  alliedIds: ReadonlySet<string> = new Set(),
 ): number | null {
   if (fromId === toId) return null
   const byId = new Map(regions.map((region) => [region.id, region]))
@@ -135,13 +136,14 @@ export function movementCost(
   const to = byId.get(toId)
   if (!from || !to) return null
   if (from.ownerId !== ownerId) return null
-  if (!allowForeignTarget && to.ownerId !== ownerId) return null
+  const friendly = (region: Region): boolean => region.ownerId === ownerId || (region.ownerId !== null && alliedIds.has(region.ownerId))
+  if (!allowForeignTarget && !friendly(to)) return null
 
   const canEnter = (id: number): boolean => {
     if (id === fromId) return true
     const node = byId.get(id)
     if (!node) return false
-    if (node.ownerId === ownerId) return true
+    if (friendly(node)) return true
     return allowForeignTarget && id === toId
   }
 
