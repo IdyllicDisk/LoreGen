@@ -1,6 +1,7 @@
 import { issueBotOrders } from "./bots.js"
 import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
 import { expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
+import { reapBoats } from "./boats.js"
 import { checkEnding, declareEnding } from "./ending.js"
 import { applyPopulationGrowth } from "./population.js"
 import type { Outcome, World } from "./types.js"
@@ -21,6 +22,7 @@ export function advanceTick(world: World): TickReport {
   }
   if (world.populationGrowth !== false) applyPopulationGrowth(world)
   const outcomes = [...interruptBrokenOrders(world), ...resolveDueOrders(world)]
+  reapBoats(world)
   expireAllianceRequests(world)
   expireAlliances(world)
   for (const nation of world.nations) refreshSkill(world, nation)

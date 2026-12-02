@@ -1,9 +1,10 @@
 import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
 import type { RegionMarks } from "./formulas.js"
+import { afloatBoats, boatConflictIntensity, boatName, fishingWorkers } from "./boats.js"
 import { nationById } from "./map.js"
 import { nationSize, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
-import type { LogEntry, Region, World } from "./types.js"
+import type { Boat, GameOrder, LogEntry, Region, World } from "./types.js"
 
 export interface RegionPublic {
   id: number
@@ -17,6 +18,44 @@ export interface RegionPublic {
   neighbors: number[]
   /** Pictures the map draws on this region. */
   marks: RegionMarks
+}
+
+/** What anyone can see of a boat: whose it is and where it lies. Never what is aboard. */
+export interface BoatPublic {
+  id: number
+  name: string
+  regionId: number
+  ownerId: string
+  ownerName: string
+  color: string
+}
+
+/** Everything the owner knows about a boat. */
+export interface BoatSheet {
+  id: number
+  name: string
+  regionId: number
+  regionName: string
+  workers: number
+  soldiers: number
+  farmers: number
+  /** Workers away fishing, who are still the boat's people. */
+  fishing: number
+  food: number
+  timber: number
+  ore: number
+  stone: number
+  training: number
+  health: number
+  morale: number
+  /** The boat's order in progress, e.g. "sail to Fenmoor", or null when it is idle. */
+  order: string | null
+  busy: boolean
+  /** True while the boat is still being assembled. */
+  assembling: boolean
+  /** The nation the boat belongs to. */
+  ownerName: string
+  unrest: "riot" | "bandits" | null
 }
 
 export interface OrderView {
@@ -59,7 +98,10 @@ export interface InfoReport {
   status: StatusView
   ownRegions: RegionSheet[]
   borderRegions: RegionSheet[]
-  conflicts: { kind: string; regionId: number; regionName: string; intensity: number }[]
+  conflicts: { kind: string; regionId: number; regionName: string; intensity: number; boatId?: number }[]
+  ownBoats: BoatSheet[]
+  /** Other nations' boats lying off a region next to one where a boat of yours lies. Only the figures, no orders. */
+  borderBoats: BoatSheet[]
 }
 
 export interface RegionSheet {
@@ -90,9 +132,18 @@ export interface RegionSheet {
   popMax: number
 }
 
-export function publicMap(world: World): { regions: RegionPublic[]; nations: { id: string; name: string; color: string; isBot: boolean }[] } {
+export function publicMap(world: World): {
+  regions: RegionPublic[]
+  nations: { id: string; name: string; color: string; isBot: boolean }[]
+  boats: BoatPublic[]
+} {
   const onJobs = workersOnJobs(world)
   return {
+    boats: afloatBoats(world).flatMap((boat) => {
+      const owner = nationById(world, boat.nationId)
+      if (!owner) return []
+      return [{ id: boat.id, name: boatName(boat), regionId: boat.regionId, ownerId: owner.id, ownerName: owner.name, color: owner.color }]
+    }),
     nations: world.nations.map((nation) => ({
       id: nation.id,
       name: nation.name,
@@ -136,7 +187,10 @@ export function statusFor(world: World, nationId: string): StatusView | null {
       .map((order) => ({
         id: order.id,
         resolvesAtTick: order.resolvesAtTick,
-        text: orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount),
+        text:
+          order.boatId != null
+            ? boatOrderLine(world, order)
+            : orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount),
       })),
     alliances: nation.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
     allianceRequests: world.allianceRequests
@@ -172,19 +226,77 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
       if (neighbor && neighbor.ownerId !== nationId) borderIds.add(id)
     }
   }
-  const visibleConflicts = world.conflicts.filter((conflict) => owned.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId))
+  const visibleConflicts = world.conflicts.filter(
+    (conflict) => conflict.boatId === undefined && (owned.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)),
+  )
+  const ownBoats = world.boats.filter((boat) => boat.nationId === nationId)
+  const waters = new Set<number>()
+  for (const boat of ownBoats) {
+    if (boat.readyTick !== undefined) continue
+    for (const id of world.regions.find((region) => region.id === boat.regionId)?.neighbors ?? []) waters.add(id)
+  }
+  const borderBoats = afloatBoats(world).filter((boat) => boat.nationId !== nationId && waters.has(boat.regionId))
+  const boatConflicts = world.conflicts.flatMap((conflict) => {
+    const boat = ownBoats.find((item) => item.id === conflict.boatId)
+    if (!boat) return []
+    const region = world.regions.find((item) => item.id === boat.regionId)
+    return [{ kind: conflict.kind, regionId: boat.regionId, regionName: `${boatName(boat)} off ${region?.name ?? "the coast"}`, intensity: conflict.intensity, boatId: boat.id }]
+  })
   return {
+    ownBoats: ownBoats.map((boat) => boatSheet(world, boat, true)),
+    borderBoats: borderBoats.map((boat) => boatSheet(world, boat, false)),
     tick: world.tick,
     status,
     ownRegions: owned.map((region) => sheet(world, region)),
     borderRegions: [...borderIds].sort((a, b) => a - b).map((id) => sheet(world, world.regions.find((region) => region.id === id)!)),
-    conflicts: visibleConflicts.map((conflict) => ({
-      kind: conflict.kind,
-      regionId: conflict.regionId,
-      regionName: world.regions.find((region) => region.id === conflict.regionId)?.name ?? "unknown",
-      intensity: conflict.intensity,
-    })),
+    conflicts: [
+      ...visibleConflicts.map((conflict) => ({
+        kind: conflict.kind,
+        regionId: conflict.regionId,
+        regionName: world.regions.find((region) => region.id === conflict.regionId)?.name ?? "unknown",
+        intensity: conflict.intensity,
+      })),
+      ...boatConflicts,
+    ],
   }
+}
+
+function boatSheet(world: World, boat: Boat, own: boolean): BoatSheet {
+  const region = world.regions.find((item) => item.id === boat.regionId)
+  const active = own ? world.orders.find((order) => order.status === "active" && order.boatId === boat.id) : undefined
+  const riot = boatConflictIntensity(world, boat.id, "riot")
+  const bandits = boatConflictIntensity(world, boat.id, "bandits")
+  return {
+    id: boat.id,
+    name: boatName(boat),
+    regionId: boat.regionId,
+    regionName: region?.name ?? "the coast",
+    workers: boat.workers,
+    soldiers: boat.soldiers,
+    farmers: boat.farmers,
+    fishing: fishingWorkers(world, boat.id),
+    food: boat.resources.food,
+    timber: boat.resources.timber,
+    ore: boat.resources.ore,
+    stone: boat.resources.stone,
+    training: boat.training,
+    health: boat.health,
+    morale: boat.morale,
+    order: active ? boatOrderLine(world, active) : null,
+    busy: active !== undefined,
+    assembling: boat.readyTick !== undefined,
+    ownerName: nationById(world, boat.nationId)?.name ?? boat.nationId,
+    unrest: own ? (riot > 0 ? "riot" : bandits > 0 ? "bandits" : null) : null,
+  }
+}
+
+function boatOrderLine(world: World, order: GameOrder): string {
+  const target = world.regions.find((region) => region.id === order.targetRegionId)?.name ?? `region ${order.targetRegionId}`
+  const name = `Boat ${order.boatId}`
+  if (order.type === "assemble") return world.boats.some((boat) => boat.id === order.boatId && boat.readyTick === undefined) ? `load ${name} at ${target}` : `assemble ${name} at ${target}`
+  if (order.type === "fish") return `fish with ${name} off ${target} with ${order.lockedWorkers} workers`
+  if (order.type === "sail") return `sail ${name} to ${target}`
+  return `land ${name} at ${target}`
 }
 
 export function formatInfo(info: InfoReport): string {
@@ -204,6 +316,9 @@ export function formatInfo(info: InfoReport): string {
     ...info.ownRegions.map(formatSheet),
     "Border regions:",
     ...(info.borderRegions.length ? info.borderRegions.map(formatSheet) : ["none"]),
+    "Your boats:",
+    ...(info.ownBoats.length ? info.ownBoats.map((boat) => formatBoat(boat)) : ["none"]),
+    ...(info.borderBoats.length ? ["Boats beside yours:", ...info.borderBoats.map((boat) => `${formatBoat(boat, false)} Owner ${boat.ownerName}.`)] : []),
     info.conflicts.length
       ? `Conflicts: ${info.conflicts.map((item) => `${item.kind} in ${item.regionName} (region ${item.regionId}) intensity ${item.intensity}`).join("; ")}.`
       : "Conflicts: none.",
@@ -241,6 +356,11 @@ function sheet(world: World, region: Region): RegionSheet {
     defense: region.defense ?? 0,
     popMax: region.popMax ?? populationOf(region),
   }
+}
+
+function formatBoat(boat: BoatSheet, showState = true): string {
+  const state = boat.assembling ? "being assembled" : boat.order ? `busy: ${boat.order}` : "idle"
+  return `${boat.name} off ${boat.regionName} (region ${boat.regionId}),${showState ? ` ${state},` : ""} workers ${boat.workers}${boat.fishing ? ` (+${boat.fishing} fishing)` : ""}, soldiers ${boat.soldiers}, farmers ${boat.farmers}, food ${boat.food}, timber ${boat.timber}, ore ${boat.ore}, stone ${boat.stone}, training ${boat.training}, health ${boat.health}, morale ${boat.morale}${boat.unrest ? `, ${boat.unrest}` : ""}.`
 }
 
 function formatSheet(region: RegionSheet): string {

@@ -37,8 +37,21 @@ import {
   unrestOn,
   weatherPacePercent,
 } from "./formulas.js"
+import {
+  acceptAssemble,
+  acceptFish,
+  acceptLand,
+  acceptSail,
+  boatPeopleOf,
+  finishBoatOrderLost,
+  resolveAssemble,
+  resolveFish,
+  resolveLand,
+  resolveSail,
+} from "./boats.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { isResource } from "./types.js"
+import type { BattleCalc } from "./formulas.js"
 import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
 
 export type AcceptResult =
@@ -88,6 +101,7 @@ export function nationSize(world: World, nationId: string): { regions: number; p
       population += order.lockedWorkers + order.lockedSoldiers
     }
   }
+  for (const boat of world.boats) if (boat.nationId === nationId) population += boatPeopleOf(boat)
   return { regions, population }
 }
 
@@ -153,6 +167,10 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (draft.type === "settle") return acceptSettle(world, nation, draft, used, limit)
   if (draft.type === "trade") return acceptTrade(world, nation, draft, used, limit)
   if (draft.type === "mine") return acceptMine(world, nation, draft, used, limit)
+  if (draft.type === "assemble") return acceptAssemble(world, nation, draft, used, limit)
+  if (draft.type === "fish") return acceptFish(world, nation, draft, used, limit)
+  if (draft.type === "sail") return acceptSail(world, nation, draft, used, limit)
+  if (draft.type === "land") return acceptLand(world, nation, draft, used, limit)
   if (draft.type === "train" || draft.type === "expand" || draft.type === "bolster") {
     return acceptImprove(world, nation, draft, used, limit, draft.type)
   }
@@ -581,7 +599,7 @@ export function chooseFromRegion(world: World, nationId: string, targetId: numbe
   return best?.id ?? null
 }
 
-function pushOrder(world: World, fields: Omit<GameOrder, "id" | "status" | "startedTick" | "resolvesAtTick">): GameOrder {
+export function pushOrder(world: World, fields: Omit<GameOrder, "id" | "status" | "startedTick" | "resolvesAtTick">): GameOrder {
   const order: GameOrder = {
     ...fields,
     id: `o${world.nextId++}`,
@@ -617,6 +635,9 @@ export function interruptBrokenOrders(world: World): Outcome[] {
     } else if (order.type === "alliance") {
       const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
       if (!other) outcomes.push(finishAlliance(world, order, false))
+    } else if (order.boatId != null && !world.boats.some((boat) => boat.id === order.boatId)) {
+      // The boat was sunk or abandoned: whatever its order held went down with it.
+      outcomes.push(finishBoatOrderLost(world, order))
     }
   }
   return outcomes
@@ -636,6 +657,10 @@ export function resolveDueOrders(world: World): Outcome[] {
     else if (order.type === "settle") outcomes.push(resolveSettle(world, order))
     else if (order.type === "trade") outcomes.push(resolveTrade(world, order))
     else if (order.type === "mine") outcomes.push(resolveMine(world, order))
+    else if (order.type === "assemble") outcomes.push(resolveAssemble(world, order))
+    else if (order.type === "fish") outcomes.push(resolveFish(world, order))
+    else if (order.type === "sail") outcomes.push(resolveSail(world, order))
+    else if (order.type === "land") outcomes.push(resolveLand(world, order))
     else if (order.type === "train" || order.type === "expand" || order.type === "bolster") outcomes.push(resolveImprove(world, order, order.type))
     else outcomes.push(resolveDevelop(world, order))
   }
@@ -934,16 +959,25 @@ function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
   return outcome
 }
 
-function resolveAttack(world: World, order: GameOrder): Outcome {
-  const target = findRegion(world, order.targetRegionId)
-  const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
-  if (!target || order.lockedSoldiers <= 0) return finishAttackInterrupt(world, order)
+export interface Assault {
+  nationId: string
+  soldiers: number
+  training: number
+  health: number
+  morale: number
+}
+
+/**
+ * Soldiers strike a region: the battle, the defenders' losses, and on a win the loot and the change of owner. The
+ * survivors of a win become the garrison; what happens to the survivors of a defeat is up to the caller.
+ */
+export function assaultRegion(world: World, assault: Assault, target: Region): { calc: BattleCalc; loot: number } {
   const defender = target.ownerId ? nationById(world, target.ownerId) : undefined
   const calc = battleOutcome({
-    attackers: order.lockedSoldiers,
-    attackerTraining: order.training,
-    attackerHealth: order.health,
-    attackerMorale: order.morale,
+    attackers: assault.soldiers,
+    attackerTraining: assault.training,
+    attackerHealth: assault.health,
+    attackerMorale: assault.morale,
     defenders: target.soldiers,
     defenderTraining: target.training,
     defenderHealth: target.health,
@@ -962,17 +996,29 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
       loot = Math.floor(target.resources.food / 2)
       target.resources.food -= loot
     }
-    const attacker = nationById(world, order.nationId)
+    const attacker = nationById(world, assault.nationId)
     if (attacker) attacker.wealth += loot
-    target.ownerId = order.nationId
+    target.ownerId = assault.nationId
     target.soldiers = calc.survivors
-    target.training = order.training
-    target.health = order.health
-    target.morale = Math.max(8, order.morale - 15)
+    target.training = assault.training
+    target.health = assault.health
+    target.morale = Math.max(8, assault.morale - 15)
   } else {
     target.morale = Math.min(100, target.morale + 4)
-    if (from && from.ownerId === order.nationId) addSoldiers(from, calc.survivors, order)
   }
+  return { calc, loot }
+}
+
+function resolveAttack(world: World, order: GameOrder): Outcome {
+  const target = findRegion(world, order.targetRegionId)
+  const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
+  if (!target || order.lockedSoldiers <= 0) return finishAttackInterrupt(world, order)
+  const { calc, loot } = assaultRegion(
+    world,
+    { nationId: order.nationId, soldiers: order.lockedSoldiers, training: order.training, health: order.health, morale: order.morale },
+    target,
+  )
+  if (!calc.success && from && from.ownerId === order.nationId) addSoldiers(from, calc.survivors, order)
   order.lockedSoldiers = 0
   order.status = "resolved"
   const outcome = withSummary({
@@ -1139,7 +1185,7 @@ export function breakAlliance(world: World, breaker: Nation, other: Nation, reas
 }
 
 /** The attacker turns on an ally: the alliance ends and every region of the attacking nation loses morale. */
-function betrayAlly(world: World, attacker: Nation, victim: Nation, target: Region): void {
+export function betrayAlly(world: World, attacker: Nation, victim: Nation, target: Region): void {
   breakAlliance(world, attacker, victim, `${attacker.name} attacked ${victim.name} at ${target.name} (region ${target.id}).`)
   for (const region of world.regions) {
     if (region.ownerId === attacker.id) region.morale = Math.max(0, region.morale - ALLY_ATTACK_MORALE_PENALTY)
@@ -1260,7 +1306,7 @@ function setAlliance(nation: Nation, otherId: string, endsTick: number): void {
   nation.alliances.push({ nationId: otherId, endsTick })
 }
 
-function addSoldiers(region: Region, arriving: number, order: GameOrder): void {
+export function addSoldiers(region: Pick<Region, "soldiers" | "training" | "health">, arriving: number, order: Pick<GameOrder, "training" | "health">): void {
   if (arriving <= 0) return
   const existing = region.soldiers
   const total = existing + arriving
@@ -1269,7 +1315,7 @@ function addSoldiers(region: Region, arriving: number, order: GameOrder): void {
   region.soldiers = total
 }
 
-function record(world: World, outcome: Outcome, audience: "public" | string): void {
+export function record(world: World, outcome: Outcome, audience: "public" | string): void {
   pushLog(world, {
     tick: world.tick,
     audience,
@@ -1279,13 +1325,13 @@ function record(world: World, outcome: Outcome, audience: "public" | string): vo
 }
 
 function priority(type: GameOrder["type"]): number {
-  if (type === "attack") return 0
+  if (type === "attack" || type === "sail" || type === "land") return 0
   if (type === "move") return 1
   if (type === "alliance") return 2
   return 3
 }
 
-function whole(value: number | undefined): number | null {
+export function whole(value: number | undefined): number | null {
   if (value == null || !Number.isFinite(value)) return null
   const n = Math.floor(value)
   return n === value ? n : null
@@ -1306,7 +1352,8 @@ export function conflictIntensity(world: World, regionId: number, kind: "riot" |
 
 /** Whether an active order has people in, or heading to or from, the region. */
 function orderTouchesRegion(order: GameOrder, regionId: number): boolean {
-  return order.status === "active" && (order.targetRegionId === regionId || order.fromRegionId === regionId)
+  // Boat orders name the region whose shores the boat lies off, but their people are aboard, not ashore.
+  return order.status === "active" && order.boatId == null && (order.targetRegionId === regionId || order.fromRegionId === regionId)
 }
 
 /** Workers or soldiers already committed to orders at a region, who can still be hurt there. */

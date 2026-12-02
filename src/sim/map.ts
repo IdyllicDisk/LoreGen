@@ -40,6 +40,8 @@ export function createWorld(options: WorldOptions = {}): World {
     nations: [],
     orders: [],
     conflicts: [],
+    boats: [],
+    nextBoatId: 1,
     log: [],
     allianceRequests: [],
   }
@@ -260,10 +262,19 @@ export function normalizeWorld(world: World): World {
     if (typeof region.popMax !== "number") fillPopMax(region)
   }
   if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []
+  // Boats came later: an older save simply has none.
+  if (!Array.isArray(world.boats)) world.boats = []
+  if (typeof world.nextBoatId !== "number") world.nextBoatId = 1 + world.boats.reduce((most, boat) => Math.max(most, boat.id), 0)
   // Wars and skirmishes no longer exist, and a conflict no longer names the nations in it.
-  world.conflicts = (world.conflicts as { id: string; kind: string; regionId: number; intensity: number }[])
+  world.conflicts = (world.conflicts as { id: string; kind: string; regionId: number; boatId?: number; intensity: number }[])
     .filter((conflict) => conflict.kind === "riot" || conflict.kind === "bandits")
-    .map((conflict) => ({ id: conflict.id, kind: conflict.kind as "riot" | "bandits", regionId: conflict.regionId, intensity: conflict.intensity }))
+    .map((conflict) => ({
+      id: conflict.id,
+      kind: conflict.kind as "riot" | "bandits",
+      regionId: conflict.regionId,
+      ...(typeof conflict.boatId === "number" ? { boatId: conflict.boatId } : {}),
+      intensity: conflict.intensity,
+    }))
   for (const request of world.allianceRequests) {
     if (typeof request.lengthTicks !== "number") request.lengthTicks = BOT_ALLIANCE_TICKS
   }

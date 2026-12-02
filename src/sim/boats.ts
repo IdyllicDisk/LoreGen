@@ -1,0 +1,674 @@
+import { withSummary } from "./describe.js"
+import {
+  ASSEMBLE_TICKS,
+  BANDIT_STEAL_MAX,
+  LAND_TICKS,
+  MAX_FARMERS,
+  RIOT_HEALTH_LOSS_MAX,
+  RIOT_MORALE_BELOW,
+  RIOT_SOLDIER_KILL_CHANCE,
+  SOLDIER_DEATH_MORALE_LOSS,
+  STARVATION_MORALE_LOSS,
+  UNREST_MIN_PEOPLE,
+  banditChance,
+  battleOutcome,
+  developDurationTicks,
+  farmQuality,
+  farmYieldAmount,
+  foodUpkeep,
+  populationOf,
+  sailDuration,
+  seaPathLength,
+  unrestOn,
+} from "./formulas.js"
+import type { BattleCalc } from "./formulas.js"
+import { findRegion, nationById, pushLog, regionById } from "./map.js"
+import { addSoldiers, areAllied, assaultRegion, betrayAlly, pushOrder, record, reservedHeadcount, whole } from "./orders.js"
+import type { AcceptResult } from "./orders.js"
+import { clamp, hashRandom } from "./rng.js"
+import { RESOURCE_KINDS } from "./types.js"
+import type { Boat, GameOrder, Nation, OrderDraft, Outcome, Region, Resources, World } from "./types.js"
+
+// ---- looking boats up ---------------------------------------------------------------------------------------------
+
+export function boatName(boat: { id: number }): string {
+  return `Boat ${boat.id}`
+}
+
+export function boatById(world: World, id: number | undefined): Boat | undefined {
+  return id == null ? undefined : world.boats.find((boat) => boat.id === id)
+}
+
+/** A boat that has been finished and floats. Boats still being assembled exist, but cannot be given orders or be seen. */
+export function isAfloat(boat: Boat): boolean {
+  return boat.readyTick === undefined
+}
+
+export function afloatBoats(world: World): Boat[] {
+  return world.boats.filter(isAfloat)
+}
+
+/** Workers, soldiers and farmers standing aboard (not counting workers away fishing). */
+export function boatPeopleOf(boat: Pick<Boat, "workers" | "soldiers" | "farmers">): number {
+  return boat.workers + boat.soldiers + boat.farmers
+}
+
+/** Workers of a boat who are out fishing: still the boat's people, and still eating its food. */
+export function fishingWorkers(world: World, boatId: number): number {
+  let total = 0
+  for (const order of world.orders) if (order.status === "active" && order.type === "fish" && order.boatId === boatId) total += order.lockedWorkers
+  return total
+}
+
+/** The boat lying off a region's shores, if any. `except` leaves one boat out of the search. */
+export function boatAt(world: World, regionId: number, except?: number): Boat | undefined {
+  return world.boats.find((boat) => boat.regionId === regionId && boat.id !== except)
+}
+
+/** Whether a boat has an order under way, loading included. A boat takes one order at a time. */
+export function boatBusy(world: World, boatId: number): boolean {
+  return world.orders.some((order) => order.status === "active" && order.boatId === boatId)
+}
+
+export function boatConflictIntensity(world: World, boatId: number, kind: "riot" | "bandits"): number {
+  let best = 0
+  for (const conflict of world.conflicts) if (conflict.boatId === boatId && conflict.kind === kind) best = Math.max(best, conflict.intensity)
+  return best
+}
+
+function fail(message: string): { ok: false; message: string } {
+  return { ok: false, message }
+}
+
+/** "5 workers, 2 soldiers and 10 food". */
+function listOf(parts: [number, string][]): string {
+  const shown = parts.filter(([count]) => count > 0).map(([count, label]) => `${count} ${label}`)
+  if (shown.length <= 1) return shown.join("")
+  return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`
+}
+
+function ownBoat(world: World, nation: Nation, id: number | undefined): { ok: true; boat: Boat } | { ok: false; message: string } {
+  if (id == null) return fail("Say which boat, e.g. boat 3.")
+  const boat = boatById(world, id)
+  if (!boat) return fail(`There is no boat ${id}.`)
+  if (boat.nationId !== nation.id) return fail(`${boatName(boat)} is not yours.`)
+  if (!isAfloat(boat)) return fail(`${boatName(boat)} is still being assembled.`)
+  if (boatBusy(world, boat.id)) return fail(`${boatName(boat)} already has an order in progress.`)
+  return { ok: true, boat }
+}
+
+// ---- assemble ---------------------------------------------------------------------------------------------------
+
+/** A count the player left out is 0. Anything else must be a whole number, not negative. */
+function countOf(value: number | undefined, what: string): { ok: true; n: number } | { ok: false; message: string } {
+  if (value === undefined) return { ok: true, n: 0 }
+  const n = whole(value)
+  if (n == null || n < 0) return fail(`A boat takes a whole number of ${what}, not ${value}.`)
+  return { ok: true, n }
+}
+
+export function acceptAssemble(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const region = findRegion(world, draft.targetRegionId)
+  if (!region) return fail("Unknown region.")
+  if (region.ownerId !== nation.id) return fail(`${region.name} is not yours.`)
+  if (region.terrain !== "coast") return fail(`Boats are assembled on the coast. ${region.name} is ${region.terrain}.`)
+
+  const asked: { workers: number; soldiers: number; farmers: number } & Resources = { workers: 0, soldiers: 0, farmers: 0, food: 0, timber: 0, ore: 0, stone: 0 }
+  const sources: [keyof typeof asked, number | undefined][] = [
+    ["workers", draft.workers],
+    ["soldiers", draft.soldiers],
+    ["farmers", draft.farmers],
+    ["food", draft.cargo?.food],
+    ["timber", draft.cargo?.timber],
+    ["ore", draft.cargo?.ore],
+    ["stone", draft.cargo?.stone],
+  ]
+  for (const [key, value] of sources) {
+    const checked = countOf(value, key)
+    if (!checked.ok) return checked
+    asked[key] = checked.n
+  }
+  // A boat of yours already lying off this shore is loaded further instead of a second one being built.
+  const moored = boatAt(world, region.id)
+  if (moored) {
+    if (moored.nationId !== nation.id) return fail(`Another nation's boat lies off ${region.name}'s shores.`)
+    if (!isAfloat(moored)) return fail(`${boatName(moored)} is still being assembled.`)
+    if (boatBusy(world, moored.id)) return fail(`${boatName(moored)} already has an order in progress.`)
+    if (asked.workers + asked.soldiers + asked.farmers + asked.food + asked.timber + asked.ore + asked.stone < 1) return fail(`Say what to load onto ${boatName(moored)}.`)
+  }
+  // People already aboard count: a boat that has a crew can be sent more cargo alone.
+  const aboard = moored ? boatPeopleOf(moored) : 0
+  if (aboard + asked.workers + asked.soldiers + asked.farmers < 1) return fail("A boat needs at least 1 worker, soldier or farmer aboard.")
+  if (region.workers < asked.workers) return fail(`${region.name} has ${region.workers} idle workers, not ${asked.workers}.`)
+  if (region.soldiers < asked.soldiers) return fail(`${region.name} has ${region.soldiers} idle soldiers, not ${asked.soldiers}.`)
+  if (region.farmers < asked.farmers) return fail(`${region.name} has ${region.farmers} farmers, not ${asked.farmers}.`)
+  for (const kind of RESOURCE_KINDS) {
+    if (region.resources[kind] < asked[kind]) return fail(`${region.name} has ${region.resources[kind]} ${kind}, not ${asked[kind]}.`)
+  }
+
+  const taken = listOf([
+    [asked.workers, "workers"],
+    [asked.soldiers, "soldiers"],
+    [asked.farmers, "farmers"],
+    [asked.food, "food"],
+    [asked.timber, "timber"],
+    [asked.ore, "ore"],
+    [asked.stone, "stone"],
+  ])
+  region.workers -= asked.workers
+  region.soldiers -= asked.soldiers
+  region.farmers -= asked.farmers
+  for (const kind of RESOURCE_KINDS) region.resources[kind] -= asked[kind]
+  if (moored) {
+    // Loading: it all goes aboard now, and the boat is tied up at the quay for the same 2 ticks it takes to build one.
+    moored.workers += asked.workers
+    moored.farmers += asked.farmers
+    addSoldiers(moored, asked.soldiers, region)
+    for (const kind of RESOURCE_KINDS) moored.resources[kind] += asked[kind]
+    const loading = pushOrder(world, {
+      nationId: nation.id,
+      type: "assemble",
+      targetRegionId: region.id,
+      fromRegionId: region.id,
+      allyNationId: null,
+      focus: null,
+      unit: null,
+      lockedWorkers: 0,
+      lockedSoldiers: 0,
+      training: moored.training,
+      health: moored.health,
+      morale: moored.morale,
+      boatId: moored.id,
+      duration: ASSEMBLE_TICKS,
+    })
+    const note = `Order accepted. Load ${boatName(moored)} at ${region.name} (region ${region.id}) with ${taken}. Duration ${ASSEMBLE_TICKS} ticks. Finishes on tick ${loading.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+    pushLog(world, { tick: world.tick, audience: nation.id, text: note })
+    return { ok: true, order: loading, message: note }
+  }
+  const boat: Boat = {
+    id: world.nextBoatId++,
+    nationId: nation.id,
+    regionId: region.id,
+    workers: asked.workers,
+    soldiers: asked.soldiers,
+    farmers: asked.farmers,
+    resources: { food: asked.food, timber: asked.timber, ore: asked.ore, stone: asked.stone },
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    readyTick: world.tick + ASSEMBLE_TICKS,
+  }
+  world.boats.push(boat)
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "assemble",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: null,
+    unit: null,
+    lockedWorkers: 0,
+    lockedSoldiers: 0,
+    training: region.training,
+    health: region.health,
+    morale: region.morale,
+    boatId: boat.id,
+    duration: ASSEMBLE_TICKS,
+  })
+  const message = `Order accepted. Assemble ${boatName(boat)} at ${region.name} (region ${region.id}) with ${taken}. Duration ${ASSEMBLE_TICKS} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+export function resolveAssemble(world: World, order: GameOrder): Outcome {
+  const boat = boatById(world, order.boatId)
+  if (!boat) return finishBoatOrderLost(world, order)
+  const region = regionById(world, boat.regionId)
+  // A boat with no finishing tick was already afloat: this order only loaded more onto it.
+  const loaded = boat.readyTick === undefined
+  delete boat.readyTick
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "assemble",
+    success: true,
+    interrupted: false,
+    numbers: { boatId: boat.id, regionId: region.id, workers: boat.workers, soldiers: boat.soldiers, farmers: boat.farmers, loaded: loaded ? 1 : 0 },
+    names: { target: region.name },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+// ---- fish -------------------------------------------------------------------------------------------------------
+
+export function acceptFish(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const found = ownBoat(world, nation, draft.boatId)
+  if (!found.ok) return found
+  const boat = found.boat
+  const workers = whole(draft.workers)
+  if (workers == null || workers < 1) return fail("Fish requires at least 1 worker.")
+  if (boat.workers < workers) return fail(`${boatName(boat)} has ${boat.workers} idle workers, not ${workers}.`)
+  const region = regionById(world, boat.regionId)
+  // Fishing works like developing a farm, on the land the boat lies off.
+  const duration = developDurationTicks(workers, farmQuality(region.farmability, region.temperature))
+  boat.workers -= workers
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "fish",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: "farm",
+    unit: "workers",
+    lockedWorkers: workers,
+    lockedSoldiers: 0,
+    training: boat.training,
+    health: boat.health,
+    morale: boat.morale,
+    boatId: boat.id,
+    duration,
+  })
+  const message = `Order accepted. Fish from ${boatName(boat)} off ${region.name} (region ${region.id}) with ${workers} workers. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+export function resolveFish(world: World, order: GameOrder): Outcome {
+  const boat = boatById(world, order.boatId)
+  if (!boat || order.lockedWorkers <= 0) return finishBoatOrderLost(world, order)
+  const region = regionById(world, boat.regionId)
+  const nation = nationById(world, order.nationId)
+  const workers = order.lockedWorkers
+  const unrest = Math.max(boatConflictIntensity(world, boat.id, "riot"), boatConflictIntensity(world, boat.id, "bandits"))
+  const yieldAmount = farmYieldAmount(workers, region.farmability, region.temperature, unrestOn(unrest))
+  boat.resources.food += yieldAmount
+  if (nation) nation.wealth += yieldAmount
+  // The sea is not farmland: unlike a farm, fishing leaves the shore's farmability as it was.
+  boat.workers += workers
+  order.lockedWorkers = 0
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "fish",
+    success: true,
+    interrupted: false,
+    numbers: {
+      boatId: boat.id,
+      regionId: region.id,
+      workers,
+      yield: yieldAmount,
+      wealth: yieldAmount,
+      temperature: Math.round(region.temperature),
+      farmabilityPct: Math.round(region.farmability * 100),
+      unrest: unrestOn(unrest),
+    },
+    names: { target: region.name },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+// ---- sail -------------------------------------------------------------------------------------------------------
+
+export function acceptSail(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const found = ownBoat(world, nation, draft.boatId)
+  if (!found.ok) return found
+  const boat = found.boat
+  const dest = findRegion(world, draft.targetRegionId)
+  if (!dest) return fail("Unknown region.")
+  const from = regionById(world, boat.regionId)
+  if (dest.id === from.id) return fail(`${boatName(boat)} already lies off ${dest.name}.`)
+  const there = boatAt(world, dest.id, boat.id)
+  if (there) {
+    const owner = nationById(world, there.nationId)
+    if (there.nationId === nation.id) return fail(`${boatName(there)} of yours already lies off ${dest.name}.`)
+    if (owner && areAllied(nation, owner)) return fail(`${owner.name}, your ally, has a boat off ${dest.name}. Choose other waters.`)
+  }
+  const length = seaPathLength(world.regions, from.id, dest.id)
+  if (length == null) return fail(`There is no way by sea from ${from.name} to ${dest.name}.`)
+  const duration = sailDuration(length)
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "sail",
+    targetRegionId: dest.id,
+    fromRegionId: from.id,
+    allyNationId: null,
+    focus: null,
+    unit: null,
+    lockedWorkers: 0,
+    lockedSoldiers: 0,
+    training: boat.training,
+    health: boat.health,
+    morale: boat.morale,
+    boatId: boat.id,
+    duration,
+  })
+  const message = `Order accepted. Sail ${boatName(boat)} from ${from.name} (region ${from.id}) to the shores of ${dest.name} (region ${dest.id}). Path length ${Math.round(length)}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+/** Boats fight on the water off a shore: no terrain bonus, no fortification, but the weather there still counts against the attacker. */
+function fightBoats(attacker: Boat, defender: Boat, weather: Region["condition"]): BattleCalc {
+  const calc = battleOutcome({
+    attackers: attacker.soldiers,
+    attackerTraining: attacker.training,
+    attackerHealth: attacker.health,
+    attackerMorale: attacker.morale,
+    defenders: defender.soldiers,
+    defenderTraining: defender.training,
+    defenderHealth: defender.health,
+    defenderMorale: defender.morale,
+    terrain: "coast",
+    weather,
+    defense: 0,
+  })
+  defender.soldiers = Math.max(0, defender.soldiers - calc.defenderLosses)
+  attacker.soldiers = calc.survivors
+  return calc
+}
+
+export function resolveSail(world: World, order: GameOrder): Outcome {
+  const boat = boatById(world, order.boatId)
+  const dest = findRegion(world, order.targetRegionId)
+  if (!boat || !dest) return finishBoatOrderLost(world, order)
+  const from = regionById(world, boat.regionId)
+  const nation = nationById(world, order.nationId)
+  const there = boatAt(world, dest.id, boat.id)
+  let calc: BattleCalc | undefined
+  let blocked = false
+  if (there) {
+    const owner = nationById(world, there.nationId)
+    if (there.nationId === boat.nationId || (nation && owner && areAllied(nation, owner))) blocked = true
+    else calc = fightBoats(boat, there, dest.condition)
+  }
+  const arrived = !blocked && (calc === undefined || calc.success)
+  if (arrived) {
+    if (there && calc?.success) {
+      // The beaten boat goes down with everyone and everything aboard.
+      world.boats = world.boats.filter((item) => item.id !== there.id)
+      pushLog(world, {
+        tick: world.tick,
+        audience: there.nationId,
+        text: `${boatName(there)} was sunk off ${dest.name} (region ${dest.id}).`,
+        numbers: { boatId: there.id, regionId: dest.id },
+      })
+    }
+    boat.regionId = dest.id
+  }
+  order.status = blocked ? "interrupted" : "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "sail",
+    success: arrived,
+    interrupted: blocked,
+    numbers: {
+      boatId: boat.id,
+      fromRegionId: from.id,
+      regionId: dest.id,
+      fought: calc ? 1 : 0,
+      attackerLosses: calc?.attackerLosses ?? 0,
+      defenderLosses: calc?.defenderLosses ?? 0,
+      survivors: calc?.survivors ?? boat.soldiers,
+    },
+    names: { target: dest.name, from: from.name },
+  })
+  record(world, outcome, calc ? "public" : order.nationId)
+  return outcome
+}
+
+// ---- land -------------------------------------------------------------------------------------------------------
+
+/** Why a boat's people and goods cannot come ashore at one of the nation's own regions, or null if they can. */
+function noRoomAshore(world: World, region: Region, boat: Boat): string | null {
+  const people = boatPeopleOf(boat)
+  const room = region.popMax - (populationOf(region) + (reservedHeadcount(world).get(region.id) ?? 0))
+  if (people > room) {
+    return room > 0
+      ? `${region.name} has room for only ${room} more people (population max ${region.popMax}), and ${boatName(boat)} carries ${people}.`
+      : `${region.name} is full (population max ${region.popMax}).`
+  }
+  if (region.farmers + boat.farmers > MAX_FARMERS) return `${region.name} can hold at most ${MAX_FARMERS} farmers.`
+  return null
+}
+
+export function acceptLand(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const found = ownBoat(world, nation, draft.boatId)
+  if (!found.ok) return found
+  const boat = found.boat
+  const region = regionById(world, boat.regionId)
+  if (region.terrain !== "coast") return fail(`${boatName(boat)} is not on the shores of a coast region. ${region.name} is ${region.terrain}.`)
+  if (region.ownerId === nation.id) {
+    const crowded = noRoomAshore(world, region, boat)
+    if (crowded) return fail(crowded)
+  } else {
+    if (boat.soldiers < 1) return fail(`${region.name} is not yours, so landing there is an attack, and ${boatName(boat)} has no soldiers.`)
+    // Striking an ally ends the alliance and shakes the whole nation, exactly as an attack does.
+    const victim = region.ownerId ? nationById(world, region.ownerId) : undefined
+    if (victim && areAllied(nation, victim)) betrayAlly(world, nation, victim, region)
+  }
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "land",
+    targetRegionId: region.id,
+    fromRegionId: region.id,
+    allyNationId: null,
+    focus: null,
+    unit: null,
+    lockedWorkers: 0,
+    lockedSoldiers: 0,
+    training: boat.training,
+    health: boat.health,
+    morale: boat.morale,
+    boatId: boat.id,
+    duration: LAND_TICKS,
+  })
+  const hostile = region.ownerId !== nation.id
+  const message = `Order accepted. Land ${boatName(boat)} at ${region.name} (region ${region.id})${hostile ? ` as an attack with ${boat.soldiers} soldiers` : ""}. Duration ${LAND_TICKS} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
+export function resolveLand(world: World, order: GameOrder): Outcome {
+  const boat = boatById(world, order.boatId)
+  if (!boat) return finishBoatOrderLost(world, order)
+  const region = regionById(world, boat.regionId)
+  const base = { boatId: boat.id, regionId: region.id }
+  const stop = (reason: string): Outcome => {
+    order.status = "interrupted"
+    const outcome = withSummary({
+      orderId: order.id,
+      nationId: order.nationId,
+      type: "land",
+      success: false,
+      interrupted: true,
+      numbers: { ...base, workers: boat.workers, soldiers: boat.soldiers, farmers: boat.farmers, blocked: 1 },
+      names: { target: region.name, focus: reason },
+    })
+    record(world, outcome, order.nationId)
+    return outcome
+  }
+  if (region.terrain !== "coast") return stop("it is not a coast region")
+
+  if (region.ownerId === order.nationId) {
+    const crowded = noRoomAshore(world, region, boat)
+    if (crowded) return stop(crowded)
+    const landed = { workers: boat.workers, soldiers: boat.soldiers, farmers: boat.farmers }
+    region.workers += boat.workers
+    region.farmers += boat.farmers
+    addSoldiers(region, boat.soldiers, boat)
+    for (const kind of RESOURCE_KINDS) region.resources[kind] += boat.resources[kind]
+    world.boats = world.boats.filter((item) => item.id !== boat.id)
+    order.status = "resolved"
+    const outcome = withSummary({
+      orderId: order.id,
+      nationId: order.nationId,
+      type: "land",
+      success: true,
+      interrupted: false,
+      numbers: { ...base, ...landed, attack: 0 },
+      names: { target: region.name },
+    })
+    record(world, outcome, order.nationId)
+    return outcome
+  }
+
+  // Not the nation's land (it never was, or it was lost while the boat waited): coming ashore is an attack.
+  if (boat.soldiers < 1) return stop("it is not yours and no soldiers are aboard")
+  const attackers = boat.soldiers
+  const { calc, loot } = assaultRegion(
+    world,
+    { nationId: order.nationId, soldiers: attackers, training: boat.training, health: boat.health, morale: boat.morale },
+    region,
+  )
+  const landed = { workers: boat.workers, soldiers: calc.survivors, farmers: boat.farmers }
+  if (calc.success) {
+    // The garrison is already the survivors. Everyone else and everything aboard comes ashore behind them.
+    region.workers += boat.workers
+    region.farmers += boat.farmers
+    for (const kind of RESOURCE_KINDS) region.resources[kind] += boat.resources[kind]
+    world.boats = world.boats.filter((item) => item.id !== boat.id)
+  } else {
+    boat.soldiers = calc.survivors
+  }
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "land",
+    success: calc.success,
+    interrupted: false,
+    numbers: { ...base, ...landed, attack: 1, attackerLosses: calc.attackerLosses, defenderLosses: calc.defenderLosses, survivors: calc.survivors, loot },
+    names: { target: region.name },
+  })
+  record(world, outcome, "public")
+  return outcome
+}
+
+// ---- a boat that is gone -----------------------------------------------------------------------------------------
+
+/** An order for a boat that has been sunk or abandoned ends, and anything it was holding is lost with the boat. */
+export function finishBoatOrderLost(world: World, order: GameOrder): Outcome {
+  const lost = order.lockedWorkers + order.lockedSoldiers
+  order.lockedWorkers = 0
+  order.lockedSoldiers = 0
+  order.status = "interrupted"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: order.type,
+    success: false,
+    interrupted: true,
+    numbers: { boatId: order.boatId ?? -1, regionId: order.targetRegionId, lost, gone: 1 },
+    names: { target: findRegion(world, order.targetRegionId)?.name ?? "the shore" },
+  })
+  record(world, outcome, order.nationId)
+  return outcome
+}
+
+// ---- life aboard ------------------------------------------------------------------------------------------------
+
+/** Everyone aboard eats (the boat's people never multiply), and a boat with no food left loses morale. */
+export function feedBoats(world: World): void {
+  for (const boat of afloatBoats(world)) {
+    const people = boatPeopleOf(boat) + fishingWorkers(world, boat.id)
+    boat.resources.food -= Math.min(boat.resources.food, foodUpkeep(people))
+    if (boat.resources.food <= 0) boat.morale = Math.max(0, boat.morale - STARVATION_MORALE_LOSS)
+  }
+}
+
+function describePlace(world: World, boat: Boat): string {
+  const region = world.regions.find((item) => item.id === boat.regionId)
+  return `${boatName(boat)} (off ${region?.name ?? "the coast"}, region ${boat.regionId})`
+}
+
+/** Bandits and riots can start aboard a boat on the same terms as in a region. */
+export function spawnBoatThreats(world: World): void {
+  for (const boat of afloatBoats(world)) {
+    const hasBandits = world.conflicts.some((conflict) => conflict.kind === "bandits" && conflict.boatId === boat.id)
+    const hasRiot = world.conflicts.some((conflict) => conflict.kind === "riot" && conflict.boatId === boat.id)
+    const people = boat.workers + boat.farmers
+    if (!hasBandits && people >= UNREST_MIN_PEOPLE && hashRandom(world.seed, world.tick, `bandit:b${boat.id}`) < banditChance(boat.soldiers)) {
+      world.conflicts.push({ id: `c${world.nextId++}`, kind: "bandits", regionId: -1, boatId: boat.id, intensity: 28 })
+      pushLog(world, {
+        tick: world.tick,
+        audience: "public",
+        text: `Bandits appear aboard ${describePlace(world, boat)}. Intensity 28.`,
+        numbers: { boatId: boat.id, regionId: boat.regionId, intensity: 28 },
+      })
+    }
+    if (!hasRiot && people >= UNREST_MIN_PEOPLE && boat.morale < RIOT_MORALE_BELOW && hashRandom(world.seed, world.tick, `riot:b${boat.id}`) < 0.08) {
+      world.conflicts.push({ id: `c${world.nextId++}`, kind: "riot", regionId: -1, boatId: boat.id, intensity: 36 })
+      pushLog(world, {
+        tick: world.tick,
+        audience: "public",
+        text: `A riot starts aboard ${describePlace(world, boat)}. Morale ${boat.morale}. Intensity 36.`,
+        numbers: { boatId: boat.id, regionId: boat.regionId, morale: boat.morale, intensity: 36 },
+      })
+    }
+  }
+}
+
+/** One tick of a conflict aboard a boat, with the same rules as the matching conflict in a region. */
+export function pressureBoatConflict(world: World, conflict: { kind: "bandits" | "riot"; boatId?: number; intensity: number }): void {
+  const boat = boatById(world, conflict.boatId)
+  if (!boat || !isAfloat(boat)) {
+    conflict.intensity = 0
+    return
+  }
+  const place = describePlace(world, boat)
+  if (conflict.kind === "bandits") {
+    // Each tick bandits take 1 to 5 of one thing the boat holds.
+    const held = RESOURCE_KINDS.filter((kind) => boat.resources[kind] > 0)
+    if (held.length > 0) {
+      const kind = held[Math.min(held.length - 1, Math.floor(hashRandom(world.seed, world.tick, `bandit-res:b${boat.id}`) * held.length))]!
+      const wanted = 1 + Math.floor(hashRandom(world.seed, world.tick, `bandit-amt:b${boat.id}`) * BANDIT_STEAL_MAX)
+      const taken = Math.min(wanted, boat.resources[kind])
+      boat.resources[kind] -= taken
+      pushLog(world, { tick: world.tick, audience: boat.nationId, text: `Bandits aboard ${place} steal ${taken} ${kind}.`, numbers: { boatId: boat.id, taken } })
+    }
+    if (conflict.intensity >= 45 && hashRandom(world.seed, world.tick, `bandit-bite:b${boat.id}`) < 0.5 && boat.workers > 0) boat.workers -= 1
+    boat.morale = clamp(boat.morale - 2, 0, 100)
+    conflict.intensity += boat.soldiers >= 6 ? -8 : 3
+    return
+  }
+  const hurt = 1 + Math.floor(hashRandom(world.seed, world.tick, `riot-hp:b${boat.id}`) * RIOT_HEALTH_LOSS_MAX)
+  boat.health = clamp(boat.health - hurt, 0, 100)
+  if (boat.soldiers > 0 && hashRandom(world.seed, world.tick, `riot-kill:b${boat.id}`) < RIOT_SOLDIER_KILL_CHANCE) {
+    boat.soldiers -= 1
+    boat.morale = clamp(boat.morale - SOLDIER_DEATH_MORALE_LOSS, 0, 100)
+    pushLog(world, { tick: world.tick, audience: boat.nationId, text: `Rioters kill a soldier aboard ${place}.`, numbers: { boatId: boat.id, soldiers: boat.soldiers } })
+  }
+  conflict.intensity += boat.morale >= 50 ? -6 : 2
+}
+
+/** Calm mends morale and health aboard, on the rules of a region: bandits stop both, a riot stops only health, and no food stops morale. */
+export function recoverBoats(world: World): void {
+  for (const boat of afloatBoats(world)) {
+    const bandits = world.conflicts.some((conflict) => conflict.boatId === boat.id && conflict.kind === "bandits")
+    const riot = world.conflicts.some((conflict) => conflict.boatId === boat.id && conflict.kind === "riot")
+    if (!bandits && boat.morale < 70 && boat.resources.food > 0) boat.morale = Math.min(70, boat.morale + 1)
+    if (!bandits && !riot && boat.health < 80) boat.health = Math.min(80, boat.health + 1)
+  }
+}
+
+/** A boat with nobody left aboard (or away fishing for it) is abandoned and drifts off, taking its cargo. */
+export function reapBoats(world: World): void {
+  const drifting = afloatBoats(world).filter((boat) => boatPeopleOf(boat) + fishingWorkers(world, boat.id) <= 0)
+  if (drifting.length === 0) return
+  for (const boat of drifting) {
+    pushLog(world, {
+      tick: world.tick,
+      audience: boat.nationId,
+      text: `${describePlace(world, boat)} has no one left aboard and drifts away.`,
+      numbers: { boatId: boat.id, regionId: boat.regionId },
+    })
+  }
+  const gone = new Set(drifting.map((boat) => boat.id))
+  world.boats = world.boats.filter((boat) => !gone.has(boat.id))
+  world.conflicts = world.conflicts.filter((conflict) => conflict.boatId === undefined || !gone.has(conflict.boatId))
+}

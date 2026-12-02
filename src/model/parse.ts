@@ -14,6 +14,10 @@ export const COMMAND_HELP: readonly string[] = [
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "ally <nation> for <n> ticks",
+  "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; where your boat already lies, this loads it)",
+  "fish boat <n> with <n> workers",
+  "sail boat <n> to <region>",
+  "land boat <n>",
 ]
 
 const MAX_LENGTH = 200
@@ -31,6 +35,9 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
   const input = text.trim().replace(/\s+/g, " ")
   if (!input) return fail("Type a command.")
   if (input.length > MAX_LENGTH) return fail("That command is too long.")
+
+  const boatOrder = parseBoatCommand(input, world)
+  if (boatOrder) return boatOrder
 
   let m = /^develop (farm|timber|ore|stone)(?: (?:at|in))? (.+?) with (\d{1,6})(?: workers?)?$/i.exec(input)
   if (m) {
@@ -142,6 +149,52 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     return fail("Say how much material and how many workers, e.g. train <region> with 20 ore and 5 workers.")
   }
   return fail(`I did not understand that. Try: ${COMMAND_HELP.join(" | ")}`)
+}
+
+/** The four boat orders. Returns null when the text is not one of them. */
+function parseBoatCommand(input: string, world: World): ParseResult | null {
+  let m = /^assemble (?:a )?boat(?: (?:at|in|on))? (.+?)(?: with (.+))?$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[1]!)
+    if (!region.ok) return region
+    const draft: OrderDraft = { type: "assemble", targetRegionId: region.id }
+    const cargo: NonNullable<OrderDraft["cargo"]> = {}
+    const seen = new Set<string>()
+    const rest = (m[2] ?? "").trim()
+    if (rest) {
+      for (const part of rest.split(/\s*(?:,|\band\b)\s*/i).filter(Boolean)) {
+        const item = /^(\d{1,6}) (workers?|soldiers?|farmers?|food|timber|ore|stone)$/i.exec(part.trim())
+        if (!item) return fail(`I did not understand "${part.trim()}". Name counts of workers, soldiers, farmers, food, timber, ore or stone, e.g. 5 workers, 2 soldiers and 10 food.`)
+        const word = item[2]!.toLowerCase()
+        const key = word.startsWith("worker") ? "workers" : word.startsWith("soldier") ? "soldiers" : word.startsWith("farmer") ? "farmers" : word
+        if (seen.has(key)) return fail(`You named ${key} twice.`)
+        seen.add(key)
+        const n = Number(item[1])
+        if (key === "workers" || key === "soldiers" || key === "farmers") draft[key] = n
+        else cargo[key as "food" | "timber" | "ore" | "stone"] = n
+      }
+    }
+    draft.cargo = cargo
+    return { ok: true, draft }
+  }
+  if (/^assemble\b/i.test(input)) return fail("Say where, e.g. assemble boat at <coast region> with 5 workers, 2 soldiers and 10 food.")
+
+  m = /^fish(?: with)? boat (\d{1,6}) with (\d{1,6})(?: workers?)?$/i.exec(input)
+  if (m) return { ok: true, draft: { type: "fish", targetRegionId: -1, boatId: Number(m[1]), workers: Number(m[2]) } }
+  if (/^fish\b/i.test(input)) return fail("Say which boat and how many workers, e.g. fish boat 3 with 5 workers.")
+
+  m = /^sail boat (\d{1,6}) (?:to|towards?) (.+)$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[2]!)
+    if (!region.ok) return region
+    return { ok: true, draft: { type: "sail", targetRegionId: region.id, boatId: Number(m[1]) } }
+  }
+  if (/^sail\b/i.test(input)) return fail("Say which boat and where, e.g. sail boat 3 to <region>.")
+
+  m = /^land boat (\d{1,6})$/i.exec(input)
+  if (m) return { ok: true, draft: { type: "land", targetRegionId: -1, boatId: Number(m[1]) } }
+  if (/^land\b/i.test(input)) return fail("Say which boat, e.g. land boat 3.")
+  return null
 }
 
 function fail(message: string): { ok: false; message: string } {

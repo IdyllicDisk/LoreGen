@@ -73,6 +73,30 @@ export const ORDER_TIPS: Record<string, Tip> = {
     pros: "Fills any gap at once, with no workers or good terrain needed.",
     cons: "Dear: Develop earns only 1 to 3 wealth per unit. Bought people still need room in the region.",
   },
+  assemble: {
+    title: "Assemble boat",
+    text: "Only on a coast region you own. Put workers, soldiers, farmers, food, timber, ore and stone from the region aboard a new boat, which floats off its shores after 2 ticks. Anything you leave out is 0, but a boat needs at least 1 worker, soldier or farmer aboard. Only one boat can lie off a shore: where one of yours already lies and is idle, the same order loads more onto it (for 2 ticks), and then it needs no new people.",
+    pros: "The only way across the sea: carry a whole expedition, with its supplies, to any other shore, and top it up from the quay.",
+    cons: "The people and goods leave the region until the boat lands, the order holds a slot for 2 ticks, and everything aboard is lost if the boat is sunk.",
+  },
+  fish: {
+    title: "Fish",
+    text: "Send idle workers aboard a boat to fish off the shore it lies at. It takes as long and yields as much as a farm Develop on that region's land, but the catch comes aboard the boat as food, and earns the same in wealth. Workers return to the boat when it ends.",
+    pros: "Feeds the crew at sea, earns wealth, and unlike farming it never wears the shore's farmability.",
+    cons: "It needs a boat, which costs an action and people who can no longer enlist, settle or expand. The boat takes one order at a time.",
+  },
+  sail: {
+    title: "Sail",
+    text: "Move a boat to the shores of any other region. It takes 1 tick for every 100 of path length between the two regions along the borders, and at least 2. If an enemy boat lies there, every soldier aboard attacks it.",
+    pros: "Reaches regions your land does not, and a win sinks the other boat.",
+    cons: "A failed attack fails the voyage and the boat stays where it was. It will not sail to a shore where your own or an ally's boat lies. Hunger and unrest still follow the boat.",
+  },
+  land: {
+    title: "Land",
+    text: "Bring everyone and everything aboard ashore at the coast region the boat lies off, after 2 ticks. At a region of yours they join it, if there is room. At anyone else's, every soldier aboard attacks first, and a win takes the region.",
+    pros: "Delivers an army or settlers across the sea, and the boat's cargo with them.",
+    cons: "A failed landing leaves the boat afloat with its survivors. It is refused if the shore is not a coast region, or an enemy shore has no soldiers aboard.",
+  },
   ally: {
     title: "Ally",
     text: "Propose an alliance to another nation for 1 to 1000 ticks. They have 12 ticks to answer.",
@@ -135,6 +159,10 @@ export const REGION_TIPS: Record<string, Tip> = {
   morale: {
     title: "Morale",
     text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, 2 a tick while bandits are about, 2 when wildlife strikes or a rioter kills a soldier, and 10 when you attack an ally. It recovers slowly, up to 70, while the region is fed and free of bandits. Below 28 a riot can start.",
+  },
+  boat: {
+    title: "Boat",
+    text: "A boat floats off the shores of a region and carries workers, soldiers, farmers and goods. Its people eat 1 food per 20 each tick, and it suffers hunger, bandits and riots like a region, but nobody is born aboard. Click it to give it orders: Fish, Sail or Land. A boat with nobody left aboard drifts away. You can see what is aboard another nation's boat when it lies off a region next to one of your boats.",
   },
   food: {
     title: "Food",
@@ -258,4 +286,46 @@ export function regionHover(region: HoverRegion, sheet?: HoverSheet): { title: s
     lines.push("Figures show only for your regions and the ones that border them.")
   }
   return { title: `${region.name} (region ${region.id})`, lines }
+}
+
+export interface HoverBoat {
+  id: number
+  name: string
+  regionName: string
+  ownerName: string
+}
+
+export interface HoverBoatSheet {
+  workers: number
+  soldiers: number
+  farmers: number
+  fishing: number
+  food: number
+  timber: number
+  ore: number
+  stone: number
+  training: number
+  health: number
+  morale: number
+  order: string | null
+  assembling: boolean
+  unrest: string | null
+}
+
+/** A short version of the boat card, for hovering over a boat on the map. Only the owner's own boats show what is aboard. */
+export function boatHover(boat: HoverBoat, sheet?: HoverBoatSheet, own = true): { title: string; lines: string[] } {
+  const lines = [`Off ${boat.regionName} · ${boat.ownerName}`]
+  if (sheet) {
+    lines.push(
+      `Workers ${sheet.workers}${sheet.fishing ? ` (+${sheet.fishing} fishing)` : ""} · soldiers ${sheet.soldiers} · farmers ${sheet.farmers}`,
+      `Training ${sheet.training} · health ${sheet.health} · morale ${sheet.morale}`,
+      `Food ${sheet.food} · timber ${sheet.timber} · ore ${sheet.ore} · stone ${sheet.stone}`,
+    )
+    // What another nation's boat is doing is not shown, only what is aboard.
+    if (own) lines.push(sheet.assembling ? "Being assembled" : sheet.order ? `Busy: ${sheet.order}` : "Idle")
+    if (own && sheet.unrest) lines.push(`Trouble aboard: ${sheet.unrest}`)
+  } else {
+    lines.push("What is aboard shows only for your own boats and boats beside them.")
+  }
+  return { title: boat.name, lines }
 }

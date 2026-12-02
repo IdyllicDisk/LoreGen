@@ -171,6 +171,52 @@ export function movementCost(
   return dist.get(toId) ?? null
 }
 
+/** Assembling a boat takes this many ticks before it floats. */
+export const ASSEMBLE_TICKS = 2
+/** Putting a boat's people and goods ashore takes this many ticks. */
+export const LAND_TICKS = 2
+/** A boat covers this much path length (the map's own distance units) in a tick. A standard step of PATH_LENGTH_UNIT takes 2. */
+export const SAIL_LENGTH_PER_TICK = 100
+/** The fewest ticks any voyage takes. */
+export const SAIL_MIN_TICKS = 2
+
+/**
+ * How far it is by the map's paths from one region to another, whoever owns the land between: the shortest total of path
+ * lengths (see pathLength) through neighbouring regions. Null when there is no route.
+ */
+export function seaPathLength(regions: Region[], fromId: number, toId: number): number | null {
+  if (fromId === toId) return 0
+  const byId = new Map(regions.map((region) => [region.id, region]))
+  if (!byId.has(fromId) || !byId.has(toId)) return null
+  const dist = new Map<number, number>([[fromId, 0]])
+  const done = new Set<number>()
+  for (;;) {
+    let best: number | null = null
+    let bestD = Infinity
+    for (const [id, d] of dist) {
+      if (!done.has(id) && d < bestD) {
+        best = id
+        bestD = d
+      }
+    }
+    if (best === null) return null
+    if (best === toId) return bestD
+    done.add(best)
+    const node = byId.get(best)!
+    for (const next of node.neighbors) {
+      const other = byId.get(next)
+      if (!other) continue
+      const nd = bestD + pathLength(node, other)
+      if (nd < (dist.get(next) ?? Infinity)) dist.set(next, nd)
+    }
+  }
+}
+
+/** Ticks a voyage over `length` of path takes. */
+export function sailDuration(length: number): number {
+  return Math.max(SAIL_MIN_TICKS, Math.ceil(Math.max(0, length) / SAIL_LENGTH_PER_TICK))
+}
+
 /** Unscaled strength. Terrain and weather are applied in battleOutcome. */
 export function powerMilli(count: number, training: number, health: number, morale: number): number {
   if (count <= 0) return 0

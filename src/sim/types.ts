@@ -2,7 +2,7 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade"
+export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade" | "assemble" | "fish" | "sail" | "land"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 
@@ -107,6 +107,8 @@ export interface GameOrder {
   training: number
   health: number
   morale: number
+  /** The boat an assemble, fish, sail or land order concerns. */
+  boatId?: number
   startedTick: number
   duration: number
   resolvesAtTick: number
@@ -117,8 +119,32 @@ export interface GameOrder {
 export interface Conflict {
   id: string
   kind: ConflictKind
+  /** The region the conflict is in, or -1 when it is aboard a boat (see boatId). */
   regionId: number
+  /** Set when the conflict is aboard a boat. */
+  boatId?: number
   intensity: number
+}
+
+/**
+ * A boat floating off the shores of a region. It carries people and goods of its own, eats its own food and can be
+ * troubled by bandits and riots, but its people never multiply. Only one boat can lie off a shore at a time.
+ */
+export interface Boat {
+  /** Shown as "Boat 3". */
+  id: number
+  nationId: string
+  /** The region whose shores the boat lies off. Any region has shores; only a coast region can be landed on. */
+  regionId: number
+  workers: number
+  soldiers: number
+  farmers: number
+  resources: Resources
+  training: number
+  health: number
+  morale: number
+  /** The tick at which a boat still being assembled is finished. Absent once it is afloat. */
+  readyTick?: number
 }
 
 export interface LogEntry {
@@ -154,6 +180,10 @@ export interface World {
   nations: Nation[]
   orders: GameOrder[]
   conflicts: Conflict[]
+  /** Boats afloat or being assembled. Absent in older saves, which normalizeWorld fills in. */
+  boats: Boat[]
+  /** The number the next boat gets. */
+  nextBoatId: number
   log: LogEntry[]
   /** Set once the game has ended. Absent while it is still being played. */
   gameOver?: GameOver
@@ -176,6 +206,12 @@ export interface OrderDraft {
   ticks?: number
   /** Wealth a trade spends. Must be a multiple of 10: every 10 wealth buys 1 unit of `unit`. */
   wealth?: number
+  /** The boat a fish, sail or land order is for. */
+  boatId?: number
+  /** Farmers an assemble order puts aboard. */
+  farmers?: number
+  /** Food, timber, ore and stone an assemble order puts aboard. Anything left out is 0. */
+  cargo?: Partial<Record<"food" | "timber" | "ore" | "stone", number>>
 }
 
 export const SLOT_CAP = 6

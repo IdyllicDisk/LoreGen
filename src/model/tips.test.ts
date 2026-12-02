@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "../client/tips.js"
+import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, orderTipKey, regionHover } from "../client/tips.js"
 import {
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_MAX_TICKS,
@@ -32,6 +32,10 @@ import {
   BASE_SKILL,
   SKILL_REGIONS,
   STARVATION_MORALE_LOSS,
+  ASSEMBLE_TICKS,
+  LAND_TICKS,
+  SAIL_LENGTH_PER_TICK,
+  SAIL_MIN_TICKS,
   TRADE_TICKS,
   TRADE_WEALTH_PER_UNIT,
   TRAINING_CAP,
@@ -51,6 +55,34 @@ test("every command has hover text with what it does, a pro and a con", () => {
     assert.ok(tip.pros && tip.pros.length > 10, `${key} gives an upside`)
     assert.ok(tip.cons && tip.cons.length > 10, `${key} gives a downside`)
   }
+})
+
+test("the boat tips quote the simulation's own numbers", () => {
+  assert.ok(ORDER_TIPS.assemble!.text.includes(`after ${ASSEMBLE_TICKS} ticks`))
+  assert.ok(ORDER_TIPS.land!.text.includes(`after ${LAND_TICKS} ticks`))
+  assert.ok(ORDER_TIPS.sail!.text.includes(`1 tick for every ${SAIL_LENGTH_PER_TICK} of path length`))
+  assert.ok(ORDER_TIPS.sail!.text.includes(`at least ${SAIL_MIN_TICKS}`))
+  assert.equal(orderTipKey("assemble boat at Redridge with 5 workers"), "assemble")
+  assert.equal(orderTipKey("sail boat 2 to Redridge"), "sail")
+  assert.equal(orderTipKey("fish with Boat 2 off Redridge with 4 workers"), "fish")
+  assert.equal(orderTipKey("land Boat 2 at Redridge"), "land")
+  const hover = boatHover({ id: 2, name: "Boat 2", regionName: "Redridge", ownerName: "Rivals" })
+  assert.equal(hover.title, "Boat 2")
+  assert.ok(hover.lines.join(" ").includes("only for your own boats and boats beside them"))
+  const own = boatHover(
+    { id: 2, name: "Boat 2", regionName: "Redridge", ownerName: "Mine" },
+    { workers: 5, soldiers: 2, farmers: 1, fishing: 3, food: 40, timber: 0, ore: 0, stone: 0, training: 10, health: 50, morale: 60, order: "sail Boat 2 to Fenmoor", assembling: false, unrest: null },
+  )
+  assert.ok(own.lines.join("\n").includes("(+3 fishing)"))
+  assert.ok(own.lines.join("\n").includes("Busy: sail Boat 2 to Fenmoor"))
+  const beside = boatHover(
+    { id: 3, name: "Boat 3", regionName: "Fenmoor", ownerName: "Rivals" },
+    { workers: 5, soldiers: 2, farmers: 1, fishing: 0, food: 40, timber: 0, ore: 0, stone: 0, training: 10, health: 50, morale: 60, order: null, assembling: false, unrest: null },
+    false,
+  )
+  assert.ok(beside.lines.join("\n").includes("Workers 5"), "a boat beside yours shows what is aboard")
+  assert.ok(!beside.lines.join("\n").includes("Idle"), "but not what it is doing")
+  assert.ok(ORDER_TIPS.fish!.text.includes("never wears") || ORDER_TIPS.fish!.pros!.includes("never wears"))
 })
 
 test("an order is found from a command, from the order list's wording, and never from a stray word", () => {

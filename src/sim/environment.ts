@@ -14,6 +14,7 @@ import {
   banditChance,
   wornFarmability,
 } from "./formulas.js"
+import { pressureBoatConflict, recoverBoats, spawnBoatThreats } from "./boats.js"
 import { committedPeople, injureCommitted } from "./orders.js"
 import { pushLog } from "./map.js"
 import { clamp, hashRandom } from "./rng.js"
@@ -36,10 +37,12 @@ export function applyEnvironment(world: World): void {
     maybeWildlife(world, region)
   }
   for (const conflict of world.conflicts) {
-    if (conflict.kind === "bandits") pressureBandits(world, conflict.regionId, conflict)
-    if (conflict.kind === "riot") pressureRiot(world, conflict.regionId, conflict)
+    if (conflict.boatId !== undefined) pressureBoatConflict(world, conflict)
+    else if (conflict.kind === "bandits") pressureBandits(world, conflict.regionId, conflict)
+    else if (conflict.kind === "riot") pressureRiot(world, conflict.regionId, conflict)
   }
   for (const region of world.regions) maybeSpawnThreats(world, region)
+  spawnBoatThreats(world)
   world.conflicts = world.conflicts.filter((conflict) => conflict.intensity > 0)
 }
 
@@ -208,4 +211,5 @@ export function recoverQuietRegions(world: World): void {
     if (!bandits && region.morale < 70 && region.resources.food > 0) region.morale = Math.min(70, region.morale + 1)
     if (!bandits && !has("riot") && region.health < 80) region.health = Math.min(80, region.health + 1)
   }
+  recoverBoats(world)
 }

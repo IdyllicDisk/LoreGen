@@ -1309,3 +1309,51 @@ test("on real timers the vote closes by itself, and a finished game is replaced 
     await t.cleanup()
   }
 })
+
+test("boats work over the wire: assembled by command, seen by everyone, detailed only for their owner, and ordered by draft", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const a = await join(server, "Alpha Realm")
+    const b = await join(server, "Beta Realm")
+    const stateA = await a.client.next("state", (m) => m.info !== null)
+    const home = stateA.info.ownRegions[0] as { id: number; name: string }
+    server.world.regions.find((region) => region.id === home.id)!.terrain = "coast"
+
+    a.client.send({ type: "command", text: `assemble boat at ${home.name} with 6 workers, 3 soldiers and 20 food` })
+    const made = await a.client.next("result")
+    assert.equal(made.ok, true, made.message)
+    for (let i = 0; i < 2; i++) await server.tickNow()
+
+    const seenByB = await b.client.next("state", (m) => m.info !== null && m.map.boats.length === 1)
+    assert.deepEqual(Object.keys(seenByB.map.boats[0]).sort(), ["color", "id", "name", "ownerId", "ownerName", "regionId"], "others see only whose it is and where")
+    assert.equal(seenByB.map.boats[0].regionId, home.id)
+    assert.deepEqual(seenByB.info.ownBoats, [], "Beta has no boats of its own")
+    assert.ok(!JSON.stringify(seenByB).includes('"farmers":0,"fishing"'), "nothing of Alpha's boat sheet reaches Beta")
+
+    const seenByA = await a.client.next("state", (m) => m.info !== null && m.map.boats.length === 1 && m.info.ownBoats.length === 1)
+    const sheet = seenByA.info.ownBoats[0]
+    assert.deepEqual([sheet.workers, sheet.soldiers, sheet.food], [6, 3, 20])
+    assert.equal(sheet.assembling, false)
+
+    a.client.send({ type: "order", draft: { type: "fish", boatId: sheet.id, workers: 4 } })
+    const fishing = await a.client.next("result")
+    assert.equal(fishing.ok, true, fishing.message)
+    const busy = await a.client.next("state", (m) => m.info?.ownBoats[0]?.fishing === 4)
+    assert.equal(busy.info.ownBoats[0].busy, true)
+    assert.match(busy.info.status.orders[0].text, /fish with Boat \d+/)
+
+    b.client.send({ type: "order", draft: { type: "land", boatId: sheet.id } })
+    const stolen = await b.client.next("result")
+    assert.equal(stolen.ok, false)
+    assert.match(stolen.message, /not yours/)
+
+    a.client.send({ type: "order", draft: { type: "assemble", targetRegionId: home.id, farmers: 1, cargo: { stone: -3, food: "lots" } } })
+    const bad = await a.client.next("result")
+    assert.equal(bad.ok, false, "a negative or non-numeric cargo never gets through")
+    await a.client.close()
+    await b.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

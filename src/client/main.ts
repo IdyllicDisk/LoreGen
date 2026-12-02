@@ -1,6 +1,6 @@
 import { TERRAIN_FILL, landPatches } from "./landmass.js"
 import type { LandPatch } from "./landmass.js"
-import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, orderTipKey, regionHover } from "./tips.js"
+import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, orderTipKey, regionHover } from "./tips.js"
 import type { Tip } from "./tips.js"
 
 // Browser client. Self-contained on purpose: it shares no imports with the server, so it compiles on its own.
@@ -17,9 +17,40 @@ interface RegionPublic {
   neighbors: number[]
   marks: { village: boolean; castle: boolean; farmhouse: boolean; fortified: boolean }
 }
+interface BoatPublic {
+  id: number
+  name: string
+  regionId: number
+  ownerId: string
+  ownerName: string
+  color: string
+}
+interface BoatSheet {
+  id: number
+  name: string
+  regionId: number
+  regionName: string
+  workers: number
+  soldiers: number
+  farmers: number
+  fishing: number
+  food: number
+  timber: number
+  ore: number
+  stone: number
+  training: number
+  health: number
+  morale: number
+  order: string | null
+  busy: boolean
+  assembling: boolean
+  ownerName: string
+  unrest: "riot" | "bandits" | null
+}
 interface MapView {
   regions: RegionPublic[]
   nations: { id: string; name: string; color: string; isBot: boolean }[]
+  boats: BoatPublic[]
 }
 interface StatusView {
   nationId: string
@@ -73,7 +104,9 @@ interface InfoReport {
   status: StatusView
   ownRegions: RegionSheet[]
   borderRegions: RegionSheet[]
-  conflicts: { kind: string; regionId: number; regionName: string; intensity: number }[]
+  conflicts: { kind: string; regionId: number; regionName: string; intensity: number; boatId?: number }[]
+  ownBoats: BoatSheet[]
+  borderBoats: BoatSheet[]
 }
 interface LogEntry {
   id: number
@@ -140,10 +173,12 @@ const SVG_NS = "http://www.w3.org/2000/svg"
 const NODE_W = 104
 const NODE_H = 60
 /** Sprite sizes on the map, in map units. */
-const SPRITE = { village: { w: 120, h: 27 }, farmhouse: { w: 68, h: 37 }, castle: { w: 48, h: 57 } }
+const SPRITE = { village: { w: 120, h: 27 }, farmhouse: { w: 68, h: 37 }, castle: { w: 48, h: 57 }, boat: { w: 37, h: 45 } }
+/** Gap between a region's box and the boat lying off it. */
+const BOAT_GAP = 8
 /** Gap between a region's coloured box and the black border of a fortified region. */
 const FORT_GAP = 5
-const MAP_PAD = 70
+const MAP_PAD = 100
 const TOKEN_KEY = "loregen.token"
 const CHAT_READ_KEY = "loregen.chatRead"
 const CHAT_CLIENT_KEPT = 600
@@ -159,6 +194,10 @@ const HELP = [
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "ally <nation> for <n> ticks",
+  "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; a boat needs at least one worker, soldier or farmer; where one of yours already lies it is loaded further)",
+  "fish boat <n> with <n> workers",
+  "sail boat <n> to <region>  (an enemy boat there is attacked)",
+  "land boat <n>  (at a region that is not yours this is an attack)",
 ]
 
 function $<T extends HTMLElement>(id: string): T {
@@ -182,7 +221,7 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
-function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode", key: string | number): Record<string, string> {
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat", key: string | number): Record<string, string> {
   return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
@@ -225,6 +264,7 @@ let retryMs = 1000
 let state: StateMsg | null = null
 let inviteRequired = false
 let selectedId: number | null = null
+let selectedBoatId: number | null = null
 /** Before founding a nation: the region picked as homeland (the first unclaimed region clicked). */
 let homelandId: number | null = null
 let clockOffset = 0
@@ -408,6 +448,7 @@ function handle(message: ServerMsg): void {
       state = message
       clockOffset = message.serverTime - Date.now()
       if (selectedId !== null && !message.map.regions.some((region) => region.id === selectedId)) selectedId = null
+      if (selectedBoatId !== null && !message.map.boats.some((boat) => boat.id === selectedBoatId)) selectedBoatId = null
       if (homelandId !== null && !message.info) {
         const chosen = message.map.regions.find((region) => region.id === homelandId)
         if (!chosen || chosen.ownerId !== null) {
@@ -650,6 +691,7 @@ function renderMap(current: StateMsg): void {
     )
     const choose = (): void => {
       selectedId = region.id
+      selectedBoatId = null
       pickHomeland(current, region)
       render()
     }
@@ -658,6 +700,43 @@ function renderMap(current: StateMsg): void {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault()
         choose()
+      }
+    })
+    els.map.append(group)
+  }
+
+  // Boats lie in the ocean beside the region they are off, on the side away from its neighbours, drawn over the regions.
+  for (const boat of current.map.boats) {
+    const region = byId.get(boat.regionId)
+    if (!region) continue
+    const spot = boatSpot(region, byId)
+    const halo = s("ellipse", { class: "boat-halo", cx: spot.x, cy: spot.y + SPRITE.boat.h / 2 - 4, rx: SPRITE.boat.w / 2 + 6, ry: 8, fill: boat.color })
+    const picture = s("image", { class: "boat-sprite", href: "img/boat.png", x: spot.x - SPRITE.boat.w / 2, y: spot.y - SPRITE.boat.h / 2, width: SPRITE.boat.w, height: SPRITE.boat.h })
+    const group = s(
+      "g",
+      {
+        class: boat.id === selectedBoatId ? "boat sel" : "boat",
+        tabindex: 0,
+        role: "button",
+        "aria-label": `${boat.name}, ${boat.ownerName}, off ${region.name}`,
+        ...tipAttrs("boat", boat.id),
+      },
+      halo,
+      picture,
+    )
+    const chooseBoat = (): void => {
+      selectedBoatId = boat.id
+      selectedId = boat.regionId
+      render()
+    }
+    group.addEventListener("click", (event) => {
+      event.stopPropagation()
+      chooseBoat()
+    })
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault()
+        chooseBoat()
       }
     })
     els.map.append(group)
@@ -673,6 +752,69 @@ function renderMap(current: StateMsg): void {
   }
 }
 
+interface Box {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+}
+
+function overlaps(a: Box, b: Box): boolean {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1
+}
+
+/** The map area a region's box and the sprites it shows cover. */
+function regionBoxes(region: RegionPublic): Box[] {
+  const left = region.x - NODE_W / 2
+  const right = region.x + NODE_W / 2
+  const top = region.y - NODE_H / 2
+  const bottom = region.y + NODE_H / 2
+  const boxes: Box[] = [{ x1: left - FORT_GAP, y1: top - FORT_GAP, x2: right + FORT_GAP, y2: bottom + FORT_GAP }]
+  if (region.marks.village) boxes.push({ x1: region.x - SPRITE.village.w / 2, y1: top - SPRITE.village.h - 2, x2: region.x + SPRITE.village.w / 2, y2: top - 2 })
+  if (region.marks.farmhouse) boxes.push({ x1: left - SPRITE.farmhouse.w - 4, y1: bottom - SPRITE.farmhouse.h, x2: left - 4, y2: bottom })
+  if (region.marks.castle) boxes.push({ x1: right + 4, y1: bottom - SPRITE.castle.h, x2: right + 4 + SPRITE.castle.w, y2: bottom })
+  return boxes
+}
+
+/**
+ * The centre of the boat lying off a region. The ocean is on the side away from the region's neighbours, so the boat goes out
+ * from the region's box in the direction that points furthest that way without landing on a sprite or another region's box.
+ */
+function boatSpot(region: RegionPublic, byId: Map<number, RegionPublic>): { x: number; y: number } {
+  const around = region.neighbors.map((id) => byId.get(id)).filter((item): item is RegionPublic => item !== undefined)
+  let awayX = 0
+  let awayY = 1
+  if (around.length > 0) {
+    const mx = around.reduce((sum, item) => sum + item.x, 0) / around.length
+    const my = around.reduce((sum, item) => sum + item.y, 0) / around.length
+    const length = Math.hypot(region.x - mx, region.y - my)
+    if (length > 1e-6) {
+      awayX = (region.x - mx) / length
+      awayY = (region.y - my) / length
+    }
+  }
+  const own = regionBoxes(region)
+  const others: Box[] = []
+  for (const other of byId.values()) if (other.id !== region.id && Math.hypot(other.x - region.x, other.y - region.y) < 400) others.push(...regionBoxes(other))
+  let best: { x: number; y: number; score: number } | null = null
+  for (let step = 0; step < 16; step++) {
+    const angle = (step * Math.PI) / 8
+    const dx = Math.cos(angle)
+    const dy = Math.sin(angle)
+    const reachX = Math.abs(dx) > 1e-6 ? NODE_W / 2 / Math.abs(dx) : Infinity
+    const reachY = Math.abs(dy) > 1e-6 ? NODE_H / 2 / Math.abs(dy) : Infinity
+    const out = Math.min(reachX, reachY) + BOAT_GAP + Math.max(SPRITE.boat.w, SPRITE.boat.h) / 2
+    const x = region.x + dx * out
+    const y = region.y + dy * out
+    const boat: Box = { x1: x - SPRITE.boat.w / 2 - 3, y1: y - SPRITE.boat.h / 2 - 3, x2: x + SPRITE.boat.w / 2 + 3, y2: y + SPRITE.boat.h / 2 + 3 }
+    const blocked = [...own.slice(1), ...others].some((box) => overlaps(boat, box))
+    // A blocked direction still counts, but far behind any free one.
+    const score = dx * awayX + dy * awayY - (blocked ? 10 : 0)
+    if (!best || score > best.score) best = { x, y, score }
+  }
+  return best ? { x: best.x, y: best.y } : { x: region.x, y: region.y + NODE_H }
+}
+
 /** Before a nation is founded, the first unclaimed region the player clicks becomes their homeland. */
 function pickHomeland(current: StateMsg, region: RegionPublic): void {
   if (current.info || current.homelandsOpen <= 0 || homelandId !== null) return
@@ -684,8 +826,63 @@ function pickHomeland(current: StateMsg, region: RegionPublic): void {
   els.claimMsg.textContent = ""
 }
 
+/** The card for a selected boat: what anyone can see, and for its owner what is aboard and the boat's orders. */
+function renderSelectedBoat(current: StateMsg, boat: BoatPublic): void {
+  const own = current.info?.ownBoats.find((item) => item.id === boat.id)
+  const sheet = own ?? current.info?.borderBoats.find((item) => item.id === boat.id)
+  const region = current.map.regions.find((item) => item.id === boat.regionId)
+  const word = (key: string, label: string): HTMLElement => h("span", { class: "term", ...tipAttrs("region-var", key) }, label)
+  els.selected.append(h("h2", { class: "tip-anchor", ...tipAttrs("region-var", "boat") }, boat.name))
+  const facts: (Node | string)[][] = [
+    ["Off ", region ? `${region.name} (region ${region.id})` : `region ${boat.regionId}`],
+    [word("owner", "Owner"), `: ${boat.ownerName}`],
+  ]
+  if (sheet) {
+    facts.push(
+      [
+        word("workers", "Workers"), ` ${sheet.workers}${sheet.fishing ? ` (+${sheet.fishing} fishing)` : ""}, `, word("soldiers", "soldiers"), ` ${sheet.soldiers}, `,
+        word("farmers", "farmers"), ` ${sheet.farmers}`,
+      ],
+      [word("training", "Training"), ` ${sheet.training}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
+      [word("food", "Food"), ` ${sheet.food}, `, word("timber", "timber"), ` ${sheet.timber}, `, word("ore", "ore"), ` ${sheet.ore}, `, word("stone", "stone"), ` ${sheet.stone}`],
+    )
+    if (own) facts.push([own.assembling ? "Being assembled" : own.order ? `Busy: ${own.order}` : "Idle"])
+    if (own?.unrest) facts.push([`Trouble aboard: ${own.unrest}`])
+  } else {
+    facts.push(["What is aboard shows only for your own boats and boats beside them."])
+  }
+  const line = h("p", { class: "facts" })
+  facts.forEach((fact, index) => {
+    if (index > 0) line.append(" · ")
+    line.append(...fact)
+  })
+  els.selected.append(line)
+  const back = h("button", { type: "button", class: "small" }, `Show ${region?.name ?? "region"}`)
+  back.addEventListener("click", () => {
+    selectedBoatId = null
+    render()
+  })
+  els.selected.append(back)
+  if (!own || current.flow.phase === "lobby") return
+  const quick = (label: string, text: string): void => {
+    const key = orderTipKey(text)
+    const button = h("button", { type: "button", class: "small", ...(key ? tipAttrs("order", key) : {}) }, label)
+    button.addEventListener("click", () => {
+      els.cmd.value = text
+      els.cmd.focus()
+    })
+    els.selected.append(button)
+  }
+  if (own.assembling || own.busy) return
+  quick("Fish", `fish boat ${boat.id} with ${Math.max(1, Math.min(5, own.workers))} workers`)
+  quick("Sail", `sail boat ${boat.id} to `)
+  quick("Land", `land boat ${boat.id}`)
+}
+
 function renderSelected(current: StateMsg): void {
   els.selected.replaceChildren()
+  const chosenBoat = selectedBoatId === null ? undefined : current.map.boats.find((item) => item.id === selectedBoatId)
+  if (chosenBoat) return renderSelectedBoat(current, chosenBoat)
   const region = current.map.regions.find((item) => item.id === selectedId)
   if (!region) {
     els.selected.append(h("p", { class: "hint" }, "Select a region on the map."))
@@ -719,6 +916,20 @@ function renderSelected(current: StateMsg): void {
   })
   els.selected.append(line)
 
+  // Boats lying off this shore are listed here too, and can be chosen from the list.
+  const lying = current.map.boats.filter((boat) => boat.regionId === region.id)
+  for (const boat of lying) {
+    const button = h("button", { type: "button", class: "small boat-pick", ...tipAttrs("boat", boat.id) }, `${boat.name} (${boat.ownerName})`)
+    button.addEventListener("click", () => {
+      selectedBoatId = boat.id
+      render()
+    })
+    els.selected.append(button)
+  }
+  for (const sheet of current.info?.ownBoats ?? []) {
+    if (sheet.regionId === region.id && sheet.assembling) els.selected.append(h("p", { class: "hint" }, `${sheet.name} is being assembled here.`))
+  }
+
   const me = current.info?.status.nationId
   if (!me || current.flow.phase === "lobby") return // orders open when the game starts
   const fill = (text: string): void => {
@@ -741,6 +952,12 @@ function renderSelected(current: StateMsg): void {
     quick("Bolster", `bolster ${region.name} with 10 stone and 5 workers`)
     quick("Move from here", `move 5 workers from ${region.name} to `)
     quick("Trade", `trade 100 wealth for food at ${region.name}`)
+    if (region.terrain === "coast") {
+      // Where a boat of yours already lies, the same order loads more onto it.
+      const moored = current.info?.ownBoats.some((item) => item.regionId === region.id && !item.assembling)
+      if (moored) quick("Load boat", `assemble boat at ${region.name} with 10 food`)
+      else quick("Assemble boat", `assemble boat at ${region.name} with 5 workers, 2 soldiers and 10 food`)
+    }
   } else {
     quick("Attack", `attack ${region.name} with 10 soldiers`)
     if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName} for 100 ticks`)
@@ -1076,6 +1293,15 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
   if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
   if (kind === "mode") return plain(Object.hasOwn(MODE_TIPS, key) ? MODE_TIPS[key] : undefined)
+  if (kind === "boat" && state) {
+    const boat = state.map.boats.find((item) => String(item.id) === key)
+    if (!boat) return null
+    const region = state.map.regions.find((item) => item.id === boat.regionId)
+    const own = state.info?.ownBoats.find((item) => item.id === boat.id)
+    const sheet = own ?? state.info?.borderBoats.find((item) => item.id === boat.id)
+    const hover = boatHover({ id: boat.id, name: boat.name, regionName: region?.name ?? `region ${boat.regionId}`, ownerName: boat.ownerName }, sheet, own !== undefined)
+    return [h("strong", { class: "tip-title" }, hover.title), ...hover.lines.map((text) => h("p", {}, text))]
+  }
   if (kind === "region" && state) {
     const region = state.map.regions.find((item) => String(item.id) === key)
     if (!region) return null

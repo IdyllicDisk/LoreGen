@@ -1,4 +1,5 @@
 import { FARMER_HARVEST_FARMABILITY, FARMER_HARVEST_FOOD, FOOD_PER_BIRTH, STARVATION_MORALE_LOSS, foodUpkeep, harvestInterval, populationOf, workerGrowth } from "./formulas.js"
+import { feedBoats } from "./boats.js"
 import { reservedHeadcount } from "./orders.js"
 import { hashRandom } from "./rng.js"
 import type { World } from "./types.js"
@@ -41,4 +42,6 @@ export function applyPopulationGrowth(world: World): void {
     }
     if (region.resources.food <= 0) region.morale = Math.max(0, region.morale - STARVATION_MORALE_LOSS)
   }
+  // Boats eat too, but their people never multiply and nobody farms aboard.
+  feedBoats(world)
 }

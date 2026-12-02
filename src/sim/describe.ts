@@ -37,6 +37,35 @@ export function describeOutcome(input: {
     if (input.type === "expand") return `Expanded ${target} (region ${n.regionId}) with ${n.amount} timber. Population max ${n.before} to ${n.after}.`
     return `Bolstered ${target} (region ${n.regionId}) with ${n.amount} stone. Defense ${n.before} to ${n.after}.`
   }
+  if (input.type === "assemble") {
+    if (n.loaded) return `Boat ${n.boatId} finished loading at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers aboard.`
+    return `Boat ${n.boatId} is afloat off ${target} (region ${n.regionId}) with ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers.`
+  }
+  if (input.type === "fish") {
+    if (input.interrupted) return `Fishing from Boat ${n.boatId} off ${target} (region ${n.regionId}) interrupted. Workers lost ${n.lost}.`
+    return `Boat ${n.boatId} fished off ${target} (region ${n.regionId}) with ${n.workers} workers. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.`
+  }
+  if (input.type === "sail") {
+    const from = input.names.from ?? "origin"
+    if (n.gone) return `The voyage of Boat ${n.boatId} to ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
+    if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours or an ally's lies there.`
+    if (n.fought) {
+      return input.success
+        ? `Boat ${n.boatId} sank the boat off ${target} (region ${n.regionId}) and now lies off its shores. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
+        : `Boat ${n.boatId} failed to take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}). Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
+    }
+    return `Boat ${n.boatId} sailed from ${from} (region ${n.fromRegionId}) to the shores of ${target} (region ${n.regionId}).`
+  }
+  if (input.type === "land") {
+    if (n.gone) return `The landing of Boat ${n.boatId} at ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
+    if (input.interrupted) return `Boat ${n.boatId} could not land at ${target} (region ${n.regionId}): ${input.names.focus ?? "something stopped it"}.`
+    if (!n.attack) {
+      return `Boat ${n.boatId} landed at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers came ashore with the cargo.`
+    }
+    return input.success
+      ? `Boat ${n.boatId} stormed ${target} (region ${n.regionId}) and took it. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}. ${n.workers} workers and ${n.farmers} farmers came ashore.`
+      : `Boat ${n.boatId} failed to land at ${target} (region ${n.regionId}) and stays off the shore. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
+  }
   if (input.type === "trade") {
     const goods = input.names.focus ?? "goods"
     if (input.interrupted) {
