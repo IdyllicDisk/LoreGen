@@ -256,3 +256,18 @@ test("goods bound for one of your own regions come home if that region is captur
   assert.equal(a.resources.food, 70, "the origin is no longer Alpha's, so the goods are lost")
   assert.ok(visibleLog(world, alpha.id).some((entry) => /Returned 0\. Lost 30/.test(entry.text)))
 })
+
+test("attacks still travel over your own land only, never through an ally's", () => {
+  const { world, alpha, beta, gamma, a, b, c } = chain()
+  allyUp(alpha, beta)
+  c.ownerId = gamma.id // the target lies beyond Beta's region, which is the only way across
+  a.soldiers = 20
+  const refused = acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: c.id, soldiers: 5 })
+  assert.equal(refused.ok, false)
+  if (!refused.ok) assert.match(refused.message, /No route from .* through your land/)
+  assert.equal(a.soldiers, 20, "no soldiers set out")
+  assert.equal(movementCost(world.regions, a.id, c.id, alpha.id, true, new Set()), null, "the route used for attacks has no allies in it")
+  const unspecified = acceptOrder(world, alpha.id, { type: "attack", targetRegionId: c.id, soldiers: 5 })
+  assert.equal(unspecified.ok, false, "nor does the automatic choice of origin find a way")
+  assert.ok(b.ownerId === beta.id)
+})

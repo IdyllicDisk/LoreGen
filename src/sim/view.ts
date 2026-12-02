@@ -130,6 +130,10 @@ export interface RegionSheet {
   morale: number
   defense: number
   popMax: number
+  /** Workers away on an order in this region. They are still its people, though they are not in `workers`. */
+  onJobs: number
+  /** Everyone who lives here: idle workers, workers on orders, soldiers and farmers. This is what the population max limits. */
+  population: number
 }
 
 export function publicMap(world: World): {
@@ -331,6 +335,7 @@ export function visibleLog(world: World, nationId: string): LogEntry[] {
 }
 
 function sheet(world: World, region: Region): RegionSheet {
+  const onJobs = workersOnJobs(world).get(region.id) ?? 0
   const owner = region.ownerId ? nationById(world, region.ownerId)?.name ?? region.ownerId : "unclaimed"
   return {
     id: region.id,
@@ -355,6 +360,8 @@ function sheet(world: World, region: Region): RegionSheet {
     morale: region.morale,
     defense: region.defense ?? 0,
     popMax: region.popMax ?? populationOf(region),
+    onJobs,
+    population: populationOf(region) + onJobs,
   }
 }
 
@@ -364,7 +371,7 @@ function formatBoat(boat: BoatSheet, showState = true): string {
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.workers + region.soldiers + region.farmers}/${region.popMax}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs ? ` (including ${region.onJobs} workers on orders)` : ""}.`
 }
 
 function orderLine(

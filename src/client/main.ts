@@ -98,6 +98,8 @@ interface RegionSheet {
   morale: number
   defense: number
   popMax: number
+  onJobs: number
+  population: number
 }
 interface InfoReport {
   tick: number
@@ -903,7 +905,7 @@ function renderSelected(current: StateMsg): void {
       [word("weather", `${sheet.temperature}° ${sheet.condition}`)],
       [
         word("workers", "Workers"), ` ${sheet.workers}, `, word("soldiers", "soldiers"), ` ${sheet.soldiers}, `, word("farmers", "farmers"), ` ${sheet.farmers}${harvest} (`,
-        word("population", "population"), ` ${sheet.workers + sheet.soldiers + sheet.farmers} of ${sheet.popMax})`,
+        word("population", "population"), ` ${sheet.population} of ${sheet.popMax})`,
       ],
       [word("training", "Training"), ` ${sheet.training}, `, word("defense", "defense"), ` ${sheet.defense}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
       [word("food", "Food"), ` ${sheet.food}, `, word("timber", "timber"), ` ${sheet.timber}, `, word("ore", "ore"), ` ${sheet.ore}, `, word("stone", "stone"), ` ${sheet.stone}`],
@@ -1088,7 +1090,7 @@ function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
     Wkr: (row) => String(row.workers),
     Sol: (row) => String(row.soldiers),
     Frm: (row) => String(row.farmers),
-    Pop: (row) => `${row.workers + row.soldiers + row.farmers}/${row.popMax}`,
+    Pop: (row) => `${row.population}/${row.popMax}`,
     Trn: (row) => String(row.training),
     Def: (row) => String(row.defense),
     HP: (row) => String(row.health),

@@ -192,7 +192,7 @@ test("the numbers in the hover text are the simulation's numbers", () => {
 test("hovering a region on the map shows a short card, with figures only where the player can see them", () => {
   const region = { id: 7, name: "Redridge", terrain: "hills", ownerName: "Rivals", marks: { village: true, castle: false, farmhouse: false, fortified: true } }
   const sheet = {
-    farmabilityPct: 62, temperature: 18, condition: "rain", workers: 12, soldiers: 4, farmers: 3, popMax: 40,
+    farmabilityPct: 62, temperature: 18, condition: "rain", workers: 12, soldiers: 4, farmers: 3, popMax: 40, population: 25,
     training: 10, defense: 55, health: 80, morale: 70, food: 21, timber: 4, ore: 0, stone: 2,
   }
   const seen = regionHover(region, sheet)
@@ -200,7 +200,7 @@ test("hovering a region on the map shows a short card, with figures only where t
   assert.equal(seen.lines[0], "hills · Rivals")
   assert.ok(seen.lines.includes("Shows: village, fortified"))
   assert.ok(seen.lines.includes("Farmability 62 · 18° rain"))
-  assert.ok(seen.lines.includes("Workers 12 · soldiers 4 · farmers 3 · pop 19/40"))
+  assert.ok(seen.lines.includes("Workers 12 · soldiers 4 · farmers 3 · pop 25/40"))
   assert.ok(seen.lines.includes("Training 10 · defense 55 · health 80 · morale 70"))
   assert.ok(seen.lines.includes("Food 21 · timber 4 · ore 0 · stone 2"))
 

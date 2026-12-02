@@ -224,6 +224,7 @@ test("the new commands work over the wire", async () => {
   const t = await rig()
   try {
     const server = await t.start()
+    server.world.randomEvents = false // wildlife or bandits could otherwise kill a soldier and spoil the count
     const { client } = await join(server)
     const state = await client.next("state", (m) => m.info !== null)
     const home = state.info.ownRegions[0] as { id: number; name: string; defense: number; popMax: number; soldiers: number; farmers: number }
@@ -1314,11 +1315,17 @@ test("boats work over the wire: assembled by command, seen by everyone, detailed
   const t = await rig()
   try {
     const server = await t.start()
+    server.world.randomEvents = false
     const a = await join(server, "Alpha Realm")
     const b = await join(server, "Beta Realm")
     const stateA = await a.client.next("state", (m) => m.info !== null)
     const home = stateA.info.ownRegions[0] as { id: number; name: string }
-    server.world.regions.find((region) => region.id === home.id)!.terrain = "coast"
+    const homeRegion = server.world.regions.find((region) => region.id === home.id)!
+    homeRegion.terrain = "coast"
+    // Homelands are random: make sure this one can afford the boat.
+    homeRegion.workers = 40
+    homeRegion.soldiers = 20
+    homeRegion.resources.food = 200
 
     a.client.send({ type: "command", text: `assemble boat at ${home.name} with 6 workers, 3 soldiers and 20 food` })
     const made = await a.client.next("result")

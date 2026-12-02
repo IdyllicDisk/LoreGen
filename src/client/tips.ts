@@ -142,7 +142,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   population: {
     title: "Population",
-    text: "Workers, soldiers and farmers in the region, out of its population max. Growth slows as it fills and stops at the max. Everyone eats: 1 food per 20 people each tick. Raise the max with Expand.",
+    text: "Workers (including those away on orders), soldiers and farmers in the region, out of its population max. Growth slows as it fills and stops at the max. Everyone eats: 1 food per 20 people each tick. Raise the max with Expand.",
   },
   training: {
     title: "Training",
@@ -260,6 +260,7 @@ export interface HoverSheet {
   soldiers: number
   farmers: number
   popMax: number
+  population: number
   training: number
   defense: number
   health: number
@@ -278,7 +279,7 @@ export function regionHover(region: HoverRegion, sheet?: HoverSheet): { title: s
   if (sheet) {
     lines.push(
       `Farmability ${sheet.farmabilityPct} · ${sheet.temperature}° ${sheet.condition}`,
-      `Workers ${sheet.workers} · soldiers ${sheet.soldiers} · farmers ${sheet.farmers} · pop ${sheet.workers + sheet.soldiers + sheet.farmers}/${sheet.popMax}`,
+      `Workers ${sheet.workers} · soldiers ${sheet.soldiers} · farmers ${sheet.farmers} · pop ${sheet.population}/${sheet.popMax}`,
       `Training ${sheet.training} · defense ${sheet.defense} · health ${sheet.health} · morale ${sheet.morale}`,
       `Food ${sheet.food} · timber ${sheet.timber} · ore ${sheet.ore} · stone ${sheet.stone}`,
     )

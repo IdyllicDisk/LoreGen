@@ -69,6 +69,7 @@ import {
   regionMarks,
   publicMap,
   buildInfo,
+  formatInfo,
   reservedHeadcount,
 } from "./index.js"
 import { applyEnvironment, maybeSpawnThreats, maybeWildlife, recoverQuietRegions } from "./environment.js"
@@ -2707,4 +2708,25 @@ test("morale mends during a riot but not during bandits, and a fed region's riot
   }
   assert.ok(ticks < 150, `the riot ended after ${ticks} ticks`)
   assert.ok(region.morale >= 50, "it ends because morale got back to 50")
+})
+
+test("a region's population counts workers away on orders, and it is the figure the population max limits", () => {
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.popMax = region.workers + region.soldiers + region.farmers + 3
+  const idle = buildInfo(world, nation.id)!.ownRegions[0]!
+  assert.equal(idle.onJobs, 0)
+  assert.equal(idle.population, region.workers + region.soldiers + region.farmers)
+  const total = idle.population
+
+  const result = acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, focus: "farm", workers: 10 })
+  assert.ok(result.ok)
+  const busy = buildInfo(world, nation.id)!.ownRegions[0]!
+  assert.equal(busy.workers, idle.workers - 10, "the idle count drops")
+  assert.equal(busy.onJobs, 10)
+  assert.equal(busy.population, total, "but the population does not")
+  // The cap counts them too: 3 places are free, and an enlistment-sized batch of 4 cannot be fitted in.
+  const move = acceptOrder(world, nation.id, { type: "trade", targetRegionId: region.id, wealth: 40, unit: "workers" })
+  assert.equal(move.ok, false)
+  assert.match(formatInfo(buildInfo(world, nation.id)!), new RegExp(`population ${total}/${region.popMax} \\(including 10 workers on orders\\)`))
 })
