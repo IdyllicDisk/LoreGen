@@ -35,6 +35,7 @@ import {
   normalizeWorld,
   playerSlotsFor,
   skillForRegions,
+  BASE_SKILL,
   movementCost,
   pathLength,
   PATH_LENGTH_UNIT,
@@ -106,10 +107,9 @@ function claim(world: World, name = "Test Realm") {
   return result
 }
 
-/** New nations start with one action slot; a few tests need a second one open. */
+/** New nations start with two action slots; a few tests need the second one open, so they check it is. */
 function giveSecondSlot(nation: Nation): void {
-  nation.max_regions = SKILL_REGIONS[0]
-  assert.equal(slotLimit(skillForRegions(nation.max_regions!)), 2)
+  assert.equal(slotLimit(nation.skill), 2)
 }
 
 /** Breadth-first distance in hops between two regions, or Infinity. */
@@ -660,7 +660,7 @@ test("the action slot limit is enforced", () => {
   const world = quietWorld()
   const { nation, region } = claim(world)
   const limit = slotLimit(nation.skill)
-  assert.equal(limit, 1, "a new nation starts with one action slot")
+  assert.equal(limit, 2, "a new nation starts with two action slots")
   for (let i = 0; i < limit; i++) {
     assert.ok(acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 2, focus: "farm" }).ok)
   }
@@ -668,15 +668,18 @@ test("the action slot limit is enforced", () => {
 })
 
 test("skill follows the most regions a nation has ever held", () => {
-  assert.deepEqual([...SKILL_REGIONS], [2, 5, 8, 11, 14])
-  assert.deepEqual([0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 17, 40].map(skillForRegions), [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5])
-  assert.equal(slotLimit(skillForRegions(2)), 2, "two regions give skill 1 and two actions")
+  assert.equal(BASE_SKILL, 1)
+  assert.deepEqual([...SKILL_REGIONS], [5, 8, 11, 14])
+  assert.deepEqual([0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 17, 40].map(skillForRegions), [1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5])
+  assert.equal(slotLimit(skillForRegions(1)), 2, "one region gives skill 1 and two actions")
+  assert.equal(slotLimit(skillForRegions(2)), 2, "two regions change nothing")
   assert.equal(slotLimit(skillForRegions(14)), SLOT_CAP, "skill 5 opens the sixth and last slot")
   assert.equal(slotLimit(skillForRegions(99)), SLOT_CAP)
 
   const world = quietWorld()
   const { nation } = claim(world)
-  assert.equal(nation.skill, 0, "a new nation starts at skill 0 straight away")
+  assert.equal(nation.skill, 1, "a new nation starts at skill 1 straight away")
+  assert.equal(slotLimit(nation.skill), 2)
   assert.equal(nation.max_regions, 1)
 
   const free = world.regions.filter((region) => region.ownerId == null)
@@ -685,7 +688,10 @@ test("skill follows the most regions a nation has ever held", () => {
   }
   grant(2)
   advanceTick(world)
-  assert.equal(nation.skill, 1, "the tick brings skill up to date without any order")
+  assert.equal(nation.skill, 1, "a second region does not raise skill")
+  grant(4)
+  advanceTick(world)
+  assert.equal(nation.skill, 1, "nor does a fourth")
   grant(5)
   refreshSkill(world, nation)
   assert.equal(nation.skill, 2)
@@ -1146,9 +1152,10 @@ test("the new orders use action slots and validate their numbers", () => {
   assert.equal(region.resources.ore, 50, "refused orders spend nothing")
 
   assert.ok(acceptOrder(world, nation.id, { type: "mine", targetRegionId: region.id, workers: 2, focus: "ore" }).ok)
-  const second = acceptOrder(world, nation.id, { type: "enlist", targetRegionId: region.id, workers: 2 })
-  assert.equal(second.ok, false, "one slot at the start")
-  if (!second.ok) assert.match(second.message, /No free action slot/)
+  assert.ok(acceptOrder(world, nation.id, { type: "enlist", targetRegionId: region.id, workers: 2 }).ok, "two slots at the start")
+  const third = acceptOrder(world, nation.id, { type: "train", targetRegionId: region.id, amount: 1, workers: 2 })
+  assert.equal(third.ok, false, "a third order has no slot")
+  if (!third.ok) assert.match(third.message, /No free action slot/)
 })
 
 test("worlds saved before defense and population max existed are filled in on load", () => {
@@ -1989,10 +1996,11 @@ test("trade uses an action slot, shows in the status line, and survives a save a
   const world = quietWorld()
   const { nation, region } = claim(world)
   nation.wealth = 300
+  assert.ok(acceptOrder(world, nation.id, { type: "mine", targetRegionId: region.id, workers: 2, focus: "ore" }).ok, "one of the two slots is already busy")
   const bought = trade(world, nation.id, 100, "stone", region.id)
   assert.ok(bought.ok)
-  assert.equal(trade(world, nation.id, 100, "stone", region.id).ok, false, "the only slot is busy")
-  assert.match(statusFor(world, nation.id)!.orders[0]!.text, new RegExp(`trade 100 wealth for 10 stone at ${region.name}`))
+  assert.equal(trade(world, nation.id, 100, "stone", region.id).ok, false, "both slots are busy")
+  assert.ok(statusFor(world, nation.id)!.orders.some((order) => new RegExp(`trade 100 wealth for 10 stone at ${region.name}`).test(order.text)))
 
   const reloaded = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
   const stone = regionById(reloaded, region.id).resources.stone

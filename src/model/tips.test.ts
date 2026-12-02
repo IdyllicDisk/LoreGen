@@ -29,6 +29,7 @@ import {
   SOLDIER_DEATH_MORALE_LOSS,
   UNREST_MIN_PEOPLE,
   banditChance,
+  BASE_SKILL,
   SKILL_REGIONS,
   STARVATION_MORALE_LOSS,
   TRADE_TICKS,
@@ -148,9 +149,10 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(morale.includes(`Below ${RIOT_MORALE_BELOW} a riot can start`))
   assert.ok(morale.includes(`${SOLDIER_DEATH_MORALE_LOSS} when wildlife strikes or a rioter kills a soldier`))
 
-  // The skill ladder: level n comes with SKILL_REGIONS[n-1] regions and one more action slot.
-  const ladder = SKILL_REGIONS.map((regions, index) => `${index + 1} at ${regions}${index === 0 ? " regions" : ""}`).join(", ")
+  // The skill ladder: everyone starts at BASE_SKILL, and level BASE_SKILL + n comes with SKILL_REGIONS[n-1] regions and one more action slot.
+  const ladder = SKILL_REGIONS.map((regions, index) => `${BASE_SKILL + index + 1} at ${regions}${index === 0 ? " regions" : ""}`).join(", ")
   assert.ok(NATION_TIPS.Skill!.text.includes(ladder), `skill tip lists ${ladder}`)
+  assert.ok(NATION_TIPS.Skill!.text.includes(`starts at ${BASE_SKILL}`) && NATION_TIPS.Skill!.text.includes("two actions"))
   assert.ok(slotLimit(1) === slotLimit(0) + 1, "each skill level adds a slot")
   assert.ok(everyTip().length > 0)
 })

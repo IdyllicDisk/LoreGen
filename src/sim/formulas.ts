@@ -32,13 +32,16 @@ export function slotLimit(skill: number): number {
   return Math.min(SLOT_CAP, 1 + rating)
 }
 
-/** The most regions a nation must have held to reach skill 1, 2, 3, 4 and 5 in turn. Skill 5 is the highest, and each level adds an action slot. */
-export const SKILL_REGIONS: readonly number[] = [2, 5, 8, 11, 14]
+/** Every nation starts here, which means two action slots. */
+export const BASE_SKILL = 1
 
-/** Skill earned by the most regions a nation has ever held: 0 below the first threshold, 5 at the last. */
+/** The most regions a nation must have held to reach skill 2, 3, 4 and 5 in turn. Skill 5 is the highest, and each level adds an action slot. */
+export const SKILL_REGIONS: readonly number[] = [5, 8, 11, 14]
+
+/** Skill earned by the most regions a nation has ever held: the base skill below the first threshold, 5 at the last. */
 export function skillForRegions(maxRegions: number): number {
-  let skill = 0
-  for (let level = 0; level < SKILL_REGIONS.length; level++) if (maxRegions >= SKILL_REGIONS[level]!) skill = level + 1
+  let skill = BASE_SKILL
+  for (let level = 0; level < SKILL_REGIONS.length; level++) if (maxRegions >= SKILL_REGIONS[level]!) skill = BASE_SKILL + level + 1
   return skill
 }
 

@@ -194,7 +194,7 @@ export const NATION_TIPS: Record<string, Tip> = {
   },
   Skill: {
     title: "Skill",
-    text: "Earned by the most regions you have ever held: 1 at 2 regions, 2 at 5, 3 at 8, 4 at 11, 5 at 14. Each level adds one action slot, so more orders can run at once. It is never lost.",
+    text: "Everyone starts at 1, which allows two actions at once. Earned by the most regions you have ever held: 2 at 5 regions, 3 at 8, 4 at 11, 5 at 14. Each level adds one action slot, so more orders can run at once. It is never lost.",
   },
   "Actions in progress": {
     title: "Actions in progress",

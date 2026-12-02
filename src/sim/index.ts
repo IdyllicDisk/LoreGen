@@ -51,7 +51,7 @@ export {
   TRADE_WEALTH_PER_UNIT,
 } from "./formulas.js"
 export { ALLIANCE_COOLDOWN_TICKS, ALLIANCE_MAX_TICKS, ALLIANCE_MIN_TICKS, ALLIANCE_REQUEST_TTL_TICKS, BOT_ALLIANCE_TICKS, ALLY_ATTACK_MORALE_PENALTY } from "./formulas.js"
-export { slotLimit, skillForRegions, SKILL_REGIONS, battleOutcome, developDurationTicks, farmQuality, farmYieldAmount, movementCost, pathLength, travelDuration, PATH_LENGTH_UNIT } from "./formulas.js"
+export { slotLimit, skillForRegions, SKILL_REGIONS, BASE_SKILL, battleOutcome, developDurationTicks, farmQuality, farmYieldAmount, movementCost, pathLength, travelDuration, PATH_LENGTH_UNIT } from "./formulas.js"
 export { hashRandom } from "./rng.js"
 export { SLOT_CAP, MAX_PLAYERS, REGIONS_PER_PLAYER, PLAYER_STARTS, RESOURCE_KINDS, isResource } from "./types.js"
 export type { AllianceRequest, GameOver, World, OrderDraft, OrderType, Outcome, Region, Nation, GameOrder, DevelopFocus, Material, Resource } from "./types.js"
