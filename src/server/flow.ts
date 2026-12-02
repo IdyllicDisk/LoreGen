@@ -11,7 +11,7 @@ export interface GameMode {
 }
 
 export const GAME_MODES: readonly GameMode[] = [
-  { id: "campaign", label: "Campaign", tickSeconds: 3600 },
+  { id: "campaign", label: "Campaign", tickSeconds: 2700 },
   { id: "classic", label: "Classic", tickSeconds: 45 },
   { id: "frenzy", label: "Frenzy", tickSeconds: 25 },
 ]

@@ -149,7 +149,7 @@ export const REGION_TIPS: Record<string, Tip> = {
 export const MODE_TIPS: Record<string, Tip> = {
   campaign: {
     title: "Campaign",
-    text: "One tick an hour. A slow game played over days: orders take hours to finish, and you can check in now and then.",
+    text: "One tick every 45 minutes. A slow game played over days: orders take hours to finish, and you can check in now and then.",
     pros: "Time to plan, trade and bargain, and it fits around a busy day.",
     cons: "Slow. It needs players who keep coming back, and a game takes a long while to finish.",
   },
@@ -194,7 +194,7 @@ export const NATION_TIPS: Record<string, Tip> = {
   },
   Skill: {
     title: "Skill",
-    text: "Everyone starts at 1, which allows two actions at once. Earned by the most regions you have ever held: 2 at 5 regions, 3 at 8, 4 at 11, 5 at 14. Each level adds one action slot, so more orders can run at once. It is never lost.",
+    text: "Everyone starts at 1, which allows two actions at once. Earned by the most regions you have ever held: 2 at 3 regions, 3 at 6, 4 at 10, 5 at 15. Each level adds one action slot, so more orders can run at once. It is never lost.",
   },
   "Actions in progress": {
     title: "Actions in progress",

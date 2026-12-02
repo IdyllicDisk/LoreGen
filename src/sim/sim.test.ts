@@ -669,11 +669,13 @@ test("the action slot limit is enforced", () => {
 
 test("skill follows the most regions a nation has ever held", () => {
   assert.equal(BASE_SKILL, 1)
-  assert.deepEqual([...SKILL_REGIONS], [5, 8, 11, 14])
-  assert.deepEqual([0, 1, 2, 4, 5, 7, 8, 10, 11, 13, 14, 17, 40].map(skillForRegions), [1, 1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 5])
+  assert.deepEqual([...SKILL_REGIONS], [3, 6, 10, 15])
+  assert.deepEqual([0, 1, 2, 3, 5, 6, 9, 10, 14, 15, 40].map(skillForRegions), [1, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
   assert.equal(slotLimit(skillForRegions(1)), 2, "one region gives skill 1 and two actions")
   assert.equal(slotLimit(skillForRegions(2)), 2, "two regions change nothing")
-  assert.equal(slotLimit(skillForRegions(14)), SLOT_CAP, "skill 5 opens the sixth and last slot")
+  assert.equal(slotLimit(skillForRegions(3)), 3, "three regions open the third slot")
+  assert.equal(slotLimit(skillForRegions(14)), SLOT_CAP - 1, "skill 4 is not the last slot yet")
+  assert.equal(slotLimit(skillForRegions(15)), SLOT_CAP, "skill 5 opens the sixth and last slot")
   assert.equal(slotLimit(skillForRegions(99)), SLOT_CAP)
 
   const world = quietWorld()
@@ -689,21 +691,21 @@ test("skill follows the most regions a nation has ever held", () => {
   grant(2)
   advanceTick(world)
   assert.equal(nation.skill, 1, "a second region does not raise skill")
-  grant(4)
+  grant(3)
   advanceTick(world)
-  assert.equal(nation.skill, 1, "nor does a fourth")
-  grant(5)
+  assert.equal(nation.skill, 2, "the third region does, and the tick brings it up to date without any order")
+  grant(6)
   refreshSkill(world, nation)
-  assert.equal(nation.skill, 2)
+  assert.equal(nation.skill, 3)
 
   for (const region of world.regions.filter((item) => item.ownerId === nation.id).slice(1)) region.ownerId = null
   advanceTick(world)
   assert.equal(nationSize(world, nation.id).regions, 1)
-  assert.equal(nation.max_regions, 5)
-  assert.equal(nation.skill, 2, "losing land does not lower skill")
+  assert.equal(nation.max_regions, 6)
+  assert.equal(nation.skill, 3, "losing land does not lower skill")
 
   const saved = JSON.parse(JSON.stringify(world)) as World
-  assert.equal(nationById(saved, nation.id)!.max_regions, 5, "the record survives a save")
+  assert.equal(nationById(saved, nation.id)!.max_regions, 6, "the record survives a save")
 })
 
 test("bots start with the skill their land earns, and worlds saved before skill tracking still load", () => {

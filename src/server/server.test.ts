@@ -955,7 +955,7 @@ test("a new world waits in a lobby: no ticks, no orders, and nobody can vote bef
     assert.equal(flowOf(waiting).lobbyEndsAt, null, "the clock has not started")
     assert.equal(waiting.nextTickAt, null)
     assert.deepEqual(flowOf(waiting).votes, { campaign: 0, classic: 0, frenzy: 0 })
-    assert.deepEqual((waiting.flow as { modes: { id: string; tickSeconds: number }[] }).modes.map((m) => [m.id, m.tickSeconds]), [["campaign", 3600], ["classic", 45], ["frenzy", 25]])
+    assert.deepEqual((waiting.flow as { modes: { id: string; tickSeconds: number }[] }).modes.map((m) => [m.id, m.tickSeconds]), [["campaign", 2700], ["classic", 45], ["frenzy", 25]])
 
     await server.tickNow()
     assert.equal(server.world.tick, 0, "the world does not tick in the lobby")
@@ -1136,7 +1136,7 @@ test("the lobby, the votes and then the chosen speed all survive a restart", asy
     const playing = await last.next("state")
     assert.equal(flowOf(playing).phase, "playing")
     assert.equal(flowOf(playing).mode, "campaign")
-    assert.equal(playing.tickMs, 3_600_000)
+    assert.equal(playing.tickMs, 2_700_000)
     await last.close()
   } finally {
     await t.cleanup()

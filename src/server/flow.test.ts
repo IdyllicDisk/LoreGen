@@ -10,11 +10,11 @@ function lobbyWith(...votes: [string, ModeId][]): Flow {
   return flow
 }
 
-test("the three modes run at one tick an hour, every 45 seconds and every 25 seconds, and classic is the default", () => {
+test("the three modes run at one tick every 45 minutes, every 45 seconds and every 25 seconds, and classic is the default", () => {
   assert.deepEqual(
     GAME_MODES.map((mode) => [mode.id, mode.label, mode.tickSeconds]),
     [
-      ["campaign", "Campaign", 3600],
+      ["campaign", "Campaign", 2700],
       ["classic", "Classic", 45],
       ["frenzy", "Frenzy", 25],
     ],
