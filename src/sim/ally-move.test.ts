@@ -271,3 +271,50 @@ test("attacks still travel over your own land only, never through an ally's", ()
   assert.equal(unspecified.ok, false, "nor does the automatic choice of origin find a way")
   assert.ok(b.ownerId === beta.id)
 })
+
+// ---- a second attack on a region that is already yours ---------------------------------------------------------------
+
+test("a second attack that arrives after the region was already taken is called off, and its soldiers go home unharmed", () => {
+  const { world, alpha, a, b } = chain()
+  a.soldiers = 60
+  a.training = 40
+  b.soldiers = 0
+  b.workers = 5
+  const attack = (soldiers: number) => acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: b.id, soldiers })
+  assert.ok(attack(20).ok)
+  assert.ok(attack(25).ok)
+  const [first, second] = world.orders.filter((item) => item.type === "attack")
+  assert.equal(a.soldiers, 15, "both parties set out")
+  while (first!.status === "active" || second!.status === "active") advanceTick(world)
+  assert.equal(b.ownerId, alpha.id)
+  const statuses = [first!.status, second!.status].sort()
+  assert.deepEqual(statuses, ["interrupted", "resolved"], "one attack took the region, the other was called off")
+  const garrisonAfterWin = b.soldiers
+  const redundant = first!.status === "interrupted" ? first! : second!
+  const sent = redundant === first ? 20 : 25
+  assert.equal(redundant.lockedSoldiers, 0)
+  const total = a.soldiers + garrisonAfterWin
+  const won = redundant === first ? 25 : 20
+  assert.ok(a.soldiers >= 15 + sent, "the called-off soldiers all came home to their origin")
+  assert.ok(garrisonAfterWin <= won, "the garrison is only the winning attackers' survivors")
+  assert.ok(total > 0)
+  const log = visibleLog(world, alpha.id).map((entry) => entry.text)
+  assert.ok(log.some((text) => new RegExp(`called off: it is already yours\\. \\d+ soldiers returned to ${a.name}`).test(text)))
+  assert.equal(log.filter((text) => /Attack from region .* won/.test(text)).length, 1, "only one battle was fought")
+})
+
+test("two attacks that land on the same tick do not fight each other: the second finds the region already won", () => {
+  const { world, alpha, a, b } = chain()
+  a.soldiers = 60
+  b.soldiers = 0
+  const attack = acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: b.id, soldiers: 20 })
+  const again = acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: b.id, soldiers: 20 })
+  assert.ok(attack.ok && again.ok)
+  const [first, second] = world.orders.filter((item) => item.type === "attack")
+  assert.equal(first!.resolvesAtTick, second!.resolvesAtTick, "identical armies arrive together")
+  while (world.tick < first!.resolvesAtTick) advanceTick(world)
+  assert.equal(first!.status, "resolved")
+  assert.equal(second!.status, "interrupted")
+  assert.equal(b.ownerId, alpha.id)
+  assert.equal(a.soldiers, 20 + 20, "the second army is back in its origin region")
+})

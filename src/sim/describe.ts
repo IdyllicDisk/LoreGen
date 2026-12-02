@@ -83,6 +83,9 @@ export function describeOutcome(input: {
     return `Moved ${n.count} ${input.names.focus ?? "people"} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
   }
   if (input.type === "attack") {
+    if (n.redundant) {
+      return `Attack on ${target} (region ${n.regionId}) called off: it is already yours. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
+    }
     if (input.interrupted) {
       return `Attack on ${target} (region ${n.regionId}) interrupted. Survivors ${n.survivors}. Losses ${n.attackerLosses}.`
     }

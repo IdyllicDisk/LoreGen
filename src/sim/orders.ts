@@ -1040,6 +1040,8 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
   const target = findRegion(world, order.targetRegionId)
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   if (!target || order.lockedSoldiers <= 0) return finishAttackInterrupt(world, order)
+  // An earlier attack may already have taken the region: soldiers do not fight their own side.
+  if (target.ownerId === order.nationId) return finishAttackRedundant(world, order, target)
   const { calc, loot } = assaultRegion(
     world,
     { nationId: order.nationId, soldiers: order.lockedSoldiers, training: order.training, health: order.health, morale: order.morale },
@@ -1066,6 +1068,35 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
     names: { target: target.name, from: from?.name ?? "origin" },
   })
   record(world, outcome, "public")
+  return outcome
+}
+
+/** The region is already the attacker's, so there is no battle: the soldiers go back where they set out from, or garrison the region if that is gone. */
+function finishAttackRedundant(world: World, order: GameOrder, target: Region): Outcome {
+  const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
+  const soldiers = order.lockedSoldiers
+  const home = from && from.ownerId === order.nationId ? from : target
+  addSoldiers(home, soldiers, order)
+  order.lockedSoldiers = 0
+  order.status = "interrupted"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "attack",
+    success: false,
+    interrupted: true,
+    numbers: {
+      fromRegionId: order.fromRegionId ?? -1,
+      regionId: target.id,
+      attackerLosses: 0,
+      defenderLosses: 0,
+      survivors: soldiers,
+      loot: 0,
+      redundant: 1,
+    },
+    names: { target: target.name, from: from?.name ?? "origin", focus: home.name },
+  })
+  record(world, outcome, order.nationId)
   return outcome
 }
 
