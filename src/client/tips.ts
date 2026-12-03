@@ -33,7 +33,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   settle: {
     title: "Settle",
-    text: "Turn idle workers into farmers, up to 45 in a region. A region with farmers harvests 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 45 farmers take 4).",
+    text: "Turn idle workers into farmers. A region with farmers harvests 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 50 farmers take 2, the fastest it gets).",
     pros: "Steady food whatever the weather, and food drives population growth.",
     cons: "Each harvest wears 2 points of farmability. Farmers cannot be turned back, and no longer take orders.",
   },
@@ -138,7 +138,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   farmers: {
     title: "Farmers",
-    text: "Settled people who harvest 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 45 farmers take 4). Each harvest wears 2 farmability, and a region with no farmability waits. At most 45 a region.",
+    text: "Settled people who harvest 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 50 farmers take 2, the fastest it gets). Each harvest wears 2 farmability, and a region with no farmability waits. There is no limit on farmers beyond the region's population max.",
   },
   population: {
     title: "Population",

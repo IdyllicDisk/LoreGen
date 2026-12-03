@@ -188,7 +188,7 @@ const HELP = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
   "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
   "enlist <n> workers at <region>",
-  "settle <n> workers at <region>  (they become farmers, up to 45 per region: the region harvests food every so many ticks, fewer with more farmers)",
+  "settle <n> workers at <region>  (they become farmers: the region harvests food every so many ticks, fewer with more farmers, down to 2 at 50)",
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",

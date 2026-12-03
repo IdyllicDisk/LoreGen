@@ -345,11 +345,11 @@ export const FARMER_HARVEST_FOOD = 20
 /** Farmability (on the 0-1 scale) each harvest wears from the land: 2 points on the 0-100 index. */
 export const FARMER_HARVEST_FARMABILITY = 0.02
 
-/** The most farmers one region can hold; Settle orders fill it and no further. */
-export const MAX_FARMERS = 45
-
-/** Fewest ticks between harvests, reached at 50 farmers. */
+/** Fewest ticks between harvests. */
 export const HARVEST_MIN_TICKS = 2
+
+/** Farmers at which a region already harvests as often as it ever will; more farmers add people but no speed. */
+export const FASTEST_HARVEST_FARMERS = 50
 
 /**
  * Ticks between a region's harvests: 22 ticks less 2 for every 5 farmers (5 farmers harvest every 20 ticks, 10 every 18),

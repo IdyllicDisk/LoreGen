@@ -51,7 +51,7 @@ import {
   workerGrowth,
   FOOD_GROWTH_REFERENCE,
   FARMER_HARVEST_FOOD,
-  MAX_FARMERS,
+  FASTEST_HARVEST_FARMERS,
   FARMER_HARVEST_FARMABILITY,
   HARVEST_MIN_TICKS,
   harvestInterval,
@@ -2323,30 +2323,27 @@ test("settle turns workers into farmers after a few ticks, and nobody is lost on
   assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: stranger.id, workers: 1 }).ok, false, "only your own land")
 })
 
-test("a region holds at most 45 farmers, counting settlers still on their way", () => {
-  assert.equal(MAX_FARMERS, 45)
+test("a region has no limit on farmers, and harvests no faster beyond 50", () => {
   const world = quietWorld()
   const { nation, region } = claim(world)
   region.farmers = 40
   region.workers = 100
   region.popMax = 500
 
-  const over = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 6 })
-  assert.equal(over.ok, false, "6 more would make 46")
-  assert.match(over.ok ? "" : over.message, /room for 5/)
-  assert.equal(region.workers, 100, "a refused order takes nobody")
+  const first = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 60 })
+  assert.ok(first.ok, first.ok ? "" : first.message)
+  const second = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 40 })
+  assert.ok(second.ok, second.ok ? "" : second.message)
 
-  const fits = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 5 })
-  assert.ok(fits.ok, fits.ok ? "" : fits.message)
-  const full = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 1 })
-  assert.equal(full.ok, false, "settlers on their way already fill the last places")
-
-  while (world.tick < fits.order.resolvesAtTick) advanceTick(world)
-  assert.equal(region.farmers, 45)
-  assert.equal(acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 1 }).ok, false, "a full region takes no more")
+  while (world.tick < Math.max(first.order.resolvesAtTick, second.order.resolvesAtTick)) advanceTick(world)
+  assert.equal(region.farmers, 140, "every settler becomes a farmer, past the old limit of 45")
+  assert.equal(region.workers, 0)
+  assert.equal(harvestInterval(FASTEST_HARVEST_FARMERS), HARVEST_MIN_TICKS)
+  assert.ok((harvestInterval(FASTEST_HARVEST_FARMERS - 1) ?? 0) > HARVEST_MIN_TICKS, "50 is where the harvest stops getting faster")
+  assert.equal(harvestInterval(140), HARVEST_MIN_TICKS)
 })
 
-test("settlers beyond the cap at arrival go back to the fields", () => {
+test("settlers all arrive as farmers even if the farmers grew meanwhile", () => {
   const world = quietWorld()
   const { nation, region } = claim(world)
   region.farmers = 30
@@ -2354,11 +2351,9 @@ test("settlers beyond the cap at arrival go back to the fields", () => {
   region.popMax = 500
   const accepted = acceptOrder(world, nation.id, { type: "settle", targetRegionId: region.id, workers: 10 })
   assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
-  region.farmers = 42 // something else filled the land meanwhile
-  const total = region.workers + region.farmers + 10 // includes the 10 settlers in transit
+  region.farmers = 60 // more farmers arrived meanwhile
   while (world.tick < accepted.order.resolvesAtTick) advanceTick(world)
-  assert.equal(region.farmers, 45)
-  assert.equal(region.workers + region.farmers, total, "nobody is lost")
+  assert.equal(region.farmers, 70)
 })
 
 test("settlers keep their room reserved, and are lost if the region falls before they are done", () => {

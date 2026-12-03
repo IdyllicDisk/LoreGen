@@ -17,7 +17,6 @@ import {
   developDurationTicks,
   enlistDurationTicks,
   FARMER_HARVEST_FOOD,
-  MAX_FARMERS,
   harvestInterval,
   DEVELOP_FARMABILITY_WEAR,
   wornFarmability,
@@ -383,15 +382,6 @@ function acceptEnlist(world: World, nation: Nation, draft: OrderDraft, used: num
   return { ok: true, order, message }
 }
 
-/** Workers already committed to Settle orders at a region, not yet farmers. */
-function pendingSettlers(world: World, regionId: number): number {
-  let total = 0
-  for (const order of world.orders) {
-    if (order.status === "active" && order.type === "settle" && order.targetRegionId === regionId) total += order.lockedWorkers
-  }
-  return total
-}
-
 function acceptSettle(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const count = whole(draft.workers)
   if (count == null || count < 1) return { ok: false, message: "Settle requires at least 1 worker." }
@@ -400,17 +390,6 @@ function acceptSettle(world: World, nation: Nation, draft: OrderDraft, used: num
   const region = found.region
   if (region.workers < count) {
     return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${count}.` }
-  }
-  const pending = pendingSettlers(world, region.id)
-  const room = MAX_FARMERS - region.farmers - pending
-  if (room < 1) {
-    return {
-      ok: false,
-      message: `${region.name} already holds ${region.farmers + pending} of its ${MAX_FARMERS} farmers, counting settlers on their way.`,
-    }
-  }
-  if (count > room) {
-    return { ok: false, message: `${region.name} has room for ${room} more farmers (limit ${MAX_FARMERS}), not ${count}.` }
   }
   const duration = settleDurationTicks(count)
   region.workers -= count
@@ -746,10 +725,8 @@ function resolveSettle(world: World, order: GameOrder): Outcome {
   if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
     return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
   }
-  // The cap is checked when the order is placed; clamp again so old saves and odd sequences cannot exceed it.
-  const settled = Math.max(0, Math.min(order.lockedWorkers, MAX_FARMERS - region.farmers))
+  const settled = order.lockedWorkers
   region.farmers += settled
-  region.workers += order.lockedWorkers - settled
   order.lockedWorkers = 0
   order.status = "resolved"
   const outcome = withSummary({

@@ -17,7 +17,7 @@ import {
   FARMER_HARVEST_FOOD,
   FOOD_UPKEEP_DIVISOR,
   FORTIFIED_MIN_DEFENSE,
-  MAX_FARMERS,
+  FASTEST_HARVEST_FARMERS,
   MINE_TICKS,
   POP_MAX_CAP,
   RAIN_FARMABILITY_GAIN,
@@ -118,13 +118,13 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   const text = (tip: { text: string; pros?: string; cons?: string }): string => [tip.text, tip.pros, tip.cons].join(" ")
 
   const settle = text(ORDER_TIPS.settle!)
-  assert.ok(settle.includes(`up to ${MAX_FARMERS} in a region`))
+  assert.ok(!settle.includes("up to 45"), "no farmer limit is advertised")
   assert.ok(settle.includes(`harvests ${FARMER_HARVEST_FOOD} food`))
-  const cycle = `(1 farmer takes ${harvestInterval(1)} ticks while ${MAX_FARMERS} farmers take ${harvestInterval(MAX_FARMERS)})`
+  const cycle = `(1 farmer takes ${harvestInterval(1)} ticks while ${FASTEST_HARVEST_FARMERS} farmers take ${harvestInterval(FASTEST_HARVEST_FARMERS)}, the fastest it gets)`
   assert.ok(settle.includes(`The more farmers in a region, the fewer ticks for it to produce food ${cycle}`))
   assert.ok(settle.includes(`wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)} points`))
   const farmers = REGION_TIPS.farmers!.text
-  assert.ok(farmers.includes(`harvest ${FARMER_HARVEST_FOOD} food`) && farmers.includes(`At most ${MAX_FARMERS}`))
+  assert.ok(farmers.includes(`harvest ${FARMER_HARVEST_FOOD} food`) && farmers.includes("no limit on farmers"))
   assert.ok(farmers.includes(`The more farmers in a region, the fewer ticks for it to produce food ${cycle}`))
   assert.ok(farmers.includes(`wears ${Math.round(FARMER_HARVEST_FARMABILITY * 100)} farmability`))
 

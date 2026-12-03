@@ -3,7 +3,6 @@ import {
   ASSEMBLE_TICKS,
   BANDIT_STEAL_MAX,
   LAND_TICKS,
-  MAX_FARMERS,
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
   RIOT_SOLDIER_KILL_CHANCE,
@@ -432,7 +431,6 @@ function noRoomAshore(world: World, region: Region, boat: Boat): string | null {
       ? `${region.name} has room for only ${room} more people (population max ${region.popMax}), and ${boatName(boat)} carries ${people}.`
       : `${region.name} is full (population max ${region.popMax}).`
   }
-  if (region.farmers + boat.farmers > MAX_FARMERS) return `${region.name} can hold at most ${MAX_FARMERS} farmers.`
   return null
 }
 
