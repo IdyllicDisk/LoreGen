@@ -2,7 +2,7 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade" | "assemble" | "fish" | "sail" | "land"
+export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade" | "assemble" | "fish" | "sail" | "land" | "quell"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 

@@ -49,6 +49,7 @@ import {
   resolveSail,
 } from "./boats.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
+import { acceptQuell, finishQuellLost, resolveQuell } from "./quell.js"
 import { isResource } from "./types.js"
 import type { BattleCalc } from "./formulas.js"
 import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
@@ -117,6 +118,7 @@ export function reservedHeadcount(world: World): Map<number, number> {
   for (const order of world.orders) {
     if (order.status !== "active") continue
     if (isWorkOrder(order.type)) add(order.targetRegionId, order.lockedWorkers)
+    else if (order.type === "quell" && order.boatId == null) add(order.targetRegionId, order.lockedSoldiers)
     else if (order.type === "move") {
       const travelling = order.lockedWorkers + order.lockedSoldiers
       add(order.targetRegionId, travelling)
@@ -170,6 +172,7 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (draft.type === "fish") return acceptFish(world, nation, draft, used, limit)
   if (draft.type === "sail") return acceptSail(world, nation, draft, used, limit)
   if (draft.type === "land") return acceptLand(world, nation, draft, used, limit)
+  if (draft.type === "quell") return acceptQuell(world, nation, draft, used, limit)
   if (draft.type === "train" || draft.type === "expand" || draft.type === "bolster") {
     return acceptImprove(world, nation, draft, used, limit, draft.type)
   }
@@ -605,6 +608,10 @@ export function interruptBrokenOrders(world: World): Outcome[] {
       const riot = conflictIntensity(world, region.id, "riot")
       if (riot >= 60) outcomes.push(finishWorkInterrupt(world, order, 0.5))
       else if (order.lockedWorkers <= 0) outcomes.push(finishWorkInterrupt(world, order, 0))
+    } else if (order.type === "quell" && order.boatId == null) {
+      // The soldiers fight where they stand: if the region falls, or they are all killed, nobody comes home.
+      const region = findRegion(world, order.targetRegionId)
+      if (!region || region.ownerId !== order.nationId || order.lockedSoldiers <= 0) outcomes.push(finishQuellLost(world, order))
     } else if (order.type === "trade") {
       const dest = findRegion(world, order.targetRegionId)
       if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishTradeInterrupt(world, order))
@@ -642,6 +649,7 @@ export function resolveDueOrders(world: World): Outcome[] {
     else if (order.type === "fish") outcomes.push(resolveFish(world, order))
     else if (order.type === "sail") outcomes.push(resolveSail(world, order))
     else if (order.type === "land") outcomes.push(resolveLand(world, order))
+    else if (order.type === "quell") outcomes.push(resolveQuell(world, order))
     else if (order.type === "train" || order.type === "expand" || order.type === "bolster") outcomes.push(resolveImprove(world, order, order.type))
     else outcomes.push(resolveDevelop(world, order))
   }

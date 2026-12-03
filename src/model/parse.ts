@@ -6,6 +6,8 @@ export const COMMAND_HELP: readonly string[] = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers",
   "mine <timber|ore|stone> at <region> with <n> workers",
   "enlist <n> workers at <region>",
+  "quell <n> soldiers at <region>  (sends soldiers against its bandits and riots)",
+  "quell boat <n> with <n> soldiers",
   "settle <n> workers at <region>",
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
@@ -110,6 +112,16 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     if (!region.ok) return region
     return { ok: true, draft: { type: "enlist", targetRegionId: region.id, workers: Number(m[1]) } }
   }
+
+  m = /^quell(?: with)? boat (\d{1,6}) with (\d{1,6})(?: soldiers?)?$/i.exec(input)
+  if (m) return { ok: true, draft: { type: "quell", targetRegionId: -1, boatId: Number(m[1]), soldiers: Number(m[2]) } }
+  m = /^quell (\d{1,6})(?: soldiers?)? (?:at|in|from) (.+)$/i.exec(input)
+  if (m) {
+    const region = regionRef(world, m[2]!)
+    if (!region.ok) return region
+    return { ok: true, draft: { type: "quell", targetRegionId: region.id, soldiers: Number(m[1]) } }
+  }
+  if (/^quell\b/i.test(input)) return fail("Say how many soldiers and where, e.g. quell 5 soldiers at <region>, or quell boat 3 with 2 soldiers.")
 
   m = /^settle (\d{1,6})(?: workers?)?(?: as farmers)? (?:at|in|from) (.+)$/i.exec(input)
   if (m) {

@@ -345,6 +345,23 @@ export const FARMER_HARVEST_FOOD = 20
 /** Farmability (on the 0-1 scale) each harvest wears from the land: 2 points on the 0-100 index. */
 export const FARMER_HARVEST_FARMABILITY = 0.02
 
+/** Quell: soldiers sent against bandits and riots cut their intensity by 8 to 28, and it costs the region or boat 1 to 4 morale. */
+export const QUELL_INTENSITY_MIN = 8
+export const QUELL_INTENSITY_MAX = 28
+export const QUELL_MORALE_MIN = 1
+export const QUELL_MORALE_MAX = 4
+
+/** The chance a quell succeeds: 10% for each soldier sent, so 10 or more always succeed. Failure costs the same morale and cuts nothing. */
+export const QUELL_SURE_SOLDIERS = 10
+export function quellSuccessChance(soldiers: number): number {
+  return Math.min(1, Math.max(0, Math.floor(soldiers)) / QUELL_SURE_SOLDIERS)
+}
+
+/** Ticks a quell takes: one per five soldiers, never under 2 (the pace of enlisting). */
+export function quellDurationTicks(count: number): number {
+  return Math.max(2, ceilDiv(Math.max(1, Math.floor(count)), 5))
+}
+
 /** Fewest ticks between harvests. */
 export const HARVEST_MIN_TICKS = 2
 
@@ -379,6 +396,14 @@ export const RAIN_FARMABILITY_GAIN = 0.05
 
 /** A storm strips this much farmability (5 points on the 0-100 index) from a region each tick it rages, down to zero. */
 export const STORM_FARMABILITY_LOSS = 5
+
+/** Chance each tick of a storm, in any region that is not at snow temperatures. */
+export const STORM_CHANCE = 0.06
+/** Chance each tick of rain: 14%, but only 7% in a hot region. */
+export const RAIN_CHANCE = 0.14
+export const HOT_RAIN_CHANCE = 0.07
+/** At or above this many degrees a region is hot: less rain, and heat on most ticks. */
+export const HOT_TEMPERATURE = 32
 
 /** The chance each tick that a region at or below 0 degrees has snow. */
 export const SNOW_CHANCE = 0.25

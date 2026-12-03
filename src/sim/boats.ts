@@ -25,6 +25,7 @@ import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { addSoldiers, areAllied, assaultRegion, betrayAlly, pushOrder, record, reservedHeadcount, whole } from "./orders.js"
 import type { AcceptResult } from "./orders.js"
 import { clamp, hashRandom } from "./rng.js"
+import { quellingSoldiers } from "./quell.js"
 import { RESOURCE_KINDS } from "./types.js"
 import type { Boat, GameOrder, Nation, OrderDraft, Outcome, Region, Resources, World } from "./types.js"
 
@@ -59,6 +60,11 @@ export function fishingWorkers(world: World, boatId: number): number {
   return total
 }
 
+/** People of a boat who are away on an order (fishing, quelling): still its people, and still eating its food. */
+export function crewAway(world: World, boatId: number): number {
+  return fishingWorkers(world, boatId) + quellingSoldiers(world, boatId)
+}
+
 /** The boat lying off a region's shores, if any. `except` leaves one boat out of the search. */
 export function boatAt(world: World, regionId: number, except?: number): Boat | undefined {
   return world.boats.find((boat) => boat.regionId === regionId && boat.id !== except)
@@ -86,7 +92,7 @@ function listOf(parts: [number, string][]): string {
   return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`
 }
 
-function ownBoat(world: World, nation: Nation, id: number | undefined): { ok: true; boat: Boat } | { ok: false; message: string } {
+export function ownBoat(world: World, nation: Nation, id: number | undefined): { ok: true; boat: Boat } | { ok: false; message: string } {
   if (id == null) return fail("Say which boat, e.g. boat 3.")
   const boat = boatById(world, id)
   if (!boat) return fail(`There is no boat ${id}.`)
@@ -573,7 +579,7 @@ export function finishBoatOrderLost(world: World, order: GameOrder): Outcome {
 /** Everyone aboard eats (the boat's people never multiply), and a boat with no food left loses morale. */
 export function feedBoats(world: World): void {
   for (const boat of afloatBoats(world)) {
-    const people = boatPeopleOf(boat) + fishingWorkers(world, boat.id)
+    const people = boatPeopleOf(boat) + crewAway(world, boat.id)
     boat.resources.food -= Math.min(boat.resources.food, foodUpkeep(people))
     if (boat.resources.food <= 0) boat.morale = Math.max(0, boat.morale - STARVATION_MORALE_LOSS)
   }
@@ -656,7 +662,7 @@ export function recoverBoats(world: World): void {
 
 /** A boat with nobody left aboard (or away fishing for it) is abandoned and drifts off, taking its cargo. */
 export function reapBoats(world: World): void {
-  const drifting = afloatBoats(world).filter((boat) => boatPeopleOf(boat) + fishingWorkers(world, boat.id) <= 0)
+  const drifting = afloatBoats(world).filter((boat) => boatPeopleOf(boat) + crewAway(world, boat.id) <= 0)
   if (drifting.length === 0) return
   for (const boat of drifting) {
     pushLog(world, {

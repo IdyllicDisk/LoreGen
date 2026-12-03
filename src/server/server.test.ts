@@ -1364,3 +1364,35 @@ test("boats work over the wire: assembled by command, seen by everyone, detailed
     await t.cleanup()
   }
 })
+
+test("quell works over the wire, by command and by draft, and shows as an order in progress", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    server.world.randomEvents = false
+    const a = await join(server, "Alpha Realm")
+    const stateA = await a.client.next("state", (m) => m.info !== null)
+    const home = stateA.info.ownRegions[0] as { id: number; name: string }
+    const region = server.world.regions.find((item) => item.id === home.id)!
+    region.soldiers = 10
+    server.world.conflicts.push({ id: "c-test-1", kind: "bandits", regionId: home.id, intensity: 40 })
+
+    a.client.send({ type: "command", text: `quell 3 soldiers at ${home.name}` })
+    const byCommand = await a.client.next("result")
+    assert.equal(byCommand.ok, true, byCommand.message)
+    const busy = await a.client.next("state", (m) => m.info?.status.orders.some((order: { text: string }) => /^quell unrest at/.test(order.text)))
+    assert.equal(busy.info.status.orders.length, 1)
+
+    a.client.send({ type: "order", draft: { type: "quell", targetRegionId: home.id, soldiers: 2 } })
+    const byDraft = await a.client.next("result")
+    assert.equal(byDraft.ok, true, byDraft.message)
+    assert.equal(region.soldiers, 5, "3 and 2 soldiers are away")
+
+    a.client.send({ type: "order", draft: { type: "quell", targetRegionId: home.id, soldiers: "many" } })
+    const bad = await a.client.next("result")
+    assert.equal(bad.ok, false)
+    await a.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

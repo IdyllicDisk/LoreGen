@@ -2725,3 +2725,39 @@ test("a region's population counts workers away on orders, and it is the figure 
   assert.equal(move.ok, false)
   assert.match(formatInfo(buildInfo(world, nation.id)!), new RegExp(`population ${total}/${region.popMax} \\(including 10 workers on orders\\)`))
 })
+
+test("hot regions get rain half as often as other regions, and every terrain drifts 30% up, 30% down", () => {
+  const world = quietWorld()
+  const terrains = ["plains", "coast", "forest", "hills", "desert", "mountains"] as const
+  const regions = terrains.map((terrain, index) => {
+    const region = world.regions[index]!
+    region.terrain = terrain
+    return region
+  })
+  const ticks = 20000
+  const rain = { hot: 0, temperate: 0 }
+  const up = new Map<number, number>()
+  const down = new Map<number, number>()
+  for (let i = 0; i < ticks; i++) {
+    world.tick = i + 1
+    for (const region of regions) region.temperature = 35
+    applyEnvironment(world)
+    if (regions[0]!.condition === "rain") rain.hot++
+    for (const region of regions) region.temperature = 20
+    applyEnvironment(world)
+    if (regions[0]!.condition === "rain") rain.temperate++
+    for (const region of regions) region.temperature = 20
+    applyEnvironment(world)
+    for (const region of regions) {
+      if (region.temperature === 21) up.set(region.id, (up.get(region.id) ?? 0) + 1)
+      if (region.temperature === 19) down.set(region.id, (down.get(region.id) ?? 0) + 1)
+    }
+  }
+  const close = (count: number, expected: number): void => assert.ok(Math.abs(count / ticks - expected) < 0.012, `${count / ticks} is not near ${expected}`)
+  close(rain.hot, 0.07)
+  close(rain.temperate, 0.14)
+  for (const region of regions) {
+    close(up.get(region.id) ?? 0, 0.3)
+    close(down.get(region.id) ?? 0, 0.3)
+  }
+})

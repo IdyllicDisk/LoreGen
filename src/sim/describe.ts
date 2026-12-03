@@ -66,6 +66,15 @@ export function describeOutcome(input: {
       ? `Boat ${n.boatId} stormed ${target} (region ${n.regionId}) and took it. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}. ${n.workers} workers and ${n.farmers} farmers came ashore.`
       : `Boat ${n.boatId} failed to land at ${target} (region ${n.regionId}) and stays off the shore. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
   }
+  if (input.type === "quell") {
+    const where = n.boatId != null ? `aboard Boat ${n.boatId} off ${target} (region ${n.regionId})` : `at ${target} (region ${n.regionId})`
+    if (n.gone) return `The quelling aboard Boat ${n.boatId} off ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
+    if (input.interrupted) return `Quell ${where} interrupted. Soldiers lost ${n.lost}.`
+    if (n.failed) return `The ${n.hadRiot && n.hadBandits ? "riot and bandits" : n.hadRiot ? "riot" : "bandits"} resisted, and efforts to quell them failed.`
+    if (n.none) return `Quell ${where}: no bandits or riot were left. ${n.soldiers} soldiers came back.`
+    const left = n.bandits + n.riot > 0 ? ` Bandits ${n.bandits}, riot ${n.riot}.` : " The unrest is over."
+    return `Quelled unrest ${where} with ${n.soldiers} soldiers. Intensity cut by ${n.cut}.${left} Morale -${n.morale}.`
+  }
   if (input.type === "trade") {
     const goods = input.names.focus ?? "goods"
     if (input.interrupted) {

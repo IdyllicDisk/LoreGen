@@ -73,7 +73,7 @@ const ADMIN_FAIL_LIMIT = 5
 const ADMIN_FAIL_WINDOW_MS = 10 * 60_000
 const MAX_TIMER_MS = 2_147_000_000
 const FOCI = ["farm", "timber", "ore", "stone"] as const
-const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "settle", "mine", "train", "expand", "bolster", "trade", "assemble", "fish", "sail", "land"] as const
+const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "settle", "mine", "train", "expand", "bolster", "trade", "assemble", "fish", "sail", "land", "quell"] as const
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",

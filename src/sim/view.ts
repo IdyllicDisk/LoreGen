@@ -132,7 +132,9 @@ export interface RegionSheet {
   popMax: number
   /** Workers away on an order in this region. They are still its people, though they are not in `workers`. */
   onJobs: number
-  /** Everyone who lives here: idle workers, workers on orders, soldiers and farmers. This is what the population max limits. */
+  /** Soldiers of the region away quelling its bandits and riots. */
+  quelling: number
+  /** Everyone who lives here: idle workers, workers and soldiers on orders, soldiers and farmers. This is what the population max limits. */
   population: number
 }
 
@@ -299,6 +301,7 @@ function boatOrderLine(world: World, order: GameOrder): string {
   const name = `Boat ${order.boatId}`
   if (order.type === "assemble") return world.boats.some((boat) => boat.id === order.boatId && boat.readyTick === undefined) ? `load ${name} at ${target}` : `assemble ${name} at ${target}`
   if (order.type === "fish") return `fish with ${name} off ${target} with ${order.lockedWorkers} workers`
+  if (order.type === "quell") return `quell unrest aboard ${name} off ${target} with ${order.lockedSoldiers} soldiers`
   if (order.type === "sail") return `sail ${name} to ${target}`
   return `land ${name} at ${target}`
 }
@@ -336,6 +339,9 @@ export function visibleLog(world: World, nationId: string): LogEntry[] {
 
 function sheet(world: World, region: Region): RegionSheet {
   const onJobs = workersOnJobs(world).get(region.id) ?? 0
+  const quelling = world.orders
+    .filter((order) => order.status === "active" && order.type === "quell" && order.boatId == null && order.targetRegionId === region.id)
+    .reduce((sum, order) => sum + order.lockedSoldiers, 0)
   const owner = region.ownerId ? nationById(world, region.ownerId)?.name ?? region.ownerId : "unclaimed"
   return {
     id: region.id,
@@ -361,7 +367,8 @@ function sheet(world: World, region: Region): RegionSheet {
     defense: region.defense ?? 0,
     popMax: region.popMax ?? populationOf(region),
     onJobs,
-    population: populationOf(region) + onJobs,
+    quelling,
+    population: populationOf(region) + onJobs + quelling,
   }
 }
 
@@ -371,7 +378,7 @@ function formatBoat(boat: BoatSheet, showState = true): string {
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs ? ` (including ${region.onJobs} workers on orders)` : ""}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling ? ` (including ${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders)` : ""}.`
 }
 
 function orderLine(
@@ -390,6 +397,7 @@ function orderLine(
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
   if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
   if (type === "enlist") return `enlist ${workers} workers at ${target}`
+  if (type === "quell") return `quell unrest at ${target} with ${soldiers} soldiers`
   if (type === "settle") return `settle ${workers} workers as farmers at ${target}`
   if (type === "trade") return `trade ${(amount ?? 0) * TRADE_WEALTH_PER_UNIT} wealth for ${amount ?? 0} ${unit} at ${target}`
   if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`

@@ -31,6 +31,12 @@ export const ORDER_TIPS: Record<string, Tip> = {
     pros: "Soldiers defend the region and are the only ones who can attack.",
     cons: "Recruits start at training 10, which drags the region's average down. Soldiers cannot work or farm, and cannot go back to being workers.",
   },
+  quell: {
+    title: "Quell",
+    text: "Send soldiers of a region of yours, or aboard one of your boats, against its bandits and riots. It takes 1 tick for every 5 soldiers, and at least 2. Each soldier gives it a 10% chance to work, so 10 or more cannot fail. If it works, each conflict there loses 8 to 28 intensity; either way the place loses 1 to 4 morale, and the soldiers return.",
+    pros: "Bandits and riots stop cutting yields, stealing and killing, without needing 6 soldiers standing there.",
+    cons: "The soldiers are away while they work, so the region is guarded by fewer, and they can still be hurt there. Fewer than 10 soldiers can fail, and then the morale is lost for nothing. More soldiers also take longer to come back.",
+  },
   settle: {
     title: "Settle",
     text: "Turn idle workers into farmers. A region with farmers harvests 20 food on a cycle. The more farmers in a region, the fewer ticks for it to produce food (1 farmer takes 22 ticks while 50 farmers take 2, the fastest it gets).",

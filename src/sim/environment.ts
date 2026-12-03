@@ -6,7 +6,11 @@ import {
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
   RIOT_SOLDIER_KILL_CHANCE,
+  HOT_RAIN_CHANCE,
+  HOT_TEMPERATURE,
+  RAIN_CHANCE,
   SNOW_CHANCE,
+  STORM_CHANCE,
   SNOW_FARMABILITY_LOSS,
   STORM_FARMABILITY_LOSS,
   SOLDIER_DEATH_MORALE_LOSS,
@@ -54,11 +58,12 @@ function driftWeather(world: World, region: Region): void {
 
 function driftCondition(world: World, region: Region): void {
   const roll = hashRandom(world.seed, world.tick, `cond:${region.id}`)
+  const hot = region.temperature >= HOT_TEMPERATURE
   let condition: WeatherCondition = "clear"
   if (region.temperature <= 0 && roll < SNOW_CHANCE) condition = "snow"
-  else if (roll < 0.06) condition = "storm"
-  else if (roll < 0.2) condition = "rain"
-  else if (region.temperature >= 32 && roll > 0.4) condition = "heat"
+  else if (roll < STORM_CHANCE) condition = "storm"
+  else if (roll < STORM_CHANCE + (hot ? HOT_RAIN_CHANCE : RAIN_CHANCE)) condition = "rain"
+  else if (hot && roll > 0.4) condition = "heat"
   if (condition !== region.condition && (condition === "storm" || condition === "snow")) {
     pushLog(world, {
       tick: world.tick,

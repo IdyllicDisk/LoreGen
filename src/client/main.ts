@@ -99,6 +99,7 @@ interface RegionSheet {
   defense: number
   popMax: number
   onJobs: number
+  quelling: number
   population: number
 }
 interface InfoReport {
@@ -188,6 +189,8 @@ const HELP = [
   "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
   "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
   "enlist <n> workers at <region>",
+  "quell <n> soldiers at <region>  (10% chance per soldier, so 10 or more cannot fail: it cuts the intensity of its bandits and riots by 8 to 28, and costs 1 to 4 morale either way)",
+  "quell boat <n> with <n> soldiers",
   "settle <n> workers at <region>  (they become farmers: the region harvests food every so many ticks, fewer with more farmers, down to 2 at 50)",
   "train <region> with <n> ore and <n> workers",
   "expand <region> with <n> timber and <n> workers",
@@ -877,6 +880,7 @@ function renderSelectedBoat(current: StateMsg, boat: BoatPublic): void {
   }
   if (own.assembling || own.busy) return
   quick("Fish", `fish boat ${boat.id} with ${Math.max(1, Math.min(5, own.workers))} workers`)
+  if (own.soldiers > 0 && own.unrest) quick("Quell", `quell boat ${boat.id} with ${Math.min(10, own.soldiers)} soldiers`)
   quick("Sail", `sail boat ${boat.id} to `)
   quick("Land", `land boat ${boat.id}`)
 }
@@ -948,6 +952,8 @@ function renderSelected(current: StateMsg): void {
     quick("Develop", `develop farm at ${region.name} with 5 workers`)
     quick("Mine", `mine ore at ${region.name} with 5 workers`)
     quick("Enlist", `enlist 5 workers at ${region.name}`)
+    const mine = current.info?.ownRegions.find((item) => item.id === region.id)
+    if (mine && mine.soldiers > 0) quick("Quell", `quell ${Math.min(10, mine.soldiers)} soldiers at ${region.name}`)
     quick("Settle", `settle 5 workers at ${region.name}`)
     quick("Train", `train ${region.name} with 10 ore and 5 workers`)
     quick("Expand", `expand ${region.name} with 10 timber and 5 workers`)
