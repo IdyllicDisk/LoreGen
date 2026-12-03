@@ -20,9 +20,10 @@ function intFromEnv(name: string, fallback: number, min: number, max: number): n
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const dataDir = path.resolve(process.env.DATA_DIR || path.join(root, "data"))
 const tickSeconds = intFromEnv("TICK_SECONDS", 30, 1, 86_400)
-// A new world waits in a lobby while players vote on a game mode (see flow.ts). LOBBY_SECONDS=0 skips the lobby, and
-// then every game runs at TICK_SECONDS. A finished game is replaced by a new lobby after REMATCH_SECONDS (0 = never).
-const lobbySeconds = intFromEnv("LOBBY_SECONDS", 600, 0, 86_400)
+// A new world waits in a lobby while players vote, first on the map and then on the game's speed (see flow.ts). Each of
+// the two stages lasts LOBBY_SECONDS. LOBBY_SECONDS=0 skips the lobby: the map is random and every game runs at
+// TICK_SECONDS. A finished game is replaced by a new lobby after REMATCH_SECONDS (0 = never).
+const lobbySeconds = intFromEnv("LOBBY_SECONDS", 300, 0, 86_400)
 const rematchSeconds = intFromEnv("REMATCH_SECONDS", lobbySeconds > 0 ? 600 : 0, 0, 604_800)
 const adminKey = process.env.ADMIN_KEY?.trim() || undefined
 const seedRaw = process.env.SEED?.trim()
@@ -93,7 +94,7 @@ try {
   process.exit(1)
 }
 
-const pace = lobbySeconds > 0 ? `Each game opens with a ${lobbySeconds}s vote on its speed` : `One tick every ${tickSeconds}s`
+const pace = lobbySeconds > 0 ? `Each game opens with a ${lobbySeconds}s vote on its map, then a ${lobbySeconds}s vote on its speed` : `One tick every ${tickSeconds}s`
 console.log(`LoreGen is listening on port ${server.port}. ${pace}. Saves in ${where}.`)
 if (rematchSeconds > 0) console.log(`A finished game is replaced by a new lobby after ${rematchSeconds}s.`)
 if (process.env.INVITE_CODE) console.log("Claiming a nation requires the invite code.")

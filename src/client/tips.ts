@@ -11,7 +11,7 @@ export interface Tip {
   cons?: string
 }
 
-/** Orders, keyed by the word a command starts with. An alliance order is listed as "alliance" in the order list and "ally" in commands. */
+/** Orders, keyed by the word a command starts with. A declare order is keyed by its first two words: "declare war" is "declare-war". */
 export const ORDER_TIPS: Record<string, Tip> = {
   develop: {
     title: "Develop",
@@ -69,9 +69,9 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   attack: {
     title: "Attack",
-    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed).",
+    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed). Another nation's land can only be attacked once you have declared war on it; unclaimed land, at any time.",
     pros: "The only way to gain regions, which raise your skill and so your action slots.",
-    cons: "A failed attack loses at least half the soldiers. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. Attacking an ally breaks the alliance and costs every region of yours 10 morale.",
+    cons: "A failed attack loses at least half the soldiers. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. If peace is made while your soldiers march, the attack is called off and they come home.",
   },
   trade: {
     title: "Trade",
@@ -103,18 +103,31 @@ export const ORDER_TIPS: Record<string, Tip> = {
     pros: "Delivers an army or settlers across the sea, and the boat's cargo with them.",
     cons: "A failed landing leaves the boat afloat with its survivors. It is refused if the shore is not a coast region, or an enemy shore has no soldiers aboard.",
   },
-  ally: {
-    title: "Ally",
-    text: "Propose an alliance to another nation for 1 to 1000 ticks. They have 12 ticks to answer.",
-    pros: "Protection from that nation, and if every surviving nation is allied, the wealthiest wins.",
-    cons: "They may refuse, and a refused or ignored proposal cannot be repeated for 40 ticks. Attacking an ally later breaks the pact and costs every region of yours 10 morale.",
+  "declare-war": {
+    title: "Declare war",
+    text: "Declare war on another nation. It takes 4 ticks, like any declaration, and needs no answer. Only at war can you attack its land or land a boat's soldiers there; unclaimed land can be attacked at any time. The war lasts until you make peace or ally.",
+    pros: "Opens that nation's land to your attacks, and its boats to your boats.",
+    cons: "Their land is open to their attacks too. If you were allied, the alliance ends and every region of yours loses 10 morale; war on anyone else costs no morale.",
+  },
+  "declare-peace": {
+    title: "Declare peace",
+    text: "Offer peace to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline (a bot always accepts). Peace simply ends the war: no alliance comes with it.",
+    pros: "Ends the fighting: neither side can attack the other's land, and attacks already marching are called off.",
+    cons: "They may refuse, and a refused or ignored offer cannot be repeated for 40 ticks. Only possible during a war.",
+  },
+  "declare-alliance": {
+    title: "Declare alliance",
+    text: "Propose an alliance to another nation for 1 to 1000 ticks. It takes 4 ticks to deliver; then they have 12 ticks to answer (a bot always accepts). Allowed during a war: allying ends it.",
+    pros: "Move people and goods into each other's land, and if every surviving nation is allied, the wealthiest wins.",
+    cons: "They may refuse, and a refused or ignored proposal cannot be repeated for 40 ticks. A declaration of war by either side ends it.",
   },
 }
 
 /** The key into ORDER_TIPS for the start of a command or an order description, or null if it is not an order. */
 export function orderTipKey(text: string): string | null {
-  const word = text.trim().split(/\s+/)[0]?.toLowerCase() ?? ""
-  const key = word === "alliance" ? "ally" : word
+  const words = text.trim().toLowerCase().split(/\s+/)
+  const word = words[0] ?? ""
+  const key = word === "declare" ? `declare-${words[1] ?? ""}` : word
   return Object.prototype.hasOwnProperty.call(ORDER_TIPS, key) ? key : null
 }
 
@@ -164,7 +177,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   morale: {
     title: "Morale",
-    text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, 2 a tick while bandits are about, 2 when wildlife strikes or a rioter kills a soldier, and 10 when you attack an ally. It recovers slowly, up to 70, while the region is fed and free of bandits. Below 28 a riot can start.",
+    text: "0 to 100. Scales fighting strength and population growth. It falls by 1 a tick with no food, 2 a tick while bandits are about, 2 when wildlife strikes or a rioter kills a soldier, and 10 in every region when your nation declares war on an ally. It recovers slowly, up to 70, while the region is fed and free of bandits. Below 28 a riot can start.",
   },
   boat: {
     title: "Boat",
@@ -198,6 +211,18 @@ export const MODE_TIPS: Record<string, Tip> = {
     text: "One tick every 25 seconds. The fastest game: orders, harvests, weather and raids all come round quickly.",
     pros: "Short, tense games.",
     cons: "Demands constant attention, and a slow reply can cost you a region.",
+  },
+  "map-random": {
+    title: "Random land",
+    text: "A landmass made fresh for this game: 20 to 100 regions joined by paths, with terrain, people and stores rolled from the seed. Every homeland starts with 40 workers and 28 soldiers.",
+    pros: "Nobody knows the map in advance, and every start is equal.",
+    cons: "No familiar geography to plan around.",
+  },
+  "map-world": {
+    title: "World map",
+    text: "The real world in 55 regions, joined by land borders and sea lanes. Each region starts with its real people (one per 20 million) and real stores, so India begins with 85 and Greenland with 1; your homeland keeps them, and its economy adds to your treasury.",
+    pros: "Familiar geography, and a real choice of where to start: crowded and rich, or empty and remote.",
+    cons: "Starts are not equal: a small homeland is easy prey.",
   },
 }
 
@@ -238,7 +263,11 @@ export const NATION_TIPS: Record<string, Tip> = {
   Population: { title: "Population", text: "Workers, soldiers and farmers across all your regions. People on the move are counted too." },
   Alliances: {
     title: "Alliances",
-    text: "Nations allied with you, and the tick each pact ends. Attacking an ally breaks the pact and costs every region of yours 10 morale. If every surviving nation is allied, the game ends.",
+    text: "Nations allied with you, and the tick each pact ends. A declaration of war by either side breaks the pact. If every surviving nation is allied, the game ends.",
+  },
+  Wars: {
+    title: "Wars",
+    text: "Nations you are at war with. Only at war can either side attack the other's land. A war lasts until one side offers peace and the other accepts, or the two ally. Declaring war on an ally costs every region of the declaring nation 10 morale; on anyone else, nothing.",
   },
   "Proposals sent": {
     title: "Proposals sent",

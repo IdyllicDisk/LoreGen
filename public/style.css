@@ -84,6 +84,19 @@ main {
 #map .region.sel rect { stroke: #fff; stroke-width: 5; }
 #map .region:focus-visible rect { stroke: #6cb4ff; stroke-width: 5; }
 #map text { pointer-events: none; font-family: inherit; }
+/* The world map: real outlines filled by owner (or terrain while unclaimed), thin routes, small pins. */
+#map .wneutral { fill: #8f8a74; stroke: #0c0b09; stroke-width: 1; }
+#map .wland { stroke: #0c0b09; stroke-width: 1.2; cursor: pointer; outline: none; }
+#map .wland.own { stroke: var(--accent); stroke-width: 3; }
+#map .wland.sel { stroke: #fff; stroke-width: 4; }
+#map .wlink { stroke: #e3d6a8; stroke-width: 2.5; opacity: 0.8; stroke-linecap: round; pointer-events: none; }
+#map .wlink.sea { stroke-dasharray: 9 7; opacity: 0.6; }
+#map .wpin circle { stroke: #0c0b09; stroke-width: 2; }
+#map .wpin circle.fortified { stroke: #000; stroke-width: 4; }
+#map .wpin.own circle { stroke: var(--accent); stroke-width: 4; }
+#map .wpin.sel circle { stroke: #fff; stroke-width: 5; }
+#map .wpin:focus-visible circle { stroke: #6cb4ff; stroke-width: 5; }
+#map .wname { font-size: 13px; font-weight: 600; fill: #fff; stroke: #0c0b09; stroke-width: 3px; paint-order: stroke; }
 #map .rname { font-size: 14px; font-weight: 600; }
 #map .rsub { font-size: 10.5px; opacity: 0.85; }
 

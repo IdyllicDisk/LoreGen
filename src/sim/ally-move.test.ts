@@ -261,6 +261,7 @@ test("attacks still travel over your own land only, never through an ally's", ()
   const { world, alpha, beta, gamma, a, b, c } = chain()
   allyUp(alpha, beta)
   c.ownerId = gamma.id // the target lies beyond Beta's region, which is the only way across
+  world.wars.push({ a: alpha.id, b: gamma.id, declaredBy: alpha.id, startedTick: world.tick })
   a.soldiers = 20
   const refused = acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: c.id, soldiers: 5 })
   assert.equal(refused.ok, false)
@@ -275,7 +276,8 @@ test("attacks still travel over your own land only, never through an ally's", ()
 // ---- a second attack on a region that is already yours ---------------------------------------------------------------
 
 test("a second attack that arrives after the region was already taken is called off, and its soldiers go home unharmed", () => {
-  const { world, alpha, a, b } = chain()
+  const { world, alpha, beta, a, b } = chain()
+  world.wars.push({ a: alpha.id, b: beta.id, declaredBy: alpha.id, startedTick: world.tick })
   a.soldiers = 60
   a.training = 40
   b.soldiers = 0
@@ -304,7 +306,8 @@ test("a second attack that arrives after the region was already taken is called 
 })
 
 test("two attacks that land on the same tick do not fight each other: the second finds the region already won", () => {
-  const { world, alpha, a, b } = chain()
+  const { world, alpha, beta, a, b } = chain()
+  world.wars.push({ a: alpha.id, b: beta.id, declaredBy: alpha.id, startedTick: world.tick })
   a.soldiers = 60
   b.soldiers = 0
   const attack = acceptOrder(world, alpha.id, { type: "attack", fromRegionId: a.id, targetRegionId: b.id, soldiers: 20 })

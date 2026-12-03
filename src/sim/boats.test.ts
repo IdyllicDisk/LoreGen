@@ -409,6 +409,8 @@ function enemyAt(world: World, dest: Region, soldiers: number): { enemy: Nation;
   for (let i = 0; i < ASSEMBLE_TICKS; i++) advanceTick(world)
   const boat = world.boats.find((item) => item.nationId === enemy.id)!
   boat.regionId = dest.id
+  // The corsairs are at war with every player already in the world, so their boats and land can be fought.
+  for (const other of world.nations) if (!other.isBot && other.id !== enemy.id) world.wars.push({ a: other.id, b: enemy.id, declaredBy: other.id, startedTick: world.tick })
   return { enemy, boat }
 }
 
@@ -650,7 +652,7 @@ test("a boat sunk while another of its orders runs ends that order and frees the
   assert.equal(statusFor(world, nation.id)!.slotsUsed, 0)
 })
 
-test("a region lost while the boat waits turns the landing into an attack, and attacking an ally's coast breaks the alliance", () => {
+test("landing on another nation's coast needs a war on it: refused in peace or with an ally, an attack once at war", () => {
   const { world, nation, home } = seaside()
   home.soldiers = 60
   const boat = floatBoat(world, nation, home, { soldiers: 30, workers: 3, farmers: 0, cargo: {} })
@@ -660,26 +662,43 @@ test("a region lost while the boat waits turns the landing into an attack, and a
   shore.ownerId = rival.id
   shore.soldiers = 0
   boat.regionId = shore.id
+  const peace = acceptOrder(world, nation.id, { type: "land", targetRegionId: -1, boatId: boat.id })
+  assert.equal(peace.ok, false)
+  assert.match(peace.ok ? "" : peace.message, /not at war with them\. Declare war first/)
   nation.alliances.push({ nationId: rival.id, endsTick: 1_000_000 })
   rival.alliances.push({ nationId: nation.id, endsTick: 1_000_000 })
-  const result = acceptOrder(world, nation.id, { type: "land", targetRegionId: -1, boatId: boat.id })
-  assert.ok(result.ok, result.ok ? "" : result.message)
-  assert.equal(nation.alliances.length, 0, "the pact is broken")
-  assert.equal(rival.alliances.length, 0)
+  assert.equal(acceptOrder(world, nation.id, { type: "land", targetRegionId: -1, boatId: boat.id }).ok, false, "nor on an ally's")
+  nation.alliances.length = 0
+  rival.alliances.length = 0
+  world.wars.push({ a: nation.id, b: rival.id, declaredBy: nation.id, startedTick: world.tick })
+  const war = acceptOrder(world, nation.id, { type: "land", targetRegionId: -1, boatId: boat.id })
+  assert.ok(war.ok, war.ok ? "" : war.message)
+  // Peace made while the boat waits to land: the landing is called off.
+  world.wars = []
+  runUntil(world, war.order)
+  assert.equal(shore.ownerId, rival.id)
+  assert.equal(war.order.status, "interrupted")
 })
 
-test("sail is refused to a shore where an ally's boat lies, and fights an enemy's there", () => {
+test("sail is refused to a shore where the boat of a nation you are not at war with lies, and fights an enemy's there", () => {
   const { world, nation, home } = seaside()
   const mine = floatBoat(world, nation, home, { soldiers: 10, workers: 3, farmers: 0, cargo: {} })
   const dest = regionById(world, home.neighbors[0]!)
   const { enemy } = enemyAt(world, dest, 2)
-  nation.alliances.push({ nationId: enemy.id, endsTick: 1_000_000 })
-  enemy.alliances.push({ nationId: nation.id, endsTick: 1_000_000 })
-  const refused = acceptOrder(world, nation.id, { type: "sail", boatId: mine.id, targetRegionId: dest.id })
-  assert.equal(refused.ok, false)
-  if (!refused.ok) assert.match(refused.message, /your ally/)
-  nation.alliances.length = 0
-  enemy.alliances.length = 0
+  const wars = world.wars
+  world.wars = []
+  for (const allied of [true, false]) {
+    if (allied) {
+      nation.alliances.push({ nationId: enemy.id, endsTick: 1_000_000 })
+      enemy.alliances.push({ nationId: nation.id, endsTick: 1_000_000 })
+    }
+    const refused = acceptOrder(world, nation.id, { type: "sail", boatId: mine.id, targetRegionId: dest.id })
+    assert.equal(refused.ok, false)
+    if (!refused.ok) assert.match(refused.message, /not at war with them/)
+    nation.alliances.length = 0
+    enemy.alliances.length = 0
+  }
+  world.wars = wars
   assert.ok(acceptOrder(world, nation.id, { type: "sail", boatId: mine.id, targetRegionId: dest.id }).ok)
 })
 

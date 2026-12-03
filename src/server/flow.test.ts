@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { DEFAULT_MODE, GAME_MODES, LOBBY_MS, REMATCH_MS, castVote, lobbyFlow, playingFlow, restoreFlow, voteCounts, winningMode } from "./flow.js"
+import { DEFAULT_MAP, DEFAULT_MODE, GAME_MODES, MAP_CHOICES, REMATCH_MS, STAGE_MS, castMapVote, castVote, closeMapVote, lobbyFlow, mapVoteCounts, playingFlow, restoreFlow, voteCounts, winningMap, winningMode } from "./flow.js"
 import type { Flow, ModeId } from "./flow.js"
 
 /** A lobby in which the given nations vote in order. */
@@ -20,7 +20,7 @@ test("the three modes run at one tick every 45 minutes, every 45 seconds and eve
     ],
   )
   assert.equal(DEFAULT_MODE, "classic")
-  assert.equal(LOBBY_MS, 10 * 60_000)
+  assert.equal(STAGE_MS, 5 * 60_000, "each of the two votes lasts five minutes")
   assert.equal(REMATCH_MS, 10 * 60_000)
 })
 
@@ -102,4 +102,48 @@ test("a saved flow is rebuilt exactly, and a damaged one is refused", () => {
   ]) {
     assert.equal(restoreFlow(JSON.parse(JSON.stringify(bad ?? null))), null, JSON.stringify(bad))
   }
+})
+
+// ---- the map vote ----------------------------------------------------------------------------------------------------
+
+test("a lobby opens on the map vote: random land or the world map, random when nobody votes", () => {
+  assert.deepEqual(MAP_CHOICES.map((map) => [map.id, map.label]), [["random", "Random land"], ["world", "World map"]])
+  const flow = lobbyFlow(1000)
+  assert.equal(flow.stage, "map")
+  assert.equal(DEFAULT_MAP, "random")
+  assert.equal(winningMap(flow), "random")
+  assert.deepEqual(castMapVote(flow, "v1", "world"), { ok: true, message: "You voted for the world map." })
+  assert.deepEqual(castMapVote(flow, "v1", "world"), { ok: false, message: "You have already voted for the world map." })
+  assert.equal(winningMap(flow), "world")
+  assert.ok(castMapVote(flow, "v2", "random").ok)
+  assert.equal(winningMap(flow), "world", "a tie goes to the map that got there first")
+  assert.ok(castMapVote(flow, "v3", "random").ok)
+  assert.deepEqual(mapVoteCounts(flow), { random: 2, world: 1 })
+  assert.equal(winningMap(flow), "random")
+  assert.deepEqual(castMapVote(flow, "v3", null), { ok: true, message: "Your map vote has been removed." })
+  assert.equal(castMapVote(flow, "v3", "moon" as "world").ok, false)
+})
+
+test("closing the map vote opens the speed vote for another full stage, and map votes are then refused", () => {
+  const flow = lobbyFlow(1000)
+  flow.lobbyEndsAt = 5000
+  castMapVote(flow, "v1", "world")
+  assert.equal(closeMapVote(flow, 5000, STAGE_MS), "world")
+  assert.equal(flow.stage, "speed")
+  assert.equal(flow.lobbyEndsAt, 5000 + STAGE_MS)
+  assert.deepEqual(castMapVote(flow, "v2", "random"), { ok: false, message: "The map vote is closed." })
+  assert.deepEqual(castMapVote(playingFlow(1000), "v2", "random"), { ok: false, message: "The map vote is closed." })
+})
+
+test("a saved lobby keeps its stage and map votes, and an older lobby save is at the speed vote", () => {
+  const flow = lobbyFlow(1000)
+  castMapVote(flow, "v1", "world")
+  flow.lobbyEndsAt = 99
+  assert.deepEqual(restoreFlow(JSON.parse(JSON.stringify(flow))), flow)
+  const old = { phase: "lobby", lobbyEndsAt: 5, votes: {}, voteSeq: 0, mode: null, tickMs: 1000, endedAt: null }
+  const restored = restoreFlow(old)!
+  assert.equal(restored.stage, "speed", "before the map vote existed, the lobby was the speed vote")
+  assert.deepEqual(restored.mapVotes, {})
+  assert.equal(restoreFlow({ ...flow, mapVotes: { v: { mode: "moon", seq: 1 } } }), null)
+  assert.equal(restoreFlow({ ...flow, mapVotes: [] }), null)
 })

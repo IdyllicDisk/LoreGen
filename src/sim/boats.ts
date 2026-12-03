@@ -22,7 +22,7 @@ import {
 } from "./formulas.js"
 import type { BattleCalc } from "./formulas.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
-import { addSoldiers, areAllied, assaultRegion, betrayAlly, pushOrder, record, reservedHeadcount, whole } from "./orders.js"
+import { addSoldiers, assaultRegion, atWar, pushOrder, record, reservedHeadcount, warRequiredReason, whole } from "./orders.js"
 import type { AcceptResult } from "./orders.js"
 import { clamp, hashRandom } from "./rng.js"
 import { quellingSoldiers } from "./quell.js"
@@ -330,7 +330,8 @@ export function acceptSail(world: World, nation: Nation, draft: OrderDraft, used
   if (there) {
     const owner = nationById(world, there.nationId)
     if (there.nationId === nation.id) return fail(`${boatName(there)} of yours already lies off ${dest.name}.`)
-    if (owner && areAllied(nation, owner)) return fail(`${owner.name}, your ally, has a boat off ${dest.name}. Choose other waters.`)
+    // Boats only fight boats of a nation at war with theirs.
+    if (!atWar(world, nation.id, there.nationId)) return fail(`${owner?.name ?? "Another nation"} has a boat off ${dest.name}, and you are not at war with them. Choose other waters.`)
   }
   const length = seaPathLength(world.regions, from.id, dest.id)
   if (length == null) return fail(`There is no way by sea from ${from.name} to ${dest.name}.`)
@@ -381,13 +382,11 @@ export function resolveSail(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   if (!boat || !dest) return finishBoatOrderLost(world, order)
   const from = regionById(world, boat.regionId)
-  const nation = nationById(world, order.nationId)
   const there = boatAt(world, dest.id, boat.id)
   let calc: BattleCalc | undefined
   let blocked = false
   if (there) {
-    const owner = nationById(world, there.nationId)
-    if (there.nationId === boat.nationId || (nation && owner && areAllied(nation, owner))) blocked = true
+    if (there.nationId === boat.nationId || !atWar(world, boat.nationId, there.nationId)) blocked = true
     else calc = fightBoats(boat, there, dest.condition)
   }
   const arrived = !blocked && (calc === undefined || calc.success)
@@ -451,9 +450,9 @@ export function acceptLand(world: World, nation: Nation, draft: OrderDraft, used
     if (crowded) return fail(crowded)
   } else {
     if (boat.soldiers < 1) return fail(`${region.name} is not yours, so landing there is an attack, and ${boatName(boat)} has no soldiers.`)
-    // Striking an ally ends the alliance and shakes the whole nation, exactly as an attack does.
-    const victim = region.ownerId ? nationById(world, region.ownerId) : undefined
-    if (victim && areAllied(nation, victim)) betrayAlly(world, nation, victim, region)
+    // Landing on another nation's shore is an attack, so it needs a war declared on that nation.
+    const notAtWar = warRequiredReason(world, nation.id, region)
+    if (notAtWar) return fail(notAtWar)
   }
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -523,6 +522,7 @@ export function resolveLand(world: World, order: GameOrder): Outcome {
 
   // Not the nation's land (it never was, or it was lost while the boat waited): coming ashore is an attack.
   if (boat.soldiers < 1) return stop("it is not yours and no soldiers are aboard")
+  if (warRequiredReason(world, order.nationId, region)) return stop("its owner is not at war with you")
   const attackers = boat.soldiers
   const { calc, loot } = assaultRegion(
     world,

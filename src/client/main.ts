@@ -16,6 +16,10 @@ interface RegionPublic {
   color: string | null
   neighbors: number[]
   marks: { village: boolean; castle: boolean; farmhouse: boolean; fortified: boolean }
+  /** World map only. */
+  code?: string
+  short?: string
+  sea?: number[]
 }
 interface BoatPublic {
   id: number
@@ -48,6 +52,8 @@ interface BoatSheet {
   unrest: "riot" | "bandits" | null
 }
 interface MapView {
+  kind: "random" | "world"
+  wrapWidth?: number
   regions: RegionPublic[]
   nations: { id: string; name: string; color: string; isBot: boolean }[]
   boats: BoatPublic[]
@@ -64,8 +70,9 @@ interface StatusView {
   population: number
   orders: { id: string; text: string; resolvesAtTick: number }[]
   alliances: { name: string; endsTick: number }[]
+  wars: { name: string; declaredByUs: boolean; sinceTick: number }[]
   allianceRequests: AllianceRequestView[]
-  proposals: { toName: string; expiresTick: number }[]
+  proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" }[]
 }
 interface AllianceRequestView {
   id: string
@@ -73,6 +80,7 @@ interface AllianceRequestView {
   fromRegions: number
   fromWealth: number
   expiresTick: number
+  kind: "alliance" | "peace"
   lengthTicks: number
 }
 interface RegionSheet {
@@ -125,8 +133,15 @@ interface GameModeView {
 }
 interface FlowView {
   phase: "lobby" | "playing"
-  /** When voting closes. Null until the first nation is founded. */
+  /** In the lobby: "map" while visitors vote on the map (no nations yet), then "speed" while nations vote on speed. */
+  stage: "map" | "speed"
+  /** When the current vote closes. Null until its clock starts. */
   lobbyEndsAt: number | null
+  /** The map this world is on, and the map vote. */
+  map: "random" | "world"
+  maps: { id: string; label: string }[]
+  mapVotes: Record<string, number>
+  myMapVote: string | null
   /** When a finished game gives way to a new lobby. */
   rematchAt: number | null
   mode: string | null
@@ -183,6 +198,7 @@ const BOAT_GAP = 8
 const FORT_GAP = 5
 const MAP_PAD = 100
 const TOKEN_KEY = "loregen.token"
+const VOTER_KEY = "loregen.voter"
 const CHAT_READ_KEY = "loregen.chatRead"
 const CHAT_CLIENT_KEPT = 600
 const HELP = [
@@ -198,7 +214,9 @@ const HELP = [
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>  (sent to an ally's region, they become the ally's; the route may only cross your land and allies' land)",
   "attack <region> [from <region>] with <n> soldiers",
   "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
-  "ally <nation> for <n> ticks",
+  "declare war on <nation>  (needed before attacking its land; on an ally it ends the alliance and costs every region of yours 10 morale)",
+  "declare peace with <nation>  (offers to end a war; they accept or decline)",
+  "declare alliance with <nation> for <n> ticks  (they accept or decline; allowed during a war, and ends it)",
   "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; a boat needs at least one worker, soldier or farmer; where one of yours already lies it is loaded further)",
   "fish boat <n> with <n> workers",
   "sail boat <n> to <region>  (an enemy boat there is attacked)",
@@ -237,6 +255,26 @@ function loadToken(): string | undefined {
     return undefined
   }
 }
+/** This browser's own random id, kept for good, so its map vote is counted once however many tabs it opens. */
+function voterId(): string {
+  try {
+    const kept = localStorage.getItem(VOTER_KEY)
+    if (kept && /^[0-9a-f]{32}$/.test(kept)) return kept
+  } catch {
+    // Storage may be off: then the id lasts for this page only.
+  }
+  const bytes = new Uint8Array(16)
+  crypto.getRandomValues(bytes)
+  const made = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+  try {
+    localStorage.setItem(VOTER_KEY, made)
+  } catch {
+    // As above.
+  }
+  return made
+}
+const VOTER = voterId()
+
 function saveToken(token: string | null): void {
   try {
     if (token) localStorage.setItem(TOKEN_KEY, token)
@@ -275,6 +313,8 @@ let homelandId: number | null = null
 let clockOffset = 0
 let zoom: "fit" | number = "fit"
 let view = { x: 0, y: 0, w: 800, h: 540 }
+/** Which kind of map was drawn last, so a change of map (after the lobby's map vote) starts the view afresh. */
+let drawnKind: "random" | "world" | null = null
 let centred = false
 let chatMessages: ChatMsg[] = []
 let chatTab: "global" | "private" = "global"
@@ -317,6 +357,7 @@ const els = {
   border: $("border"),
   log: $("log"),
   lobby: $("lobby"),
+  lobbyTitle: $("lobby-title"),
   lobbyNote: $("lobby-note"),
   lobbyModes: $("lobby-modes"),
   lobbyTimer: $("lobby-timer"),
@@ -368,7 +409,7 @@ function connect(): void {
   ws.addEventListener("open", () => {
     retryMs = 1000
     setConn("Connected", "ok")
-    send({ type: "hello", token: loadToken() })
+    send({ type: "hello", token: loadToken(), voter: VOTER })
   })
   ws.addEventListener("message", (event) => {
     let message: ServerMsg
@@ -581,7 +622,8 @@ function renderChat(current: StateMsg): void {
 
 function scaleNow(): number {
   if (typeof zoom === "number") return zoom
-  return Math.min(1, Math.max(0.6, (els.mapScroll.clientWidth || 700) / view.w))
+  // The world map is wide: "fit" shrinks it to the window's width, further than a random map ever needs.
+  return Math.min(1, Math.max(drawnKind === "world" ? 0.15 : 0.6, (els.mapScroll.clientWidth || 700) / view.w))
 }
 
 function sizeMap(): void {
@@ -597,7 +639,7 @@ function setZoom(next: "fit" | number): void {
   const before = scaleNow()
   const centreX = (box.scrollLeft + box.clientWidth / 2) / before + view.x
   const centreY = (box.scrollTop + box.clientHeight / 2) / before + view.y
-  zoom = typeof next === "number" ? Math.min(2.5, Math.max(0.3, next)) : next
+  zoom = typeof next === "number" ? Math.min(2.5, Math.max(drawnKind === "world" ? 0.15 : 0.3, next)) : next
   sizeMap()
   const after = scaleNow()
   box.scrollLeft = (centreX - view.x) * after - box.clientWidth / 2
@@ -626,7 +668,211 @@ function pointsAttr(patch: LandPatch): string {
   return patch.points.map((p) => `${Math.round(p.x * 10) / 10},${Math.round(p.y * 10) / 10}`).join(" ")
 }
 
+// ---- the world map ---------------------------------------------------------------------------------------------------
+
+/** Outlines of the world map's regions, fetched once from the server (they never change). */
+interface WorldGeometry {
+  width: number
+  height: number
+  view: { x: number; y: number; w: number; h: number }
+  land: string
+  regions: { id: number; code: string; path: string }[]
+}
+let worldGeometry: WorldGeometry | null = null
+let worldGeometryAsked = false
+
+function loadWorldGeometry(): void {
+  if (worldGeometryAsked) return
+  worldGeometryAsked = true
+  fetch("/api/world-geometry")
+    .then((response) => (response.ok ? (response.json() as Promise<WorldGeometry>) : Promise.reject(new Error(String(response.status)))))
+    .then((geometry) => {
+      worldGeometry = geometry
+      render()
+    })
+    .catch(() => {
+      // Try again on the next render: the map still works without outlines, as pins and routes.
+      worldGeometryAsked = false
+    })
+}
+
+/** World-map pictures are drawn at this share of their size on the random map, so crowded regions stay readable. */
+const WORLD_SPRITE = 0.5
+const PIN_R = 10
+
+/**
+ * The real-world map: each region's outline filled with its owner's colour (or its terrain while unclaimed), routes as thin
+ * lines (sea lanes dashed, and drawn off the edges where they cross the date line), and a small pin per region carrying
+ * its name and the same pictures as the random map. Clicking an outline or a pin selects the region.
+ */
+function renderWorldMap(current: StateMsg): void {
+  const regions = current.map.regions
+  const byId = new Map(regions.map((region) => [region.id, region]))
+  const mine = new Set(current.info?.ownRegions.map((region) => region.id) ?? [])
+  loadWorldGeometry()
+  const geometry = worldGeometry
+  if (geometry) view = { ...geometry.view }
+  else if (regions.length) {
+    const xs = regions.map((region) => region.x)
+    const ys = regions.map((region) => region.y)
+    view = { x: Math.min(...xs) - MAP_PAD, y: Math.min(...ys) - MAP_PAD, w: Math.max(...xs) - Math.min(...xs) + 2 * MAP_PAD, h: Math.max(...ys) - Math.min(...ys) + 2 * MAP_PAD }
+  }
+  sizeMap()
+  els.map.replaceChildren()
+
+  const choose = (region: RegionPublic): void => {
+    selectedId = region.id
+    selectedBoatId = null
+    pickHomeland(current, region)
+    render()
+  }
+  const clickable = (element: SVGElement, region: RegionPublic): void => {
+    element.addEventListener("click", () => choose(region))
+    element.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault()
+        choose(region)
+      }
+    })
+  }
+
+  if (geometry) {
+    els.map.append(s("path", { class: "wneutral", d: geometry.land, "fill-rule": "evenodd" }))
+    const lands = s("g", { class: "wlands" })
+    for (const outline of geometry.regions) {
+      const region = byId.get(outline.id)
+      if (!region) continue
+      const classes = ["wland"]
+      if (region.id === selectedId) classes.push("sel")
+      if (mine.has(region.id)) classes.push("own")
+      const fill = region.color ?? TERRAIN_FILL[region.terrain] ?? "#888888"
+      const path = s("path", { class: classes.join(" "), d: outline.path, fill, "fill-rule": "evenodd", ...tipAttrs("region", region.id) })
+      clickable(path, region)
+      lands.append(path)
+    }
+    els.map.append(lands)
+  }
+
+  // Routes. A route longer than half the map's width runs the other way round, off one edge and in from the other.
+  const wrap = current.map.wrapWidth ?? 0
+  const routes = s("g", { class: "wlinks" })
+  for (const region of regions) {
+    for (const other of region.neighbors) {
+      const to = byId.get(other)
+      if (!to || other < region.id) continue
+      const sea = (region.sea ?? []).includes(other)
+      const cls = sea ? "wlink sea" : "wlink"
+      const dx = to.x - region.x
+      if (wrap && Math.abs(dx) > wrap / 2) {
+        const shift = dx > 0 ? -wrap : wrap
+        routes.append(s("line", { class: cls, x1: region.x, y1: region.y, x2: to.x + shift, y2: to.y }))
+        routes.append(s("line", { class: cls, x1: region.x - shift, y1: region.y, x2: to.x, y2: to.y }))
+      } else {
+        routes.append(s("line", { class: cls, x1: region.x, y1: region.y, x2: to.x, y2: to.y }))
+      }
+    }
+  }
+  els.map.append(routes)
+
+  for (const region of regions) {
+    const classes = ["region", "wpin"]
+    if (mine.has(region.id)) classes.push("own")
+    if (region.id === selectedId) classes.push("sel")
+    if (region.id === homelandId) classes.push("home")
+    const marks = region.marks
+    const sprites: SVGElement[] = []
+    const scaled = (kind: "village" | "farmhouse" | "castle") => ({ w: SPRITE[kind].w * WORLD_SPRITE, h: SPRITE[kind].h * WORLD_SPRITE })
+    if (marks.village) {
+      const size = scaled("village")
+      sprites.push(s("image", { class: "sprite village", href: "img/village.png", x: region.x - size.w / 2, y: region.y - PIN_R - size.h - 2, width: size.w, height: size.h }))
+    }
+    if (marks.farmhouse) {
+      const size = scaled("farmhouse")
+      sprites.push(s("image", { class: "sprite farmhouse", href: "img/farmhouse.png", x: region.x - PIN_R - size.w - 2, y: region.y - size.h / 2, width: size.w, height: size.h }))
+    }
+    if (marks.castle) {
+      const size = scaled("castle")
+      sprites.push(s("image", { class: "sprite castle", href: "img/castle.png", x: region.x + PIN_R + 2, y: region.y - size.h / 2, width: size.w, height: size.h }))
+    }
+    const ring = marks.fortified ? [s("circle", { class: "fortified", cx: region.x, cy: region.y, r: PIN_R + 4, fill: "none" })] : []
+    const group = s(
+      "g",
+      { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}`, ...tipAttrs("region", region.id) },
+      ...sprites,
+      ...ring,
+      s("circle", { cx: region.x, cy: region.y, r: PIN_R, fill: region.color ?? "#d9ceb2" }),
+      s("text", { class: "wname", x: region.x, y: region.y + PIN_R + 15, "text-anchor": "middle" }, region.short ?? region.name),
+    )
+    clickable(group, region)
+    els.map.append(group)
+  }
+
+  // Boats lie just off their region's pin, on the side away from its neighbours.
+  for (const boat of current.map.boats) {
+    const region = byId.get(boat.regionId)
+    if (!region) continue
+    const around = region.neighbors.map((id) => byId.get(id)).filter((item): item is RegionPublic => item !== undefined)
+    let ax = 0
+    let ay = 1
+    if (around.length) {
+      const mx = around.reduce((sum, item) => sum + item.x, 0) / around.length
+      const my = around.reduce((sum, item) => sum + item.y, 0) / around.length
+      const length = Math.hypot(region.x - mx, region.y - my)
+      if (length > 1e-6) {
+        ax = (region.x - mx) / length
+        ay = (region.y - my) / length
+      }
+    }
+    const w = SPRITE.boat.w * 0.7
+    const hgt = SPRITE.boat.h * 0.7
+    const x = region.x + ax * 34
+    const y = region.y + ay * 34
+    const group = s(
+      "g",
+      { class: boat.id === selectedBoatId ? "boat sel" : "boat", tabindex: 0, role: "button", "aria-label": `${boat.name}, ${boat.ownerName}, off ${region.name}`, ...tipAttrs("boat", boat.id) },
+      s("ellipse", { class: "boat-halo", cx: x, cy: y + hgt / 2 - 3, rx: w / 2 + 4, ry: 6, fill: boat.color }),
+      s("image", { class: "boat-sprite", href: "img/boat.png", x: x - w / 2, y: y - hgt / 2, width: w, height: hgt }),
+    )
+    const chooseBoat = (): void => {
+      selectedBoatId = boat.id
+      selectedId = boat.regionId
+      render()
+    }
+    group.addEventListener("click", (event) => {
+      event.stopPropagation()
+      chooseBoat()
+    })
+    group.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault()
+        chooseBoat()
+      }
+    })
+    els.map.append(group)
+  }
+
+  const home = current.info?.ownRegions[0]
+  els.zoomHome.hidden = !home
+  if (!centred && geometry) {
+    centred = true
+    const target = home ? byId.get(home.id) : undefined
+    centreOn(target ?? { x: view.x + view.w / 2, y: view.y + view.h / 2 })
+  }
+}
+
 function renderMap(current: StateMsg): void {
+  // When the map changes kind (the lobby's map vote), the view starts afresh.
+  if (drawnKind !== current.map.kind) {
+    // Region numbers mean other places on the new map, so nothing chosen on the old one carries over.
+    if (drawnKind !== null) {
+      selectedId = null
+      selectedBoatId = null
+      homelandId = null
+    }
+    drawnKind = current.map.kind
+    centred = false
+  }
+  if (current.map.kind === "world") return renderWorldMap(current)
   const regions = current.map.regions
   const byId = new Map(regions.map((region) => [region.id, region]))
   const mine = new Set(current.info?.ownRegions.map((region) => region.id) ?? [])
@@ -823,6 +1069,7 @@ function boatSpot(region: RegionPublic, byId: Map<number, RegionPublic>): { x: n
 /** Before a nation is founded, the first unclaimed region the player clicks becomes their homeland. */
 function pickHomeland(current: StateMsg, region: RegionPublic): void {
   if (current.info || current.homelandsOpen <= 0 || homelandId !== null) return
+  if (current.flow.phase === "lobby" && current.flow.stage === "map") return
   if (region.ownerId !== null) {
     say(els.claimMsg, `${region.name} is held by ${region.ownerName ?? "another nation"}. Click an unclaimed region for your homeland.`, false)
     return
@@ -967,8 +1214,16 @@ function renderSelected(current: StateMsg): void {
       else quick("Assemble boat", `assemble boat at ${region.name} with 5 workers, 2 soldiers and 10 food`)
     }
   } else {
-    quick("Attack", `attack ${region.name} with 10 soldiers`)
-    if (region.ownerName) quick("Seek alliance", `ally ${region.ownerName} for 100 ticks`)
+    const status = current.info?.status
+    const atWarWith = region.ownerName !== null && (status?.wars.some((item) => item.name === region.ownerName) ?? false)
+    const alliedWith = region.ownerName !== null && (status?.alliances.some((item) => item.name === region.ownerName) ?? false)
+    // Unclaimed land can be attacked at any time; another nation's only once war is declared on it.
+    if (region.ownerName === null || atWarWith) quick("Attack", `attack ${region.name} with 10 soldiers`)
+    if (region.ownerName && status) {
+      if (atWarWith) quick("Declare peace", `declare peace with ${region.ownerName}`)
+      else quick("Declare war", `declare war on ${region.ownerName}`)
+      if (!alliedWith) quick("Declare alliance", `declare alliance with ${region.ownerName} for 100 ticks`)
+    }
     // An ally's land can be sent goods, from any region of yours with a route through friendly land.
     const source = current.info?.ownRegions[0]
     if (source && region.ownerName && current.info?.status.alliances.some((item) => item.name === region.ownerName)) {
@@ -1008,11 +1263,21 @@ function renderRequests(current: StateMsg): void {
       const decline = h("button", { type: "button" }, "Decline")
       accept.addEventListener("click", () => reply(true))
       decline.addEventListener("click", () => reply(false))
+      const holds = `They hold ${request.fromRegions} region${request.fromRegions === 1 ? "" : "s"} and ${request.fromWealth} wealth.`
+      if (request.kind === "peace") {
+        return h(
+          "div",
+          { class: "request" },
+          h("p", {}, h("strong", {}, request.fromName), ` offers peace. ${holds}`),
+          h("p", { class: "effects" }, `Accepting ends your war: neither side can attack the other's land, and attacks on the march are called off. No alliance comes with it. Declining keeps the war on, and they cannot offer again for a while. Answer by tick ${request.expiresTick}.`),
+          h("div", { class: "actions" }, accept, decline),
+        )
+      }
       return h(
         "div",
         { class: "request" },
-        h("p", {}, h("strong", {}, request.fromName), ` proposes an alliance. They hold ${request.fromRegions} region${request.fromRegions === 1 ? "" : "s"} and ${request.fromWealth} wealth.`),
-        h("p", { class: "effects" }, `The alliance would last ${request.lengthTicks} ticks from the moment you accept. Declining changes nothing, but they cannot ask again for a while. Answer by tick ${request.expiresTick}.`),
+        h("p", {}, h("strong", {}, request.fromName), ` proposes an alliance. ${holds}`),
+        h("p", { class: "effects" }, `The alliance would last ${request.lengthTicks} ticks from the moment you accept, and would end any war between you. Declining changes nothing, but they cannot ask again for a while. Answer by tick ${request.expiresTick}.`),
         h("div", { class: "actions" }, accept, decline),
       )
     }),
@@ -1026,6 +1291,14 @@ function renderPanel(current: StateMsg): void {
   els.claim.hidden = info !== null || current.ending !== null
   els.game.hidden = info === null
   if (!info) {
+    // During the map vote nobody can found a nation: the map may still change.
+    if (current.flow.phase === "lobby" && current.flow.stage === "map") {
+      homelandId = null
+      els.claimNote.textContent = "Nations are founded once the map vote closes. Vote on the map in the lobby card."
+      els.claimForm.hidden = true
+      els.claimChoice.hidden = true
+      return
+    }
     const open = current.homelandsOpen
     els.claimNote.textContent =
       open > 0 ? `${open} of ${current.homelandsTotal} homelands are still open.` : "Every homeland has been claimed. You may watch the world unfold."
@@ -1063,7 +1336,8 @@ function renderPanel(current: StateMsg): void {
         ["Regions", String(status.regions)],
         ["Population", String(status.population)],
         ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (until tick ${item.endsTick})`).join(", ") : "none"],
-        ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
+        ["Wars", status.wars.length ? status.wars.map((item) => `${item.name} (since tick ${item.sinceTick}${item.declaredByUs ? ", declared by you" : ""})`).join(", ") : "none"],
+        ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.kind === "peace" ? "peace to" : "alliance to"} ${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
         ["Conflicts", info.conflicts.length ? info.conflicts.map((item) => `${item.kind} in ${item.regionName} (${item.intensity})`).join("; ") : "none"],
       ]),
     ),
@@ -1148,6 +1422,8 @@ function renderLobby(current: StateMsg): void {
   const open = flow.phase === "lobby" && current.ending === null
   els.lobby.hidden = !open
   if (!open) return
+  if (flow.stage === "map") return renderMapVote(current)
+  els.lobbyTitle.textContent = "Choose a game mode"
   const claimed = current.info !== null
   els.lobbyNote.textContent = claimed
     ? "Vote on how fast this game runs. The most votes wins; a tie goes to the mode that got there first, and with no votes the game is Classic."
@@ -1173,6 +1449,33 @@ function renderLobby(current: StateMsg): void {
   renderClock()
 }
 
+/** The first stage of the lobby: everyone present votes on the map. Nobody can found a nation until it closes. */
+function renderMapVote(current: StateMsg): void {
+  const flow = current.flow
+  els.lobbyTitle.textContent = "Choose the map"
+  els.lobbyNote.textContent =
+    "Vote on the map for this game: a randomly made landmass, or the real world in 55 regions with real populations. The most votes wins; a tie goes to the map that got there first, and with no votes the land is random. Nations are founded once this vote closes, and then you vote on the game's speed."
+  els.lobbyModes.replaceChildren(
+    ...flow.maps.map((map) => {
+      const votes = flow.mapVotes[map.id] ?? 0
+      const button = h(
+        "button",
+        { type: "button", class: flow.myMapVote === map.id ? "mode chosen" : "mode", ...tipAttrs("mode", `map-${map.id}`) },
+        h("strong", {}, map.label),
+        h("span", { class: "pace" }, map.id === "world" ? "55 real regions" : "20 to 100 regions"),
+        h("span", { class: "count" }, `${votes} vote${votes === 1 ? "" : "s"}`),
+      )
+      button.addEventListener("click", () => {
+        awaitingVote = true
+        send({ type: "map-vote", map: map.id })
+      })
+      return button
+    }),
+  )
+  els.lobbyClear.hidden = flow.myMapVote === null
+  renderClock()
+}
+
 function renderClock(): void {
   if (!state) return
   const now = Date.now() + clockOffset
@@ -1180,8 +1483,14 @@ function renderClock(): void {
   const lobby = flow.phase === "lobby" && state.ending === null
   if (lobby) {
     const closes = flow.lobbyEndsAt === null ? null : leftText(flow.lobbyEndsAt - now)
-    els.clock.textContent = closes === null ? "Lobby · waiting for the first nation" : `Lobby · voting closes in ${closes}`
-    els.lobbyTimer.textContent = closes === null ? "The vote opens when the first nation is founded, and then lasts 10 minutes." : `Voting closes in ${closes}.`
+    const what = flow.stage === "map" ? "map vote" : "speed vote"
+    els.clock.textContent = closes === null ? (flow.stage === "map" ? "Lobby · waiting for players" : "Lobby · waiting for the first nation") : `Lobby · ${what} closes in ${closes}`
+    els.lobbyTimer.textContent =
+      closes === null
+        ? flow.stage === "map"
+          ? "The map vote opens when the first player arrives, and lasts 5 minutes."
+          : "The speed vote waits for the first nation to be founded, and then lasts 5 minutes."
+        : `The ${what} closes in ${closes}.`
   } else if (state.ending) {
     els.clock.textContent = `Tick ${state.tick} · game over`
   } else {
@@ -1192,7 +1501,8 @@ function renderClock(): void {
 
 els.lobbyClear.addEventListener("click", () => {
   awaitingVote = true
-  send({ type: "vote", mode: null })
+  if (state?.flow.stage === "map") send({ type: "map-vote", map: null })
+  else send({ type: "vote", mode: null })
 })
 
 // ---- input ----------------------------------------------------------------

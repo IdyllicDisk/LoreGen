@@ -1,5 +1,9 @@
-// How a game begins: a lobby where nations vote on the speed of the game, then play at the winning speed.
-// Pure functions over plain data, so the voting rules can be tested without a server.
+// How a game begins: a lobby in two stages. First everyone present votes on the map (a random landmass or the real world);
+// nobody can found a nation yet. Then nations are founded on the winning map, and they vote on the speed of the game.
+// When that vote closes the game plays at the winning speed. Pure functions over plain data, so the voting rules can be
+// tested without a server.
+
+import type { MapKind } from "../sim/types.js"
 
 export type ModeId = "campaign" | "classic" | "frenzy"
 
@@ -19,22 +23,43 @@ export const GAME_MODES: readonly GameMode[] = [
 /** The mode played when nobody votes. */
 export const DEFAULT_MODE: ModeId = "classic"
 
-/** How long voting stays open once the first nation is founded. */
-export const LOBBY_MS = 10 * 60_000
+export interface MapChoice {
+  id: MapKind
+  label: string
+}
+
+export const MAP_CHOICES: readonly MapChoice[] = [
+  { id: "random", label: "Random land" },
+  { id: "world", label: "World map" },
+]
+
+/** The map played when nobody votes: the random landmass the game has always had. */
+export const DEFAULT_MAP: MapKind = "random"
+
+/** How long each stage of voting stays open: the map vote, then the speed vote. */
+export const STAGE_MS = 5 * 60_000
 
 /** How long a finished game stays on screen before a new lobby opens. */
 export const REMATCH_MS = 10 * 60_000
 
-export interface Vote {
-  mode: ModeId
+export interface Vote<T = ModeId> {
+  mode: T
   /** Order in which votes were cast. Casting a vote again, even for the same mode after removing it, takes a new place. */
   seq: number
 }
 
 export interface Flow {
   phase: "lobby" | "playing"
-  /** When voting closes. Null until the first nation is founded. */
+  /** Lobby only: "map" while the map is chosen (nobody may found a nation), then "speed" while nations vote on speed. */
+  stage: "map" | "speed"
+  /**
+   * When the current stage closes. The map vote's clock starts when the first player arrives; the speed vote's when the
+   * map vote closes, or, if nobody has founded a nation by the time it would close, when the first nation is founded.
+   */
   lobbyEndsAt: number | null
+  /** Visitor id -> that visitor's map vote. Visitors are browsers: nobody has a nation yet. */
+  mapVotes: Record<string, Vote<MapKind>>
+  mapVoteSeq: number
   /** Nation id -> that nation's vote. */
   votes: Record<string, Vote>
   voteSeq: number
@@ -56,12 +81,73 @@ export function isModeId(value: unknown): value is ModeId {
 
 /** A game already under way, ticking at the given speed (no lobby). */
 export function playingFlow(tickMs: number): Flow {
-  return { phase: "playing", lobbyEndsAt: null, votes: {}, voteSeq: 0, mode: null, tickMs, endedAt: null }
+  return { phase: "playing", stage: "speed", lobbyEndsAt: null, mapVotes: {}, mapVoteSeq: 0, votes: {}, voteSeq: 0, mode: null, tickMs, endedAt: null }
 }
 
-/** A fresh lobby. Its clock starts when the first nation is founded. */
+/** A fresh lobby, at the map vote. Its clock starts when the first player arrives. */
 export function lobbyFlow(tickMs: number): Flow {
-  return { phase: "lobby", lobbyEndsAt: null, votes: {}, voteSeq: 0, mode: null, tickMs, endedAt: null }
+  return { phase: "lobby", stage: "map", lobbyEndsAt: null, mapVotes: {}, mapVoteSeq: 0, votes: {}, voteSeq: 0, mode: null, tickMs, endedAt: null }
+}
+
+export function mapById(id: unknown): MapChoice | undefined {
+  return MAP_CHOICES.find((map) => map.id === id)
+}
+
+export function isMapId(value: unknown): value is MapKind {
+  return mapById(value) !== undefined
+}
+
+export function mapVoteCounts(flow: Flow): Record<MapKind, number> {
+  const counts: Record<MapKind, number> = { random: 0, world: 0 }
+  for (const vote of Object.values(flow.mapVotes)) counts[vote.mode] += 1
+  return counts
+}
+
+/** The map with the most votes; a tie goes to the map that reached that score first; with no votes, the random map. */
+export function winningMap(flow: Flow): MapKind {
+  return leader(MAP_CHOICES.map((map) => map.id), flow.mapVotes, DEFAULT_MAP)
+}
+
+/** Records, changes or (with null) removes a visitor's map vote. */
+export function castMapVote(flow: Flow, voterId: string, map: MapKind | null): { ok: boolean; message: string } {
+  if (flow.phase !== "lobby" || flow.stage !== "map") return { ok: false, message: "The map vote is closed." }
+  const current = flow.mapVotes[voterId]
+  if (map === null) {
+    if (!current) return { ok: false, message: "You have no map vote to remove." }
+    delete flow.mapVotes[voterId]
+    return { ok: true, message: "Your map vote has been removed." }
+  }
+  const chosen = mapById(map)
+  if (!chosen) return { ok: false, message: "That is not a map." }
+  if (current?.mode === map) return { ok: false, message: `You have already voted for the ${chosen.label.toLowerCase()}.` }
+  flow.mapVoteSeq += 1
+  flow.mapVotes[voterId] = { mode: map, seq: flow.mapVoteSeq }
+  return { ok: true, message: current ? `You changed your vote to the ${chosen.label.toLowerCase()}.` : `You voted for the ${chosen.label.toLowerCase()}.` }
+}
+
+/** The map vote has closed: the speed vote opens, and nations may be founded. Returns the map chosen. */
+export function closeMapVote(flow: Flow, at: number, stageMs: number): MapKind {
+  const map = winningMap(flow)
+  flow.stage = "speed"
+  flow.lobbyEndsAt = at + stageMs
+  return map
+}
+
+/** Among `ids`, the one with the most votes; a tie goes to the one that reached that score first. */
+function leader<T extends string>(ids: readonly T[], votes: Record<string, Vote<T>>, fallback: T): T {
+  const counts = new Map<T, number>(ids.map((id) => [id, 0]))
+  for (const vote of Object.values(votes)) counts.set(vote.mode, (counts.get(vote.mode) ?? 0) + 1)
+  const best = Math.max(...ids.map((id) => counts.get(id) ?? 0))
+  if (best === 0) return fallback
+  const reachedAt = (id: T): number => {
+    const seqs = Object.values(votes)
+      .filter((vote) => vote.mode === id)
+      .map((vote) => vote.seq)
+      .sort((a, b) => a - b)
+    return seqs[best - 1]!
+  }
+  const tied = ids.filter((id) => counts.get(id) === best)
+  return tied.reduce((first, id) => (reachedAt(id) < reachedAt(first) ? id : first))
 }
 
 export function voteCounts(flow: Flow): Record<ModeId, number> {
@@ -76,18 +162,7 @@ export function voteCounts(flow: Flow): Record<ModeId, number> {
  * counting only the votes still standing.
  */
 export function winningMode(flow: Flow): ModeId {
-  const counts = voteCounts(flow)
-  const best = Math.max(...GAME_MODES.map((mode) => counts[mode.id]))
-  if (best === 0) return DEFAULT_MODE
-  const reachedAt = (id: ModeId): number => {
-    const seqs = Object.values(flow.votes)
-      .filter((vote) => vote.mode === id)
-      .map((vote) => vote.seq)
-      .sort((a, b) => a - b)
-    return seqs[best - 1]!
-  }
-  const tied = GAME_MODES.filter((mode) => counts[mode.id] === best)
-  return tied.reduce((first, mode) => (reachedAt(mode.id) < reachedAt(first.id) ? mode : first)).id
+  return leader(GAME_MODES.map((mode) => mode.id), flow.votes, DEFAULT_MODE)
 }
 
 /** Records, changes or (with null) removes a nation's vote. */
@@ -127,5 +202,17 @@ export function restoreFlow(raw: unknown): Flow | null {
     if (!vote || typeof vote !== "object" || !isModeId(vote.mode) || typeof vote.seq !== "number" || !Number.isFinite(vote.seq)) return null
     votes[nationId] = { mode: vote.mode, seq: vote.seq }
   }
-  return { phase: r.phase, lobbyEndsAt, votes, voteSeq: r.voteSeq, mode, tickMs: Math.floor(r.tickMs), endedAt }
+  // Saves from before the map vote had only the speed vote: their lobby was already at that stage.
+  const stage = r.stage === "map" || r.stage === "speed" ? r.stage : "speed"
+  const mapVotes: Record<string, Vote<MapKind>> = {}
+  if (r.mapVotes !== undefined) {
+    if (!r.mapVotes || typeof r.mapVotes !== "object" || Array.isArray(r.mapVotes)) return null
+    for (const [voterId, value] of Object.entries(r.mapVotes)) {
+      const vote = value as Record<string, unknown> | null
+      if (!vote || typeof vote !== "object" || !isMapId(vote.mode) || typeof vote.seq !== "number" || !Number.isFinite(vote.seq)) return null
+      mapVotes[voterId] = { mode: vote.mode, seq: vote.seq }
+    }
+  }
+  const mapVoteSeq = typeof r.mapVoteSeq === "number" && Number.isFinite(r.mapVoteSeq) ? r.mapVoteSeq : 0
+  return { phase: r.phase, stage, lobbyEndsAt, mapVotes, mapVoteSeq, votes, voteSeq: r.voteSeq, mode, tickMs: Math.floor(r.tickMs), endedAt }
 }

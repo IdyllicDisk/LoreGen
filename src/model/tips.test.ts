@@ -5,7 +5,8 @@ import {
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_MAX_TICKS,
   ALLIANCE_REQUEST_TTL_TICKS,
-  ALLY_ATTACK_MORALE_PENALTY,
+  WAR_MORALE_PENALTY,
+  DECLARE_TICKS,
   BANDIT_MAX_SOLDIERS,
   BANDIT_STEAL_MAX,
   DEFENSE_CAP,
@@ -88,8 +89,10 @@ test("the boat tips quote the simulation's own numbers", () => {
 test("an order is found from a command, from the order list's wording, and never from a stray word", () => {
   assert.equal(orderTipKey("develop farm at Redridge with 10 workers"), "develop")
   assert.equal(orderTipKey("  Settle 5 workers at Redridge"), "settle")
-  assert.equal(orderTipKey("alliance with Rivals for 100 ticks"), "ally")
-  assert.equal(orderTipKey("ally Rivals for 100 ticks"), "ally")
+  assert.equal(orderTipKey("declare alliance with Rivals for 100 ticks"), "declare-alliance")
+  assert.equal(orderTipKey("declare war on Rivals"), "declare-war")
+  assert.equal(orderTipKey("declare peace with Rivals"), "declare-peace")
+  assert.equal(orderTipKey("declare nonsense"), null)
   assert.equal(orderTipKey("hello there"), null)
   assert.equal(orderTipKey("constructor at x"), null, "object prototype names are not orders")
   assert.equal(orderTipKey(""), null)
@@ -109,7 +112,7 @@ test("every abbreviation in the region tables and every figure on the nation pan
   for (const key of ["farmability", "weather", "workers", "soldiers", "farmers", "population", "training", "defense", "health", "morale", "food", "timber", "ore", "stone", "terrain", "owner"]) {
     assert.ok(REGION_TIPS[key], `the region card explains ${key}`)
   }
-  for (const label of ["Wealth", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Proposals sent", "Conflicts"]) {
+  for (const label of ["Wealth", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Wars", "Proposals sent", "Conflicts"]) {
     assert.ok(NATION_TIPS[label], `the nation panel explains ${label}`)
   }
 })
@@ -148,13 +151,17 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(trade.includes(`${TRADE_WEALTH_PER_UNIT} wealth for each unit`) && trade.includes(`${TRADE_TICKS} ticks later`))
   assert.ok(NATION_TIPS.Wealth!.text.includes(`${TRADE_WEALTH_PER_UNIT} wealth a unit`))
 
-  const ally = text(ORDER_TIPS.ally!)
+  const ally = text(ORDER_TIPS["declare-alliance"]!)
   assert.ok(ally.includes(`1 to ${ALLIANCE_MAX_TICKS} ticks`))
-  assert.ok(ally.includes(`${ALLIANCE_REQUEST_TTL_TICKS} ticks to answer`))
+  assert.ok(ally.includes(`It takes ${DECLARE_TICKS} ticks to deliver; then they have ${ALLIANCE_REQUEST_TTL_TICKS} ticks to answer`))
   assert.ok(ally.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS} ticks`))
-  assert.ok(ally.includes(`costs every region of yours ${ALLY_ATTACK_MORALE_PENALTY} morale`))
-  assert.ok(text(ORDER_TIPS.attack!).includes(`costs every region of yours ${ALLY_ATTACK_MORALE_PENALTY} morale`))
-  assert.ok(NATION_TIPS.Alliances!.text.includes(`${ALLY_ATTACK_MORALE_PENALTY} morale`))
+  const war = text(ORDER_TIPS["declare-war"]!)
+  assert.ok(war.includes(`It takes ${DECLARE_TICKS} ticks`))
+  assert.ok(war.includes(`If you were allied, the alliance ends and every region of yours loses ${WAR_MORALE_PENALTY} morale; war on anyone else costs no morale`))
+  const peace = text(ORDER_TIPS["declare-peace"]!)
+  assert.ok(peace.includes(`${ALLIANCE_REQUEST_TTL_TICKS} ticks to accept or decline`) && peace.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS} ticks`))
+  assert.ok(text(ORDER_TIPS.attack!).includes("once you have declared war on it"))
+  assert.ok(NATION_TIPS.Wars!.text.includes(`${WAR_MORALE_PENALTY} morale`))
   assert.ok(NATION_TIPS["Proposals sent"]!.text.includes(`after ${ALLIANCE_REQUEST_TTL_TICKS} ticks`))
   assert.ok(NATION_TIPS["Proposals sent"]!.text.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS}`))
 
@@ -169,7 +176,7 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(REGION_TIPS.population!.text.includes(`1 food per ${FOOD_UPKEEP_DIVISOR} people`))
   assert.ok(REGION_TIPS.food!.text.includes(`1 per ${FOOD_UPKEEP_DIVISOR}`))
   assert.ok(REGION_TIPS.morale!.text.includes(`by ${STARVATION_MORALE_LOSS} a tick with no food`))
-  assert.ok(REGION_TIPS.morale!.text.includes(`${ALLY_ATTACK_MORALE_PENALTY} when you attack an ally`))
+  assert.ok(REGION_TIPS.morale!.text.includes(`${WAR_MORALE_PENALTY} in every region when your nation declares war on an ally`))
 
   const conflicts = NATION_TIPS.Conflicts!.text
   assert.ok(conflicts.includes(`${UNREST_MIN_PEOPLE} or more workers and farmers`))
@@ -210,8 +217,8 @@ test("hovering a region on the map shows a short card, with figures only where t
   assert.ok(!far.lines.some((line) => /\d/.test(line)), "nothing numeric leaks for a region out of sight")
 })
 
-test("every game mode has hover text, and the one the game falls back on is named", () => {
-  const modes = ["campaign", "classic", "frenzy"]
+test("every game mode and map has hover text, and the one the game falls back on is named", () => {
+  const modes = ["campaign", "classic", "frenzy", "map-random", "map-world"]
   assert.deepEqual(Object.keys(MODE_TIPS).sort(), [...modes].sort())
   for (const id of modes) {
     const tip = MODE_TIPS[id]
@@ -221,4 +228,7 @@ test("every game mode has hover text, and the one the game falls back on is name
   assert.match(MODE_TIPS.classic.text, /45 seconds/)
   assert.match(MODE_TIPS.frenzy.text, /25 seconds/)
   assert.match(MODE_TIPS.classic.pros ?? "", /if nobody votes/)
+  assert.match(MODE_TIPS["map-world"]!.text, /55 regions/)
+  assert.match(MODE_TIPS["map-world"]!.text, /India begins with 85/)
+  assert.match(MODE_TIPS["map-random"]!.text, /20 to 100 regions/)
 })

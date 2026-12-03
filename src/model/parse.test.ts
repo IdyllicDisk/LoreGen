@@ -39,29 +39,37 @@ test("attack commands accept an optional origin", () => {
   })
 })
 
-test("alliance commands resolve nations by name and refuse self-alliance", () => {
+test("declare commands resolve nations by name and refuse declaring on yourself", () => {
   const { world, nationId } = setup()
-  assert.deepEqual(parseCommand("ally River League for 50 ticks", world, nationId), {
+  assert.deepEqual(parseCommand("declare alliance with River League for 50 ticks", world, nationId), {
     ok: true,
-    draft: { type: "alliance", targetRegionId: -1, allyNationId: "river-league", ticks: 50 },
+    draft: { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: "river-league", ticks: 50 },
   })
-  assert.deepEqual(parseCommand("alliance with ashen compact for 200", world, nationId), {
+  assert.deepEqual(parseCommand("declare war on ashen compact", world, nationId), {
     ok: true,
-    draft: { type: "alliance", targetRegionId: -1, allyNationId: "ashen-compact", ticks: 200 },
+    draft: { type: "declare", stance: "war", targetRegionId: -1, allyNationId: "ashen-compact" },
   })
-  const self = parseCommand("ally Test Realm for 10 ticks", world, nationId)
-  assert.equal(self.ok, false)
+  assert.deepEqual(parseCommand("Declare Peace with River League", world, nationId), {
+    ok: true,
+    draft: { type: "declare", stance: "peace", targetRegionId: -1, allyNationId: "river-league" },
+  })
+  assert.equal(parseCommand("declare war on Test Realm", world, nationId).ok, false)
+  assert.equal(parseCommand("declare war on River League for 10 ticks", world, nationId).ok, false, "only an alliance has a length")
+  const vague = parseCommand("declare friendship with River League", world, nationId)
+  assert.match(vague.ok ? "" : vague.message, /Declare war, peace or alliance/)
+  const old = parseCommand("ally River League for 50 ticks", world, nationId)
+  assert.match(old.ok ? "" : old.message, /declare alliance with/, "the old ally command points to the new one")
 })
 
-test("an alliance command must say how long it lasts", () => {
+test("an alliance declaration must say how long it lasts", () => {
   const { world, nationId } = setup()
-  const missing = parseCommand("ally River League", world, nationId)
+  const missing = parseCommand("declare alliance with River League", world, nationId)
   assert.equal(missing.ok, false)
   assert.match(missing.ok ? "" : missing.message, /how long/)
   // The number itself is judged by the simulation, so odd values reach it unchanged.
-  const odd = parseCommand("ally River League for 2.5 ticks", world, nationId)
+  const odd = parseCommand("declare alliance with River League for 2.5 ticks", world, nationId)
   assert.deepEqual(odd.ok && odd.draft.ticks, 2.5)
-  assert.equal(parseCommand("ally Nobody At All for 5 ticks", world, nationId).ok, false)
+  assert.equal(parseCommand("declare alliance with Nobody At All for 5 ticks", world, nationId).ok, false)
 })
 
 test("move carries resources as well as people", () => {

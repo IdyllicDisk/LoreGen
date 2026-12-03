@@ -2,7 +2,7 @@ export type Terrain = "plains" | "coast" | "forest" | "hills" | "desert" | "moun
 
 export type WeatherCondition = "clear" | "rain" | "storm" | "snow" | "heat"
 
-export type OrderType = "develop" | "move" | "attack" | "alliance" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade" | "assemble" | "fish" | "sail" | "land" | "quell"
+export type OrderType = "develop" | "move" | "attack" | "declare" | "enlist" | "settle" | "mine" | "train" | "expand" | "bolster" | "trade" | "assemble" | "fish" | "sail" | "land" | "quell"
 
 export type DevelopFocus = "farm" | "timber" | "ore" | "stone"
 
@@ -16,7 +16,20 @@ export function isResource(value: unknown): value is Resource {
   return typeof value === "string" && (RESOURCE_KINDS as readonly string[]).includes(value)
 }
 
+/** Bandits and riots trouble a region from within. Wars between nations are kept apart, in World.wars. */
 export type ConflictKind = "bandits" | "riot"
+
+/** What a declare order declares towards another nation. */
+export type Stance = "war" | "peace" | "alliance"
+
+/** Two nations at war. It lasts until they make peace (or ally); attacks on each other's land need one. */
+export interface War {
+  a: string
+  b: string
+  /** The nation that declared it. */
+  declaredBy: string
+  startedTick: number
+}
 
 export interface Resources {
   food: number
@@ -28,8 +41,15 @@ export interface Resources {
 export interface Region {
   id: number
   name: string
+  /** World map only: the region's fixed code (e.g. "CAN") and a short label for the map. */
+  code?: string
+  short?: string
   x: number
   y: number
+  /** World map only: the map wraps round at this width, so a route across the date line is short. */
+  wrapWidth?: number
+  /** World map only: neighbours reached over water (a subset of `neighbors`). */
+  seaNeighbors?: number[]
   terrain: Terrain
   farmability: number
   temperature: number
@@ -67,7 +87,9 @@ export interface AllianceRequest {
   createdTick: number
   /** The proposal lapses at this tick if nobody has answered. */
   expiresTick: number
-  /** How many ticks the alliance lasts once it is accepted. */
+  /** What is proposed: an alliance, or peace (the end of a war). Absent in older saves, which only had alliances. */
+  kind?: "alliance" | "peace"
+  /** How many ticks the alliance lasts once it is accepted. Zero for peace. */
   lengthTicks: number
   status: "pending" | "accepted" | "declined" | "expired"
   /** Tick at which it stopped being pending. Declined and lapsed proposals start a cooldown from here. */
@@ -109,6 +131,8 @@ export interface GameOrder {
   morale: number
   /** The boat an assemble, fish, sail or land order concerns. */
   boatId?: number
+  /** What a declare order declares: war, peace or alliance. */
+  stance?: Stance
   startedTick: number
   duration: number
   resolvesAtTick: number
@@ -166,7 +190,16 @@ export interface Outcome {
   summary: string
 }
 
+/** Which map a world is played on: a random landmass, or the real-world map. */
+export type MapKind = "random" | "world"
+
 export interface World {
+  /** What bot governments remember of recent invasions (see complex/state.ts). Added on first use. */
+  botMemory?: import("./complex/state.js").BotMemory
+  /** Absent in older saves, which are all random maps. */
+  mapKind?: MapKind
+  /** Wars now being fought. Added on load to saves from before declared wars. */
+  wars: War[]
   seed: number
   tick: number
   nextId: number
@@ -199,6 +232,8 @@ export interface OrderDraft {
   soldiers?: number
   focus?: DevelopFocus
   allyNationId?: string
+  /** A declare order: war, peace or an alliance with `allyNationId`. */
+  stance?: Stance
   unit?: "workers" | "soldiers" | Resource
   /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */
   amount?: number

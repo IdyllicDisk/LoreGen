@@ -14,7 +14,7 @@ function fail(message: string): { ok: false; message: string } {
 /** The bandits and riots in a region (on land), or aboard a boat. */
 function unrestIn(world: World, place: { regionId: number } | { boatId: number }): Conflict[] {
   return world.conflicts.filter((conflict) =>
-    "boatId" in place ? conflict.boatId === place.boatId : conflict.boatId === undefined && conflict.regionId === place.regionId,
+    (conflict.kind === "bandits" || conflict.kind === "riot") && ("boatId" in place ? conflict.boatId === place.boatId : conflict.boatId === undefined && conflict.regionId === place.regionId),
   )
 }
 

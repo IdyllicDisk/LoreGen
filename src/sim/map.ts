@@ -1,7 +1,8 @@
 import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, populationOf, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
+import { WORLD_REGIONS, generateWorldRegions } from "./worldmap.js"
 import { hashRandom } from "./rng.js"
-import type { Nation, Region, World } from "./types.js"
+import type { Conflict, MapKind, Nation, Region, World } from "./types.js"
 import { MAX_PLAYERS, PLAYER_STARTS, REGIONS_PER_PLAYER } from "./types.js"
 
 // One per nation at full capacity: 2 bot realms and MAX_PLAYERS players, so no two share a colour.
@@ -13,8 +14,10 @@ export interface WorldOptions {
   botsEnabled?: boolean
   /** Workers multiply slowly (each birth costs food) and everyone eats each tick. Defaults to on. */
   populationGrowth?: boolean
-  /** Number of regions on the generated map (8 to 80). Defaults to 40. */
+  /** Number of regions on the generated map (8 to 80). Defaults to 40. Ignored on the world map. */
   regionCount?: number
+  /** Which map: a random landmass (the default) or the real-world map. */
+  map?: MapKind
 }
 
 /** Homeland regions, in the order players are given them. Older saved worlds fall back to the original four. */
@@ -29,17 +32,20 @@ export function playerSlotsFor(regionCount: number): number {
 
 export function createWorld(options: WorldOptions = {}): World {
   const seed = options.seed ?? 260329
+  const mapKind: MapKind = options.map === "world" ? "world" : "random"
   const world: World = {
+    mapKind,
     seed,
     tick: 0,
     nextId: 1,
     randomEvents: options.randomEvents ?? true,
     botsEnabled: options.botsEnabled ?? true,
     populationGrowth: options.populationGrowth ?? true,
-    regions: generateRegions(seed, options.regionCount),
+    regions: mapKind === "world" ? generateWorldRegions(seed) : generateRegions(seed, options.regionCount),
     nations: [],
     orders: [],
     conflicts: [],
+    wars: [],
     boats: [],
     nextBoatId: 1,
     log: [],
@@ -50,8 +56,10 @@ export function createWorld(options: WorldOptions = {}): World {
   const anchors = pickAnchors(world, 2 + playerSlotsFor(world.regions.length))
   world.playerStarts = anchors.slice(2)
   const taken = new Set(anchors)
-  foundBot(world, "Ashen Compact", cluster(world, anchors[0]!, 3, taken), 90, 22, 30, 38)
-  foundBot(world, "River League", cluster(world, anchors[1]!, 3, taken), 110, 18, 34, 34)
+  // On the world map the bot realms keep each region's real people and only gain readiness and a treasury.
+  const real = mapKind === "world"
+  foundBot(world, "Ashen Compact", cluster(world, anchors[0]!, 3, taken), 90, 22, 30, 38, real)
+  foundBot(world, "River League", cluster(world, anchors[1]!, 3, taken), 110, 18, 34, 34, real)
   return world
 }
 
@@ -133,15 +141,18 @@ function foundBot(
   soldiers: number,
   workers: number,
   training: number,
+  realPeople = false,
 ): void {
-  const nation = addNation(world, name, true, wealth, 1)
+  const nation = addNation(world, name, true, wealth + (realPeople ? regionIds.reduce((sum, id) => sum + economicStrengthOf(regionById(world, id)), 0) : 0), 1)
   // Garrisons and workforces differ from region to region rather than being copies.
   const vary = (base: number, key: string, id: number): number => Math.max(1, Math.round(base * (0.75 + 0.5 * hashRandom(world.seed, 0, `${key}:${id}`))))
   for (const id of regionIds) {
     const region = regionById(world, id)
     region.ownerId = nation.id
-    region.workers = vary(workers, "botw", id)
-    region.soldiers = vary(soldiers, "bots", id)
+    if (!realPeople) {
+      region.workers = vary(workers, "botw", id)
+      region.soldiers = vary(soldiers, "bots", id)
+    }
     region.training = vary(training, "bott", id)
     region.health = 80
     region.morale = 70
@@ -198,11 +209,15 @@ export function claimNation(
       world.regions.find((region) => region.ownerId == null)?.id
   }
   if (startId == null) return { ok: false, message: "There is no unclaimed land left." }
-  const nation = addNation(world, cleaned, false, 120, 1)
   const region = regionById(world, startId)
+  // On the world map a homeland keeps its real people, and its real economy adds to the treasury.
+  const real = world.mapKind === "world"
+  const nation = addNation(world, cleaned, false, 120 + (real ? economicStrengthOf(region) : 0), 1)
   region.ownerId = nation.id
-  region.workers = 40
-  region.soldiers = 28
+  if (!real) {
+    region.workers = 40
+    region.soldiers = 28
+  }
   region.training = 45
   region.health = 84
   region.morale = 76
@@ -247,6 +262,12 @@ function slug(name: string): string {
   return base || "nation"
 }
 
+/** World map only: a region's real economy, one point per $500 billion of yearly GDP. Zero on a random map. */
+function economicStrengthOf(region: Region): number {
+  const spec = region.code ? WORLD_REGIONS.find((item) => item.code === region.code) : undefined
+  return spec ? Math.round(spec.economicStrength) : 0
+}
+
 /** A region's population max starts at the people living there when the world begins. */
 function fillPopMax(region: Region): void {
   region.popMax = Math.min(POP_MAX_CAP, Math.max(1, populationOf(region)))
@@ -265,16 +286,35 @@ export function normalizeWorld(world: World): World {
   // Boats came later: an older save simply has none.
   if (!Array.isArray(world.boats)) world.boats = []
   if (typeof world.nextBoatId !== "number") world.nextBoatId = 1 + world.boats.reduce((most, boat) => Math.max(most, boat.id), 0)
-  // Wars and skirmishes no longer exist, and a conflict no longer names the nations in it.
-  world.conflicts = (world.conflicts as { id: string; kind: string; regionId: number; boatId?: number; intensity: number }[])
+  // Wars are declared now, and kept apart from bandits and riots. A save from the short time when a conquest started
+  // a war or skirmish conflict turns each one between two nations into a declared war; anything else is dropped.
+  if (!Array.isArray(world.wars)) world.wars = []
+  const conflicts = world.conflicts as { id: string; kind: string; regionId: number; boatId?: number; intensity: number; attackerId?: unknown; defenderId?: unknown }[]
+  for (const conflict of conflicts) {
+    if (conflict.kind !== "war" && conflict.kind !== "skirmish") continue
+    const a = conflict.attackerId
+    const b = conflict.defenderId
+    if (typeof a !== "string" || typeof b !== "string" || a === b) continue
+    if (world.wars.some((war) => (war.a === a && war.b === b) || (war.a === b && war.b === a))) continue
+    world.wars.push({ a, b, declaredBy: a, startedTick: world.tick })
+  }
+  world.conflicts = conflicts
     .filter((conflict) => conflict.kind === "riot" || conflict.kind === "bandits")
     .map((conflict) => ({
       id: conflict.id,
-      kind: conflict.kind as "riot" | "bandits",
+      kind: conflict.kind as Conflict["kind"],
       regionId: conflict.regionId,
       ...(typeof conflict.boatId === "number" ? { boatId: conflict.boatId } : {}),
       intensity: conflict.intensity,
     }))
+  // Alliance talks became declare orders.
+  for (const order of world.orders) {
+    if ((order.type as string) === "alliance") {
+      order.type = "declare"
+      order.stance = "alliance"
+    }
+  }
+  if (world.mapKind !== "world") world.mapKind = "random"
   for (const request of world.allianceRequests) {
     if (typeof request.lengthTicks !== "number") request.lengthTicks = BOT_ALLIANCE_TICKS
   }

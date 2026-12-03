@@ -1,6 +1,7 @@
-import { issueBotOrders } from "./bots.js"
+import { issueBotOrders } from "./complex/strategy.js"
+import { ensureBotMemory, observeInvasions } from "./complex/state.js"
 import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
-import { expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
+import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { reapBoats } from "./boats.js"
 import { checkEnding, declareEnding } from "./ending.js"
 import { applyPopulationGrowth } from "./population.js"
@@ -15,6 +16,11 @@ export function advanceTick(world: World): TickReport {
   // A finished game stays exactly as it ended.
   if (world.gameOver) return { tick: world.tick, outcomes: [] }
   world.tick += 1
+  // Bots note every invasion under way before anything resolves, so failed ones are remembered too.
+  if (world.botsEnabled) {
+    ensureBotMemory(world)
+    observeInvasions(world)
+  }
   regrowFarmability(world)
   if (world.randomEvents) {
     applyEnvironment(world)
@@ -23,6 +29,7 @@ export function advanceTick(world: World): TickReport {
   if (world.populationGrowth !== false) applyPopulationGrowth(world)
   const outcomes = [...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   reapBoats(world)
+  endWarsOfFallen(world)
   expireAllianceRequests(world)
   expireAlliances(world)
   for (const nation of world.nations) refreshSkill(world, nation)

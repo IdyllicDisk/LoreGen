@@ -53,8 +53,12 @@ export function terrainCost(terrain: Terrain): number {
 export const PATH_LENGTH_UNIT = 200
 
 /** How long the path between two regions is, as drawn on the map. */
-export function pathLength(a: { x: number; y: number }, b: { x: number; y: number }): number {
-  return Math.hypot(a.x - b.x, a.y - b.y)
+export function pathLength(a: { x: number; y: number; wrapWidth?: number }, b: { x: number; y: number; wrapWidth?: number }): number {
+  let dx = Math.abs(a.x - b.x)
+  // On the world map a route may cross the date line, the short way round.
+  const wrap = a.wrapWidth ?? b.wrapWidth
+  if (wrap) dx = Math.min(dx, wrap - dx)
+  return Math.hypot(dx, a.y - b.y)
 }
 
 export function temperatureSuit(temperature: number): number {
@@ -301,9 +305,6 @@ export const ALLIANCE_REQUEST_TTL_TICKS = 12
 /** After a proposal is declined or lapses, the same nation cannot propose to the same target for this many ticks. */
 export const ALLIANCE_COOLDOWN_TICKS = 40
 
-/** Morale every region of a nation loses when it attacks a nation it is allied with. */
-export const ALLY_ATTACK_MORALE_PENALTY = 10
-
 /** Idle workers and farmers a region needs together before bandits or a riot can appear in it. */
 export const UNREST_MIN_PEOPLE = 20
 
@@ -344,6 +345,11 @@ export const FARMER_HARVEST_FOOD = 20
 
 /** Farmability (on the 0-1 scale) each harvest wears from the land: 2 points on the 0-100 index. */
 export const FARMER_HARVEST_FARMABILITY = 0.02
+
+/** Declaring war on an ally costs every region of the declaring nation this much morale. War on anyone else costs none. */
+export const WAR_MORALE_PENALTY = 10
+/** A declare order (war, peace or alliance) takes this many ticks, as alliance talks always have. */
+export const DECLARE_TICKS = 4
 
 /** Quell: soldiers sent against bandits and riots cut their intensity by 8 to 28, and it costs the region or boat 1 to 4 morale. */
 export const QUELL_INTENSITY_MIN = 8

@@ -9,9 +9,10 @@ import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
 import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, respondToAllianceRequest, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
+import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
 import { ChatLog, cleanChatText } from "./chat.js"
-import { GAME_MODES, castVote, isModeId, lobbyFlow, modeById, playingFlow, restoreFlow, voteCounts, winningMode } from "./flow.js"
+import { GAME_MODES, MAP_CHOICES, castMapVote, castVote, closeMapVote, isMapId, isModeId, lobbyFlow, mapById, mapVoteCounts, modeById, playingFlow, restoreFlow, voteCounts, winningMode } from "./flow.js"
 import type { Flow } from "./flow.js"
 import { Store, hashToken, newToken } from "./store.js"
 import type { SaveData, SaveStore } from "./store.js"
@@ -28,8 +29,10 @@ export interface ServerOptions {
   /** Wall-clock milliseconds per simulation tick, for a game that had no vote (an older save, or when the lobby is off). */
   tickMs: number
   /**
-   * How long voting on a game mode stays open once the first nation is founded. A new world waits in a lobby, with no
-   * ticks and no orders, until then. Zero or unset: no lobby, and the game starts at once at `tickMs`.
+   * How long each of the lobby's two votes stays open. A new world waits in a lobby, with no ticks and no orders: first
+   * visitors vote on the map (its clock starts when the first one arrives) and nobody may found a nation; then nations are
+   * founded on the winning map and vote on the game's speed. Zero or unset: no lobby, a random map, and the game starts at
+   * once at `tickMs`.
    */
   lobbyMs?: number
   /** How long after a game ends before the world is replaced by a new lobby. Zero or unset: it never is. */
@@ -63,8 +66,17 @@ export interface GameServer {
 interface Conn {
   ws: WebSocket
   nationId: string | null
+  /** The browser's own random id, for the map vote (nobody has a nation then). Null until it says hello. */
+  voterId: string | null
   stamps: number[]
   alive: boolean
+}
+
+/** The world map's outlines, as JSON. Built on first request, then kept: they are the same for every world-map game. */
+let geometryJson: string | null = null
+function worldGeometryJson(): string {
+  geometryJson ??= JSON.stringify(worldGeometry())
+  return geometryJson
 }
 
 const RATE_WINDOW_MS = 10_000
@@ -73,7 +85,7 @@ const ADMIN_FAIL_LIMIT = 5
 const ADMIN_FAIL_WINDOW_MS = 10 * 60_000
 const MAX_TIMER_MS = 2_147_000_000
 const FOCI = ["farm", "timber", "ore", "stone"] as const
-const ORDER_TYPES = ["develop", "move", "attack", "alliance", "enlist", "settle", "mine", "train", "expand", "bolster", "trade", "assemble", "fish", "sail", "land", "quell"] as const
+const ORDER_TYPES = ["develop", "move", "attack", "declare", "enlist", "settle", "mine", "train", "expand", "bolster", "trade", "assemble", "fish", "sail", "land", "quell"] as const
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -174,7 +186,12 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   function flowFor(conn: Conn): Record<string, unknown> {
     return {
       phase: flow.phase,
+      stage: flow.stage,
       lobbyEndsAt: flow.lobbyEndsAt,
+      map: world.mapKind ?? "random",
+      maps: MAP_CHOICES,
+      mapVotes: mapVoteCounts(flow),
+      myMapVote: conn.voterId ? (flow.mapVotes[conn.voterId]?.mode ?? null) : null,
       rematchAt: world.gameOver && flow.endedAt !== null && rematchMs > 0 ? flow.endedAt + rematchMs : null,
       mode: flow.mode,
       modes: GAME_MODES,
@@ -201,10 +218,32 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     schedule()
   }
 
+  /** The map vote has closed: build the winning map if it is not the one already waiting, and open the speed vote. */
+  function closeMapStage(): void {
+    if (flow.phase !== "lobby" || flow.stage !== "map") return
+    const counts = mapVoteCounts(flow)
+    const map = closeMapVote(flow, now(), lobbyMs)
+    // Nobody can have founded a nation yet, so the world can simply be replaced by one on the chosen map.
+    if ((world.mapKind ?? "random") !== map) world = createWorld({ seed: world.seed, map })
+    const label = mapById(map)!.label
+    log(`Map vote closed (${MAP_CHOICES.map((item) => `${item.label} ${counts[item.id]}`).join(", ")}): ${label}, ${world.regions.length} regions.`)
+    pushLog(world, { tick: world.tick, audience: "public", text: `The map vote is over: this game is played on the ${label.toLowerCase()}. Found your nation and vote on the game's speed.` })
+    saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
+    broadcast()
+  }
+
   /** Acts on any deadline that has passed. */
   async function checkFlow(): Promise<void> {
     const t = now()
-    if (flow.phase === "lobby" && flow.lobbyEndsAt !== null && t >= flow.lobbyEndsAt) startGame()
+    if (flow.phase === "lobby" && flow.stage === "map" && flow.lobbyEndsAt !== null && t >= flow.lobbyEndsAt) closeMapStage()
+    if (flow.phase === "lobby" && flow.stage === "speed" && flow.lobbyEndsAt !== null && t >= flow.lobbyEndsAt) {
+      // A game nobody has joined does not start: the speed vote waits for the first nation, then runs its full time.
+      if (world.nations.some((nation) => !nation.isBot)) startGame()
+      else {
+        flow.lobbyEndsAt = null
+        broadcast()
+      }
+    }
     if (world.gameOver && flow.endedAt !== null && rematchMs > 0 && t >= flow.endedAt + rematchMs) {
       await resetWorld("The game ended, so a new lobby has opened")
     }
@@ -339,6 +378,11 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       const body = JSON.stringify({ ok: true, tick: world.tick, players: players.size, nextTickAt: ticksRunning() ? lastTickAt + tickMs : null })
       return respond(res, 200, "application/json; charset=utf-8", body, head)
     }
+    if (pathname === "/api/world-geometry") {
+      // The outlines never change, so browsers may keep them for a day.
+      res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=86400" })
+      return void res.end(head ? undefined : worldGeometryJson())
+    }
     if (pathname === "/api/map") {
       return respond(res, 200, "application/json; charset=utf-8", JSON.stringify({ tick: world.tick, ...publicMap(world) }), head)
     }
@@ -403,6 +447,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     world = createWorld({ seed })
     lastTickAt = now()
     flow = lobbyMs > 0 ? lobbyFlow(baseTickMs) : playingFlow(baseTickMs)
+    // Players still connected are already here, so the map vote opens at once.
+    if (lobbyMs > 0 && conns.size > 0) flow.lobbyEndsAt = now() + lobbyMs
     tickMs = baseTickMs
     players.clear()
     chat.clear()
@@ -481,6 +527,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (typeof d.focus === "string" && (FOCI as readonly string[]).includes(d.focus)) draft.focus = d.focus as (typeof FOCI)[number]
     if (d.unit === "workers" || d.unit === "soldiers" || isResource(d.unit)) draft.unit = d.unit
     if (typeof d.allyNationId === "string" && d.allyNationId.length <= 64) draft.allyNationId = d.allyNationId
+    if (d.stance === "war" || d.stance === "peace" || d.stance === "alliance") draft.stance = d.stance
     return draft
   }
 
@@ -544,6 +591,15 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (typeof token === "string" && /^[0-9a-f]{48}$/.test(token)) {
           conn.nationId = players.get(hashToken(token)) ?? null
         }
+        if (typeof message.voter === "string" && /^[0-9a-f]{32}$/.test(message.voter)) conn.voterId = message.voter
+        // The map vote's clock starts when the first player arrives.
+        if (flow.phase === "lobby" && flow.stage === "map" && flow.lobbyEndsAt === null && lobbyMs > 0) {
+          flow.lobbyEndsAt = now() + lobbyMs
+          scheduleFlow()
+          requestSave()
+          log(`The first player arrived: the map vote is open for ${Math.round(lobbyMs / 1000)}s.`)
+          broadcast()
+        }
         send(conn.ws, { type: "hello", loggedIn: conn.nationId !== null, nationId: conn.nationId })
         sendState(conn)
         return send(conn.ws, { type: "chat-history", messages: chat.historyFor(conn.nationId) })
@@ -552,6 +608,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         return handleChat(conn, message)
       case "claim": {
         if (conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "You already command a nation." })
+        if (flow.phase === "lobby" && flow.stage === "map") {
+          return send(conn.ws, { type: "result", ok: false, message: "Nations can be founded once the map vote closes." })
+        }
         if (!inviteOk(message.invite)) return send(conn.ws, { type: "result", ok: false, message: "That invite code is not valid." })
         if (typeof message.name !== "string" || message.name.length > 64) {
           return send(conn.ws, { type: "result", ok: false, message: "Choose a nation name." })
@@ -569,7 +628,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (flow.phase === "lobby" && flow.lobbyEndsAt === null && lobbyMs > 0) {
           flow.lobbyEndsAt = now() + lobbyMs
           scheduleFlow()
-          log(`The first nation was founded: voting is open for ${Math.round(lobbyMs / 1000)}s.`)
+          log(`The first nation was founded: the speed vote is open for ${Math.round(lobbyMs / 1000)}s.`)
         }
         saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
         return broadcast()
@@ -585,7 +644,20 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
         return placeOrder(conn, draft)
       }
+      case "map-vote": {
+        if (!conn.voterId) return send(conn.ws, { type: "result", ok: false, message: "Your browser could not be identified. Reload the page and try again." })
+        if (flow.phase !== "lobby" || flow.stage !== "map" || (flow.lobbyEndsAt !== null && now() >= flow.lobbyEndsAt)) {
+          return send(conn.ws, { type: "result", ok: false, message: "The map vote is closed." })
+        }
+        if (message.map !== null && !isMapId(message.map)) return send(conn.ws, { type: "result", ok: false, message: "That is not a map." })
+        const result = castMapVote(flow, conn.voterId, message.map as Parameters<typeof castMapVote>[2])
+        send(conn.ws, { type: "result", ok: result.ok, message: result.message })
+        if (!result.ok) return
+        requestSave()
+        return broadcast()
+      }
       case "vote": {
+        if (flow.phase === "lobby" && flow.stage === "map") return send(conn.ws, { type: "result", ok: false, message: "The speed vote opens when the map vote closes." })
         if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Found a nation and pick a homeland before you vote." })
         if (flow.phase !== "lobby" || flow.lobbyEndsAt === null || now() >= flow.lobbyEndsAt) {
           return send(conn.ws, { type: "result", ok: false, message: "Voting is closed." })
@@ -624,7 +696,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       ws.close(1013, "Server is full")
       return
     }
-    const conn: Conn = { ws, nationId: null, stamps: [], alive: true }
+    const conn: Conn = { ws, nationId: null, voterId: null, stamps: [], alive: true }
     conns.add(conn)
     ws.on("error", () => undefined)
     ws.on("pong", () => {

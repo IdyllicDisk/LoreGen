@@ -95,17 +95,32 @@ export function describeOutcome(input: {
     if (n.redundant) {
       return `Attack on ${target} (region ${n.regionId}) called off: it is already yours. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
     }
+    if (n.peaceful) {
+      return `Attack on ${target} (region ${n.regionId}) called off: you are not at war with ${input.names.ally ?? "its owner"}. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
+    }
     if (input.interrupted) {
       return `Attack on ${target} (region ${n.regionId}) interrupted. Survivors ${n.survivors}. Losses ${n.attackerLosses}.`
     }
     const verdict = input.success ? "won" : "failed"
     return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
   }
-  if (n.pending) {
-    return `Alliance proposal of ${n.ticks} ticks delivered to ${input.names.ally ?? "that nation"}. They can answer until tick ${n.expiresTick}.`
+  const other = input.names.ally ?? "that nation"
+  if (n.war) {
+    if (n.already) return `You were already at war with ${other}.`
+    return n.morale ? `You declared war on ${other}, your ally. The alliance is over, and every region of yours lost ${n.morale} morale.` : `You declared war on ${other}.`
   }
+  if (n.peace) {
+    if (n.pending) return `Peace offer delivered to ${other}. They can answer until tick ${n.expiresTick}.`
+    return `You made peace with ${other}. Your war is over.`
+  }
+  if (n.noWar) return `Peace with ${other} failed: you are no longer at war.`
   if (input.interrupted || !input.success) {
-    return `Alliance with ${input.names.ally ?? "that nation"} failed.`
+    if (input.names.focus === "peace") return `Peace with ${other} failed.`
+    if (input.names.focus === "war") return `The declaration of war on ${other} failed.`
+    return `Alliance with ${other} failed.`
+  }
+  if (n.pending) {
+    return `Alliance proposal of ${n.ticks} ticks delivered to ${other}. They can answer until tick ${n.expiresTick}.`
   }
   if (n.already) return `You and ${input.names.ally ?? "that nation"} are already allied.`
   return `Alliance formed with ${input.names.ally ?? "that nation"} for ${n.ticks} ticks, until tick ${n.endsTick}.`

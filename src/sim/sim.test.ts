@@ -9,7 +9,7 @@ import {
   ALLIANCE_MIN_TICKS,
   BOT_ALLIANCE_TICKS,
   ALLIANCE_REQUEST_TTL_TICKS,
-  ALLY_ATTACK_MORALE_PENALTY,
+  WAR_MORALE_PENALTY,
   acceptOrder,
   advanceTick,
   allianceBlockReason,
@@ -484,49 +484,6 @@ test("running out counts, troubled regions still go hungry, and neutral land and
   assert.equal(home.morale, 60)
 })
 
-test("bots farm the hungriest region first, and ship food to regions that cannot feed themselves", () => {
-  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
-  const bot = world.nations.find((nation) => nation.isBot)!
-  const owned = world.regions.filter((region) => region.ownerId === bot.id).sort((a, b) => a.id - b.id)
-  assert.ok(owned.length >= 3)
-  const [first, second, third] = owned as [Region, Region, Region]
-  for (const region of owned) {
-    region.workers = 20
-    region.soldiers = 10
-    region.resources.food = 500
-  }
-
-  const fed = botIntent(world, bot.id)
-  assert.ok(!fed || fed.type !== "develop" || fed.focus !== "farm" || fed.targetRegionId === undefined || owned.every((region) => region.resources.food >= 500), "fed regions are not farmed for food")
-
-  second.resources.food = 4
-  third.resources.food = 9
-  const hungry = botIntent(world, bot.id)
-  assert.deepEqual(hungry, { type: "develop", targetRegionId: second.id, workers: 14, focus: "farm" }, "the emptiest region goes first")
-
-  assert.ok(acceptOrder(world, bot.id, hungry!).ok)
-  const next = botIntent(world, bot.id)
-  assert.deepEqual(next, { type: "develop", targetRegionId: third.id, workers: 14, focus: "farm" }, "a region already being farmed is skipped")
-
-  // A region with nobody to farm it is fed from a region with food to spare.
-  const world2 = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
-  const bot2 = world2.nations.find((nation) => nation.isBot)!
-  const regions2 = world2.regions.filter((region) => region.ownerId === bot2.id).sort((a, b) => a.id - b.id)
-  for (const region of regions2) Object.assign(region, { workers: 20, soldiers: 10 })
-  regions2.forEach((region) => (region.resources.food = 500))
-  const empty = regions2[1]!
-  empty.workers = 0
-  empty.resources.food = 0
-  const supply = botIntent(world2, bot2.id)
-  assert.equal(supply?.type, "move")
-  assert.equal(supply?.unit, "food")
-  assert.equal(supply?.targetRegionId, empty.id)
-  assert.ok(regions2.some((region) => region.id === supply?.fromRegionId && region.id !== empty.id))
-  const sent = acceptOrder(world2, bot2.id, supply!)
-  assert.ok(sent.ok, sent.ok ? "" : sent.message)
-  assert.equal(botIntent(world2, bot2.id)?.type === "move" && botIntent(world2, bot2.id)?.targetRegionId === empty.id, false, "food already on its way is not sent twice")
-})
-
 test("with their farming routine, bots rarely sit at zero food", () => {
   let zero = 0
   let total = 0
@@ -653,8 +610,8 @@ test("orders that break the rules are refused", () => {
   assert.equal(acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: 1.5, focus: "farm" }).ok, false)
   assert.equal(acceptOrder(world, nation.id, { type: "develop", targetRegionId: region.id, workers: Number.NaN, focus: "farm" }).ok, false)
   assert.equal(acceptOrder(world, nation.id, { type: "attack", targetRegionId: region.id, soldiers: 5 }).ok, false)
-  assert.equal(acceptOrder(world, nation.id, { type: "alliance", targetRegionId: -1, allyNationId: nation.id, ticks: 60 }).ok, false)
-  assert.equal(acceptOrder(world, "nobody", { type: "alliance", targetRegionId: -1 }).ok, false)
+  assert.equal(acceptOrder(world, nation.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: nation.id, ticks: 60 }).ok, false)
+  assert.equal(acceptOrder(world, "nobody", { type: "declare", stance: "alliance", targetRegionId: -1 }).ok, false)
 })
 
 test("the action slot limit is enforced", () => {
@@ -924,16 +881,6 @@ test("a strong, trained attacker beats a weak garrison and terrain helps the def
   assert.ok(mountains.defenderPower > plains.defenderPower)
   assert.equal(plains.success, true, "a slight numerical edge wins on open ground")
   assert.equal(mountains.success, false, "the same edge fails against mountain defenders")
-})
-
-test("bot intents are legal orders when they exist", () => {
-  const world = createWorld({ randomEvents: false })
-  for (let i = 0; i < 40; i++) advanceTick(world)
-  for (const nation of world.nations.filter((item) => item.isBot)) {
-    const draft = botIntent(world, nation.id)
-    if (!draft) continue
-    assert.ok(["develop", "move", "attack", "alliance"].includes(draft.type))
-  }
 })
 
 test("a long simulation with bots, weather and growth never corrupts the world", () => {
@@ -1221,7 +1168,7 @@ function runTicks(world: World, count: number): void {
 
 /** A orders an alliance with B, and the talks run their course. Returns the request that B now has to answer. */
 function propose(world: World, from: Nation, to: Nation) {
-  const accepted = acceptOrder(world, from.id, { type: "alliance", targetRegionId: -1, allyNationId: to.id, ticks: 60 })
+  const accepted = acceptOrder(world, from.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: to.id, ticks: 60 })
   assert.ok(accepted.ok, accepted.message)
   runTicks(world, 4)
   const request = world.allianceRequests.find((r) => r.fromNationId === from.id && r.toNationId === to.id && r.status === "pending")
@@ -1236,7 +1183,7 @@ test("an alliance with a bot is still agreed when the talks end, without any pro
   const world = quietWorld()
   const a = claim(world).nation
   const bot = world.nations.find((nation) => nation.isBot)!
-  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: bot.id, ticks: 60 }).ok)
+  assert.ok(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: bot.id, ticks: 60 }).ok)
   runTicks(world, 4)
   assert.equal(alliedWith(a, bot), true)
   assert.equal(alliedWith(bot, a), true)
@@ -1277,7 +1224,7 @@ test("accepting forms the alliance on both sides, and allies cannot propose to e
 
   assert.match(allianceBlockReason(world, a.id, b.id) ?? "", /already allied with Beta Realm/)
   assert.match(allianceBlockReason(world, b.id, a.id) ?? "", /already allied with Alpha Realm/)
-  const again = acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 })
+  const again = acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 })
   assert.equal(again.ok, false)
   assert.match(again.message, /already allied/)
 })
@@ -1293,16 +1240,16 @@ test("declining changes nothing, and the proposer must wait out a cooldown that 
   assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("Beta Realm declined your alliance proposal")))
 
   const declinedAt = world.tick
-  const blocked = acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 })
+  const blocked = acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 })
   assert.equal(blocked.ok, false)
   assert.match(blocked.message, /declined your last proposal/)
   assert.match(blocked.message, new RegExp(`tick ${declinedAt + ALLIANCE_COOLDOWN_TICKS}`))
   assert.equal(allianceBlockReason(world, b.id, a.id), null, "the other direction is not blocked")
 
   runTicks(world, ALLIANCE_COOLDOWN_TICKS - 1)
-  assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok, false)
+  assert.equal(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok, false)
   runTicks(world, 1)
-  assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok, true)
+  assert.equal(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok, true)
 })
 
 test("an unanswered proposal lapses without forming an alliance, then starts the same cooldown", () => {
@@ -1332,8 +1279,8 @@ test("only the addressed nation can answer, once, and nobody can pile proposals 
   assert.equal(respondToAllianceRequest(world, b.id, "r-missing", true).ok, false)
   assert.equal(request.status, "pending")
 
-  assert.match(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).message, /still waiting/)
-  assert.match(acceptOrder(world, b.id, { type: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 60 }).message, /already proposed/)
+  assert.match(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).message, /still waiting/)
+  assert.match(acceptOrder(world, b.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 60 }).message, /already proposed/)
 
   assert.ok(respondToAllianceRequest(world, b.id, request.id, true).ok)
   assert.equal(respondToAllianceRequest(world, b.id, request.id, false).ok, false, "a second answer is refused")
@@ -1343,8 +1290,8 @@ test("only the addressed nation can answer, once, and nobody can pile proposals 
 test("two nations proposing to each other at once agree without a prompt, and the second set of talks changes nothing", () => {
   const { world, a, b } = twoPlayers()
   giveSecondSlot(a)
-  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok)
-  assert.ok(acceptOrder(world, b.id, { type: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 60 }).ok)
+  assert.ok(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 60 }).ok)
+  assert.ok(acceptOrder(world, b.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 60 }).ok)
   runTicks(world, 4)
   assert.equal(alliedWith(a, b), true)
   assert.equal(alliedWith(b, a), true)
@@ -1389,51 +1336,27 @@ test("old saves without alliance lengths get the bot length, and keep any end th
   assert.equal(nationById(loaded, a.id)!.alliances[0]!.endsTick, 500)
 })
 
-test("bots do not pester a player with proposals while one is open or after a refusal", () => {
-  const world = createWorld({ randomEvents: false })
-  const player = claim(world, "Quiet Realm").nation
-  const bot = world.nations.find((nation) => nation.isBot)!
-  // Put the bot next to the player so that it has someone to propose to.
-  const home = world.regions.find((region) => region.ownerId === player.id)!
-  const next = regionById(world, home.neighbors.find((id) => regionById(world, id).ownerId === null)!)
-  next.ownerId = bot.id
-
-  const seen = new Set<string>()
-  let pendingFromBot = 0
-  for (let i = 0; i < 160; i++) {
-    advanceTick(world)
-    const open = world.allianceRequests.filter((r) => r.status === "pending" && r.fromNationId === bot.id && r.toNationId === player.id)
-    pendingFromBot = Math.max(pendingFromBot, open.length)
-    for (const r of world.allianceRequests) if (r.fromNationId === bot.id && r.toNationId === player.id) seen.add(r.id)
-    // The player is away the whole time, or refuses everything that arrives.
-    if (i % 2 === 0) for (const r of open) respondToAllianceRequest(world, player.id, r.id, false)
-  }
-  assert.ok(seen.size >= 1, "the bot did propose")
-  assert.equal(pendingFromBot, 1, "never two open proposals from the same bot to the same player")
-  assert.ok(seen.size <= Math.ceil(160 / (4 + ALLIANCE_COOLDOWN_TICKS)) + 1, `at most one proposal per cooldown (saw ${seen.size})`)
-})
-
 // ---- alliance length ---------------------------------------------------------------------------------------------------
 
 test("an alliance order needs a whole number of ticks within the allowed range", () => {
   const bad: Record<string, number | undefined> = { missing: undefined, zero: 0, negative: -5, "too long": ALLIANCE_MAX_TICKS + 1, fractional: 2.5, "not a number": Number.NaN }
   for (const [label, ticks] of Object.entries(bad)) {
     const { world, a, b } = twoPlayers()
-    const result = acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ...(ticks === undefined ? {} : { ticks }) })
+    const result = acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ...(ticks === undefined ? {} : { ticks }) })
     assert.equal(result.ok, false, label)
     assert.match(result.message, /how long the alliance lasts/, label)
     assert.equal(slotsUsed(world, a.id), 0, `${label}: nothing was started`)
   }
   for (const ticks of [ALLIANCE_MIN_TICKS, ALLIANCE_MAX_TICKS]) {
     const { world, a, b } = twoPlayers()
-    assert.equal(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks }).ok, true, `${ticks} ticks`)
+    assert.equal(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks }).ok, true, `${ticks} ticks`)
   }
 })
 
 test("the length travels with the proposal, and counts from the moment it is accepted", () => {
   const { world, a, b } = twoPlayers()
-  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 45 }).ok)
-  assert.equal(world.orders.find((order) => order.type === "alliance")!.amount, 45)
+  assert.ok(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 45 }).ok)
+  assert.equal(world.orders.find((order) => order.type === "declare")!.amount, 45)
   assert.match(statusFor(world, a.id)!.orders[0]!.text, /alliance with Beta Realm for 45 ticks/)
   runTicks(world, 4)
   const request = world.allianceRequests.find((r) => r.status === "pending")!
@@ -1493,8 +1416,8 @@ test("each alliance runs on its own clock", () => {
 test("when both nations propose at once the shorter alliance holds, and a bot accepts the length it is offered", () => {
   const { world, a, b } = twoPlayers()
   giveSecondSlot(a)
-  assert.ok(acceptOrder(world, a.id, { type: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 30 }).ok)
-  assert.ok(acceptOrder(world, b.id, { type: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 90 }).ok)
+  assert.ok(acceptOrder(world, a.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: b.id, ticks: 30 }).ok)
+  assert.ok(acceptOrder(world, b.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: a.id, ticks: 90 }).ok)
   runTicks(world, 4)
   assert.equal(a.alliances[0]!.endsTick, world.tick + 30)
   assert.equal(b.alliances[0]!.endsTick, world.tick + 30)
@@ -1502,35 +1425,11 @@ test("when both nations propose at once the shorter alliance holds, and a bot ac
   const second = quietWorld()
   const p = claim(second).nation
   const bot = second.nations.find((nation) => nation.isBot)!
-  assert.ok(acceptOrder(second, p.id, { type: "alliance", targetRegionId: -1, allyNationId: bot.id, ticks: 7 }).ok)
+  assert.ok(acceptOrder(second, p.id, { type: "declare", stance: "alliance", targetRegionId: -1, allyNationId: bot.id, ticks: 7 }).ok)
   runTicks(second, 4)
   assert.equal(p.alliances[0]!.endsTick, second.tick + 7)
   assert.equal(bot.alliances[0]!.endsTick, second.tick + 7)
   assert.ok(second.log.some((entry) => entry.audience === "public" && entry.text.includes("allied for 7 ticks")))
-})
-
-test("bots always propose alliances of 100 ticks", () => {
-  assert.equal(BOT_ALLIANCE_TICKS, 100)
-  const world = createWorld({ randomEvents: false })
-  const player = claim(world, "Quiet Realm").nation
-  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
-  const home = world.regions.find((region) => region.ownerId === player.id)!
-  const next = regionById(world, home.neighbors.find((id) => regionById(world, id).ownerId === null)!)
-  next.ownerId = x.id
-  let formed: number | undefined
-  const lengths = new Set<number>()
-  for (let i = 0; i < 120; i++) {
-    advanceTick(world)
-    for (const r of world.allianceRequests) if (r.fromNationId === x.id || r.fromNationId === y.id) lengths.add(r.lengthTicks)
-    for (const order of world.orders) if (order.type === "alliance" && nationById(world, order.nationId)?.isBot) lengths.add(order.amount ?? -1)
-    if (formed === undefined && alliedWith(x, y)) {
-      formed = world.tick
-      assert.equal(x.alliances.find((item) => item.nationId === y.id)!.endsTick, world.tick + 100, "bot to bot")
-    }
-  }
-  assert.notEqual(formed, undefined, "the bots allied")
-  assert.ok(lengths.size >= 1)
-  assert.deepEqual([...lengths], [100], "every bot proposal and order, to a bot or a player, is 100 ticks long")
 })
 
 test("an alliance that is about to run out does not hold up the all-allied ending", () => {
@@ -1562,93 +1461,12 @@ function neighbours() {
   for (const region of world.regions) region.morale = 60
   giveSecondSlot(a) // two attacks in a row need two open slots
   refreshSkill(world, a)
+  world.wars.push({ a: a.id, b: b.id, declaredBy: a.id, startedTick: world.tick }) // B's land is only open to attack in a war
   return { world, a, b, homeA, second, border }
 }
 
 const attackOn = (world: World, a: Nation, from: Region, target: Region, soldiers = 10) =>
   acceptOrder(world, a.id, { type: "attack", fromRegionId: from.id, targetRegionId: target.id, soldiers })
-
-test("attacking an ally breaks the alliance on both sides and costs every region of the attacker 10 morale", () => {
-  const { world, a, b, homeA, second, border } = neighbours()
-  ally(a, b)
-  const other = regionById(world, world.regions.find((region) => region.ownerId === null)!.id)
-  other.ownerId = b.id // a second region of B's, far from the fight
-  const result = attackOn(world, a, homeA, border)
-  assert.ok(result.ok, result.message)
-
-  assert.equal(ALLY_ATTACK_MORALE_PENALTY, 10)
-  assert.equal(alliedWith(a, b), false)
-  assert.equal(alliedWith(b, a), false)
-  assert.equal(homeA.morale, 50)
-  assert.equal(second.morale, 50, "every region of the attacker, not only the one that sent soldiers")
-  assert.equal(border.morale, 60, "the victim's regions are untouched")
-  assert.equal(other.morale, 60)
-  assert.equal(result.ok && result.order.morale, 50, "the army marches with the lowered morale")
-
-  const broken = world.log.filter((entry) => entry.text.includes("is broken"))
-  assert.equal(broken.length, 1)
-  assert.equal(broken[0]!.audience, "public", "everyone sees an alliance break")
-  assert.equal(broken[0]!.text, `The alliance between Alpha Realm and Beta Realm is broken: Alpha Realm attacked Beta Realm at ${border.name} (region ${border.id}).`)
-  assert.ok(world.log.some((entry) => entry.audience === a.id && entry.text.includes("costs every region of Alpha Realm 10 morale")))
-  assert.equal(world.log.some((entry) => entry.audience === b.id && entry.text.includes("costs every region")), false, "the penalty note is the attacker's own")
-})
-
-test("morale never drops below zero, and attacking a non-ally costs nothing", () => {
-  const { world, a, b, homeA, second, border } = neighbours()
-  ally(a, b)
-  homeA.morale = 3
-  second.morale = 0
-  assert.ok(attackOn(world, a, homeA, border).ok)
-  assert.equal(homeA.morale, 0)
-  assert.equal(second.morale, 0)
-
-  // The alliance is gone now, so a second attack is an ordinary one.
-  assert.ok(attackOn(world, a, homeA, border, 5).ok)
-  assert.equal(world.log.filter((entry) => entry.text.includes("is broken")).length, 1, "an alliance breaks only once")
-
-  const stranger = neighbours()
-  assert.ok(attackOn(stranger.world, stranger.a, stranger.homeA, stranger.border).ok)
-  assert.equal(stranger.homeA.morale, 60)
-  assert.equal(stranger.second.morale, 60)
-  assert.equal(stranger.world.log.some((entry) => entry.text.includes("is broken")), false)
-})
-
-test("an attack that is refused neither breaks the alliance nor costs morale", () => {
-  const { world, a, b, homeA, second, border } = neighbours()
-  ally(a, b)
-  assert.equal(attackOn(world, a, homeA, border, 0).ok, false, "no soldiers")
-  assert.equal(attackOn(world, a, homeA, border, 999).ok, false, "more soldiers than the region has")
-  assert.equal(attackOn(world, a, homeA, second).ok, false, "a region of its own")
-  assert.equal(alliedWith(a, b), true)
-  assert.equal(homeA.morale, 60)
-  assert.equal(second.morale, 60)
-  assert.equal(world.log.some((entry) => entry.text.includes("is broken")), false)
-})
-
-test("ex-allies can talk again straight away, because breaking an alliance starts no cooldown", () => {
-  const { world, a, b, homeA, border } = neighbours()
-  ally(a, b)
-  assert.ok(attackOn(world, a, homeA, border).ok)
-  assert.equal(allianceBlockReason(world, a.id, b.id), null)
-  assert.equal(allianceBlockReason(world, b.id, a.id), null)
-})
-
-test("bots keep faith with their allies and never attack them", () => {
-  const world = quietWorld()
-  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
-  x.wealth = 1000
-  const home = world.regions.find((region) => region.ownerId === x.id)!
-  const next = regionById(world, home.neighbors.find((id) => regionById(world, id).ownerId === null) ?? home.neighbors[0]!)
-  next.ownerId = y.id
-  next.soldiers = 1
-  home.soldiers = 80
-  for (const region of world.regions) region.resources.food = 9999 // well fed, so the bot has nothing better to do
-  const before = botIntent(world, x.id)
-  assert.equal(before?.type === "attack" && before.targetRegionId === next.id, true, "an unallied neighbour with a weak garrison is attacked")
-  ally(x, y)
-  const after = botIntent(world, x.id)
-  assert.equal(after?.type === "attack" && after.targetRegionId === next.id, false, "but not once it is an ally")
-})
 
 // ---- the end of the game ---------------------------------------------------------------------------------------------
 
@@ -1784,25 +1602,6 @@ test("an old save without an ending, and a finished game, both survive a JSON ro
   assert.deepEqual(copy.gameOver, world.gameOver)
   runTicks(copy, 3)
   assert.equal(copy.tick, world.tick)
-})
-
-test("the two bot realms ally with each other on their own, and renew the alliance when it runs out", () => {
-  const world = createWorld({ randomEvents: false })
-  claim(world, "Observer Realm")
-  const [x, y] = world.nations.filter((nation) => nation.isBot) as [Nation, Nation]
-  let formed = 0
-  let lapsed = 0
-  let was = false
-  for (let i = 0; i < 700 && world.gameOver === undefined; i++) {
-    advanceTick(world)
-    const now = alliedWith(x, y)
-    if (now && !was) formed++
-    if (!now && was) lapsed++
-    assert.equal(now, alliedWith(y, x), "both sides always agree")
-    was = now
-  }
-  assert.ok(formed >= 2, `the bots allied, and again after the first alliance ended (formed ${formed} times)`)
-  assert.ok(lapsed >= 1, "an alliance did end")
 })
 
 // ---- trade ---------------------------------------------------------------------------------------------------------
@@ -2054,17 +1853,25 @@ function neighboursAt(length: number) {
   return n
 }
 
-test("old saves lose their wars and skirmishes, and conflicts no longer name nations", () => {
+test("conflicts from the brief time when conquests started wars load as declared wars, and older saves gain none", () => {
   const world = quietWorld()
   const region = world.regions[0]!
   const old = JSON.parse(JSON.stringify(world)) as World
+  delete (old as Partial<World>).wars
   ;(old.conflicts as unknown[]).push(
     { id: "c1", kind: "war", regionId: region.id, intensity: 50, attackerId: "a", defenderId: "b" },
     { id: "c2", kind: "skirmish", regionId: region.id, intensity: 20, attackerId: "a", defenderId: null },
     { id: "c3", kind: "riot", regionId: region.id, intensity: 30, attackerId: null, defenderId: "b" },
+    { id: "c4", kind: "plague", regionId: region.id, intensity: 30 },
+    { id: "c5", kind: "skirmish", regionId: region.id, intensity: 20, attackerId: "b", defenderId: "a" },
   )
+  ;(old.orders as unknown[]).push({ id: "o9", nationId: "a", status: "active", type: "alliance", targetRegionId: -1, fromRegionId: null, allyNationId: "b", focus: null, unit: null, lockedWorkers: 0, lockedSoldiers: 0, training: 0, health: 0, morale: 0, startedTick: 0, duration: 4, resolvesAtTick: 4, amount: 50 })
   const loaded = normalizeWorld(old)
   assert.deepEqual(loaded.conflicts, [{ id: "c3", kind: "riot", regionId: region.id, intensity: 30 }])
+  assert.deepEqual(loaded.wars, [{ a: "a", b: "b", declaredBy: "a", startedTick: world.tick }], "one war between the two, however many conflicts")
+  assert.deepEqual([loaded.orders[0]!.type, loaded.orders[0]!.stance], ["declare", "alliance"], "alliance talks became a declared alliance")
+  assert.equal(loaded.mapKind, "random", "an older save is a random map")
+  assert.deepEqual(normalizeWorld(JSON.parse(JSON.stringify(quietWorld())) as World).wars, [])
 })
 
 // ---- rain, farmers and settling -------------------------------------------
