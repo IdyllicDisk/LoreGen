@@ -1646,8 +1646,8 @@ els.taxForm.addEventListener("submit", (event) => {
   event.preventDefault()
   const text = els.tax.value.trim()
   const percent = /^\d+$/.test(text) ? Number(text) : Number.NaN
-  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
-    say(els.cmdMsg, "Taxation must be a whole number from 0 to 100.", false)
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100 || percent % 10 !== 0) {
+    say(els.cmdMsg, "Taxation goes in steps of 10, from 0 to 100.", false)
     return
   }
   els.cmdMsg.textContent = ""
