@@ -147,7 +147,10 @@ th { color: var(--muted); font-weight: 500; }
 #log li.private { color: #f3dca0; }
 #log li em { display: block; color: var(--muted); }
 
-ul#help { margin: 6px 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+#help { margin: 6px 0; color: var(--muted); font-size: 13px; }
+#help .help-group { margin: 4px 0; }
+#help .help-group summary { color: var(--ink); font-weight: 600; }
+#help ul { margin: 4px 0 8px; padding-left: 18px; }
 summary { cursor: pointer; color: var(--muted); }
 
 .choice { margin: 6px 0 4px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; }

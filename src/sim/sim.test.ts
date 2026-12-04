@@ -2568,3 +2568,28 @@ test("hot regions get rain half as often as other regions, and every terrain dri
     close(down.get(region.id) ?? 0, 0.3)
   }
 })
+
+test("storms are not announced in the chronicle, though snow still is", () => {
+  const world = createWorld({ seed: 31, randomEvents: true, botsEnabled: false, populationGrowth: false })
+  let storms = 0
+  let snows = 0
+  for (let t = 0; t < 200; t++) {
+    const before = world.regions.map((region) => region.condition)
+    advanceTick(world)
+    world.regions.forEach((region, i) => {
+      if (region.condition === "storm" && before[i] !== "storm") storms++
+      if (region.condition === "snow" && before[i] !== "snow") snows++
+    })
+  }
+  for (const region of world.regions.slice(0, 3)) region.temperature = -5
+  for (let t = 0; t < 50; t++) {
+    const before = world.regions.map((region) => region.condition)
+    advanceTick(world)
+    world.regions.forEach((region, i) => {
+      if (region.condition === "snow" && before[i] !== "snow") snows++
+    })
+  }
+  assert.ok(storms > 0 && snows > 0, `storms (${storms}) and snow (${snows}) both happened`)
+  assert.equal(world.log.filter((entry) => /storm/i.test(entry.text)).length, 0, "no storm in the chronicle")
+  assert.ok(world.log.some((entry) => entry.text.startsWith("Snow hits")))
+})

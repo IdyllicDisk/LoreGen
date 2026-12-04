@@ -64,11 +64,12 @@ function driftCondition(world: World, region: Region): void {
   else if (roll < STORM_CHANCE) condition = "storm"
   else if (roll < STORM_CHANCE + (hot ? HOT_RAIN_CHANCE : RAIN_CHANCE)) condition = "rain"
   else if (hot && roll > 0.4) condition = "heat"
-  if (condition !== region.condition && (condition === "storm" || condition === "snow")) {
+  // Snow is announced in the chronicle; storms are not (they still show on the region and do their damage).
+  if (condition !== region.condition && condition === "snow") {
     pushLog(world, {
       tick: world.tick,
       audience: "public",
-      text: `${condition === "storm" ? "A storm" : "Snow"} hits ${region.name} (region ${region.id}). Temperature ${Math.round(region.temperature)}.`,
+      text: `Snow hits ${region.name} (region ${region.id}). Temperature ${Math.round(region.temperature)}.`,
       numbers: { regionId: region.id, temperature: Math.round(region.temperature) },
     })
   }

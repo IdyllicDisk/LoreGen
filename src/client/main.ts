@@ -201,26 +201,42 @@ const TOKEN_KEY = "loregen.token"
 const VOTER_KEY = "loregen.voter"
 const CHAT_READ_KEY = "loregen.chatRead"
 const CHAT_CLIENT_KEPT = 600
-const HELP = [
-  "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
-  "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
-  "enlist <n> workers at <region>",
-  "quell <n> soldiers at <region>  (10% chance per soldier, so 10 or more cannot fail: it cuts the intensity of its bandits and riots by 8 to 28, and costs 1 to 4 morale either way)",
-  "quell boat <n> with <n> soldiers",
-  "settle <n> workers at <region>  (they become farmers: the region harvests food every so many ticks, fewer with more farmers, down to 2 at 50)",
-  "train <region> with <n> ore and <n> workers",
-  "expand <region> with <n> timber and <n> workers",
-  "bolster <region> with <n> stone and <n> workers",
-  "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>  (sent to an ally's region, they become the ally's; the route may only cross your land and allies' land)",
-  "attack <region> [from <region>] with <n> soldiers",
-  "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
-  "declare war on <nation>  (needed before attacking its land; on an ally it ends the alliance and costs every region of yours 10 morale)",
-  "declare peace with <nation>  (offers to end a war; they accept or decline)",
-  "declare alliance with <nation> for <n> ticks  (they accept or decline; allowed during a war, and ends it)",
-  "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; a boat needs at least one worker, soldier or farmer; where one of yours already lies it is loaded further)",
-  "fish boat <n> with <n> workers",
-  "sail boat <n> to <region>  (an enemy boat there is attacked)",
-  "land boat <n>  (at a region that is not yours this is an attack)",
+// Command list for the Commands panel, grouped into sub-menus.
+const HELP: { title: string; lines: string[] }[] = [
+  {
+    title: "Military",
+    lines: [
+      "attack <region> [from <region>] with <n> soldiers",
+      "quell <n> soldiers at <region>  (10% chance per soldier, so 10 or more cannot fail: it cuts the intensity of its bandits and riots by 8 to 28, and costs 1 to 4 morale either way)",
+      "quell boat <n> with <n> soldiers",
+      "enlist <n> workers at <region>",
+      "train <region> with <n> ore and <n> workers",
+      "bolster <region> with <n> stone and <n> workers",
+      "declare war on <nation>  (needed before attacking its land; on an ally it ends the alliance and costs every region of yours 10 morale)",
+      "declare peace with <nation>  (offers to end a war; they accept or decline)",
+      "declare alliance with <nation> for <n> ticks  (they accept or decline; allowed during a war, and ends it)",
+    ],
+  },
+  {
+    title: "Production",
+    lines: [
+      "develop <farm|timber|ore|stone> at <region> with <n> workers  (sells for wealth)",
+      "settle <n> workers at <region>  (they become farmers: the region harvests food every so many ticks, fewer with more farmers, down to 2 at 50)",
+      "mine <timber|ore|stone> at <region> with <n> workers  (adds to the region's stock)",
+      "expand <region> with <n> timber and <n> workers",
+      "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
+      "fish boat <n> with <n> workers",
+    ],
+  },
+  {
+    title: "Logistics",
+    lines: [
+      "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>  (sent to an ally's region, they become the ally's; the route may only cross your land and allies' land)",
+      "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; a boat needs at least one worker, soldier or farmer; where one of yours already lies it is loaded further)",
+      "sail boat <n> to <region>  (an enemy boat there is attacked)",
+      "land boat <n>  (at a region that is not yours this is an attack)",
+    ],
+  },
 ]
 
 function $<T extends HTMLElement>(id: string): T {
@@ -1350,10 +1366,15 @@ function renderPanel(current: StateMsg): void {
   )
   els.cmd.placeholder = `develop farm at ${info.ownRegions[0]?.name ?? "Region"} with 10 workers`
   if (els.help.childElementCount === 0) els.help.append(
-      ...HELP.map((line) => {
-        const key = orderTipKey(line)
-        return h("li", key ? tipAttrs("order", key) : {}, line)
-      }),
+      ...HELP.map((group) => h("details", { class: "help-group" },
+        h("summary", {}, group.title),
+        h("ul", {}, ...group.lines.map((line) => {
+          const key = orderTipKey(line)
+          // The order's name in bold: "declare war", "sail boat", or the first word.
+          const name = /^(?:declare (?:war|peace|alliance)|(?:quell|assemble|fish|sail|land) boat|\S+)/.exec(line)?.[0] ?? ""
+          return h("li", key ? tipAttrs("order", key) : {}, h("strong", {}, name), line.slice(name.length))
+        })),
+      )),
     )
   els.own.replaceChildren(table(info.ownRegions, false))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
