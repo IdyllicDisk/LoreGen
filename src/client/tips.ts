@@ -365,3 +365,20 @@ export function boatHover(boat: HoverBoat, sheet?: HoverBoatSheet, own = true): 
   }
   return { title: boat.name, lines }
 }
+
+export type MarkKind = "village" | "farmhouse" | "castle"
+
+/** How many workers, farmers or soldiers a region needs before its town, farmhouse or castle shows on the map. */
+export const MARK_MIN = 20
+
+const MARK_WORDS: Record<MarkKind, { thing: string; people: string }> = {
+  village: { thing: "Town", people: "workers" },
+  farmhouse: { thing: "Farm", people: "farmers" },
+  castle: { thing: "Castle", people: "soldiers" },
+}
+
+/** Hover text for a picture on the map that stands for a region's people. */
+export function markHover(kind: MarkKind, regionName: string): string {
+  const word = MARK_WORDS[kind]
+  return `${word.thing} of ${regionName}. This indicates that at least ${MARK_MIN} ${word.people} live in the region.`
+}

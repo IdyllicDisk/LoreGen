@@ -75,7 +75,7 @@ main {
 #map .region { cursor: pointer; outline: none; }
 #map .region rect { stroke: #0c0b09; stroke-width: 2; }
 #map g.region rect.fortified { stroke: #000; stroke-width: 4; }
-#map .sprite { pointer-events: none; image-rendering: pixelated; }
+#map .sprite { image-rendering: pixelated; }
 #map .boat { cursor: pointer; outline: none; }
 #map .boat-sprite { image-rendering: pixelated; }
 #map .boat-halo { opacity: 0.55; stroke: #0c0b09; stroke-width: 1.5; }

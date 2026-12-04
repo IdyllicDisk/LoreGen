@@ -1,7 +1,9 @@
 import { TERRAIN_FILL, landPatches } from "./landmass.js"
 import type { LandPatch } from "./landmass.js"
-import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, orderTipKey, regionHover } from "./tips.js"
-import type { Tip } from "./tips.js"
+import { placeAll, polygonMask } from "./placement.js"
+import type { Mask, Rect, Request } from "./placement.js"
+import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, markHover, orderTipKey, regionHover } from "./tips.js"
+import type { MarkKind, Tip } from "./tips.js"
 
 // Browser client. Self-contained on purpose: it shares no imports with the server, so it compiles on its own.
 
@@ -192,8 +194,6 @@ const NODE_W = 104
 const NODE_H = 60
 /** Sprite sizes on the map, in map units. */
 const SPRITE = { village: { w: 120, h: 27 }, farmhouse: { w: 68, h: 37 }, castle: { w: 48, h: 57 }, boat: { w: 37, h: 45 } }
-/** Gap between a region's box and the boat lying off it. */
-const BOAT_GAP = 8
 /** Gap between a region's coloured box and the black border of a fortified region. */
 const FORT_GAP = 5
 const MAP_PAD = 100
@@ -260,7 +260,7 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
-function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat", key: string | number): Record<string, string> {
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat" | "mark", key: string | number): Record<string, string> {
   return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
@@ -714,6 +714,8 @@ function loadWorldGeometry(): void {
 
 /** World-map pictures are drawn at this share of their size on the random map, so crowded regions stay readable. */
 const WORLD_SPRITE = 0.5
+/** Boats on the world map are drawn at this share of their size on the random map. */
+const WORLD_BOAT = 0.7
 const PIN_R = 10
 
 /**
@@ -735,6 +737,7 @@ function renderWorldMap(current: StateMsg): void {
   }
   sizeMap()
   els.map.replaceChildren()
+  const spots = layoutPictures(current, true)
 
   const choose = (region: RegionPublic): void => {
     selectedId = region.id
@@ -796,20 +799,7 @@ function renderWorldMap(current: StateMsg): void {
     if (region.id === selectedId) classes.push("sel")
     if (region.id === homelandId) classes.push("home")
     const marks = region.marks
-    const sprites: SVGElement[] = []
-    const scaled = (kind: "village" | "farmhouse" | "castle") => ({ w: SPRITE[kind].w * WORLD_SPRITE, h: SPRITE[kind].h * WORLD_SPRITE })
-    if (marks.village) {
-      const size = scaled("village")
-      sprites.push(s("image", { class: "sprite village", href: "img/village.png", x: region.x - size.w / 2, y: region.y - PIN_R - size.h - 2, width: size.w, height: size.h }))
-    }
-    if (marks.farmhouse) {
-      const size = scaled("farmhouse")
-      sprites.push(s("image", { class: "sprite farmhouse", href: "img/farmhouse.png", x: region.x - PIN_R - size.w - 2, y: region.y - size.h / 2, width: size.w, height: size.h }))
-    }
-    if (marks.castle) {
-      const size = scaled("castle")
-      sprites.push(s("image", { class: "sprite castle", href: "img/castle.png", x: region.x + PIN_R + 2, y: region.y - size.h / 2, width: size.w, height: size.h }))
-    }
+    const sprites = markSprites(region, spots)
     const ring = marks.fortified ? [s("circle", { class: "fortified", cx: region.x, cy: region.y, r: PIN_R + 4, fill: "none" })] : []
     const group = s(
       "g",
@@ -823,26 +813,16 @@ function renderWorldMap(current: StateMsg): void {
     els.map.append(group)
   }
 
-  // Boats lie just off their region's pin, on the side away from its neighbours.
+  // Boats lie on the water just off their region's pin.
   for (const boat of current.map.boats) {
     const region = byId.get(boat.regionId)
     if (!region) continue
-    const around = region.neighbors.map((id) => byId.get(id)).filter((item): item is RegionPublic => item !== undefined)
-    let ax = 0
-    let ay = 1
-    if (around.length) {
-      const mx = around.reduce((sum, item) => sum + item.x, 0) / around.length
-      const my = around.reduce((sum, item) => sum + item.y, 0) / around.length
-      const length = Math.hypot(region.x - mx, region.y - my)
-      if (length > 1e-6) {
-        ax = (region.x - mx) / length
-        ay = (region.y - my) / length
-      }
-    }
-    const w = SPRITE.boat.w * 0.7
-    const hgt = SPRITE.boat.h * 0.7
-    const x = region.x + ax * 34
-    const y = region.y + ay * 34
+    const rect = spots.get(`boat:${boat.id}`)
+    if (!rect) continue
+    const w = SPRITE.boat.w * WORLD_BOAT
+    const hgt = SPRITE.boat.h * WORLD_BOAT
+    const x = (rect.x1 + rect.x2) / 2
+    const y = rect.y1 + hgt / 2
     const group = s(
       "g",
       { class: boat.id === selectedBoatId ? "boat sel" : "boat", tabindex: 0, role: "button", "aria-label": `${boat.name}, ${boat.ownerName}, off ${region.name}`, ...tipAttrs("boat", boat.id) },
@@ -901,6 +881,7 @@ function renderMap(current: StateMsg): void {
   }
   sizeMap()
   els.map.replaceChildren()
+  const spots = layoutPictures(current, false)
 
   // Land: every area closed in by paths, coloured by the terrain of the regions around it. Each piece's own stroke
   // is the same colour as its fill, which keeps hairline gaps from showing between neighbouring pieces.
@@ -937,11 +918,8 @@ function renderMap(current: StateMsg): void {
     const right = region.x + NODE_W / 2
     const top = region.y - NODE_H / 2
     const bottom = region.y + NODE_H / 2
-    // What the region has built shows on the land around it: a village above, a farmhouse to the left, a castle to the right.
-    const sprites: SVGElement[] = []
-    if (marks.village) sprites.push(s("image", { class: "sprite village", href: "img/village.png", x: region.x - SPRITE.village.w / 2, y: top - SPRITE.village.h - 2, width: SPRITE.village.w, height: SPRITE.village.h }))
-    if (marks.farmhouse) sprites.push(s("image", { class: "sprite farmhouse", href: "img/farmhouse.png", x: left - SPRITE.farmhouse.w - 4, y: bottom - SPRITE.farmhouse.h, width: SPRITE.farmhouse.w, height: SPRITE.farmhouse.h }))
-    if (marks.castle) sprites.push(s("image", { class: "sprite castle", href: "img/castle.png", x: right + 4, y: bottom - SPRITE.castle.h, width: SPRITE.castle.w, height: SPRITE.castle.h }))
+    // What the region has built stands on the land nearby, wherever the layout found room (see layoutPictures).
+    const sprites = markSprites(region, spots)
     // A region with strong defences gets a black border just outside its coloured area.
     const ring: SVGElement[] = marks.fortified
       ? [s("rect", { class: "fortified", x: left - FORT_GAP, y: top - FORT_GAP, width: NODE_W + 2 * FORT_GAP, height: NODE_H + 2 * FORT_GAP, rx: 9 + FORT_GAP, fill: "none" })]
@@ -972,13 +950,16 @@ function renderMap(current: StateMsg): void {
     els.map.append(group)
   }
 
-  // Boats lie in the ocean beside the region they are off, on the side away from its neighbours, drawn over the regions.
+  // Boats lie in the ocean beside the region they are off, drawn over the regions.
   for (const boat of current.map.boats) {
     const region = byId.get(boat.regionId)
     if (!region) continue
-    const spot = boatSpot(region, byId)
-    const halo = s("ellipse", { class: "boat-halo", cx: spot.x, cy: spot.y + SPRITE.boat.h / 2 - 4, rx: SPRITE.boat.w / 2 + 6, ry: 8, fill: boat.color })
-    const picture = s("image", { class: "boat-sprite", href: "img/boat.png", x: spot.x - SPRITE.boat.w / 2, y: spot.y - SPRITE.boat.h / 2, width: SPRITE.boat.w, height: SPRITE.boat.h })
+    const rect = spots.get(`boat:${boat.id}`)
+    if (!rect) continue
+    const cx = (rect.x1 + rect.x2) / 2
+    const top = rect.y1
+    const halo = s("ellipse", { class: "boat-halo", cx, cy: top + SPRITE.boat.h - 4, rx: SPRITE.boat.w / 2 + 6, ry: 8, fill: boat.color })
+    const picture = s("image", { class: "boat-sprite", href: "img/boat.png", x: cx - SPRITE.boat.w / 2, y: top, width: SPRITE.boat.w, height: SPRITE.boat.h })
     const group = s(
       "g",
       {
@@ -1019,69 +1000,140 @@ function renderMap(current: StateMsg): void {
   }
 }
 
-interface Box {
-  x1: number
-  y1: number
-  x2: number
-  y2: number
+// ---- where the pictures go ---------------------------------------------------------------------------------------------
+// Towns, castles and farmhouses stand on land, boats float on water, each close to its region, and none overlaps another
+// picture or a region's box (see placement.ts). Spots are remembered while the map stays the same, so nothing shuffles
+// when a region gains a castle; only the new picture finds room.
+
+let spotSig = ""
+let spotCache = new Map<string, { spec: string; rect: Rect }>()
+let worldMaskCache: { geometry: WorldGeometry; mask: Mask } | null = null
+
+/** The world map's land drawn once onto a hidden canvas, so any point can be asked whether it is land. */
+function worldMask(geometry: WorldGeometry): Mask | null {
+  if (worldMaskCache?.geometry === geometry) return worldMaskCache.mask
+  const scale = 1
+  const { x, y, w, h } = geometry.view
+  const width = Math.ceil(w * scale)
+  const height = Math.ceil(h * scale)
+  const canvas = document.createElement("canvas")
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext("2d", { willReadFrequently: true })
+  if (!context) return null
+  context.setTransform(scale, 0, 0, scale, -x * scale, -y * scale)
+  // Land is the part that belongs to no region plus every region's own outline.
+  // Each outline is also stroked as it is on the map, which closes the hairline seams between neighbouring regions.
+  context.lineWidth = 1.2
+  context.lineJoin = "round"
+  const paint = (d: string): void => {
+    const path = new Path2D(d)
+    context.fill(path, "evenodd")
+    context.stroke(path)
+  }
+  if (geometry.land) paint(geometry.land)
+  for (const outline of geometry.regions) if (outline.path) paint(outline.path)
+  const alpha = context.getImageData(0, 0, width, height).data
+  const mask: Mask = {
+    cover(px, py) {
+      const ix = Math.floor((px - x) * scale)
+      const iy = Math.floor((py - y) * scale)
+      if (ix < 0 || iy < 0 || ix >= width || iy >= height) return 0
+      return alpha[(iy * width + ix) * 4 + 3]! / 255
+    },
+  }
+  worldMaskCache = { geometry, mask }
+  return mask
 }
 
-function overlaps(a: Box, b: Box): boolean {
-  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1
+/** The map area a region itself covers: its box and fortified ring, or on the world map its pin and name. */
+function regionBody(region: RegionPublic, world: boolean): Rect {
+  if (world) {
+    const half = Math.max(PIN_R + FORT_GAP, ((region.short ?? region.name).length * 7.5) / 2)
+    return { x1: region.x - half, y1: region.y - PIN_R - FORT_GAP, x2: region.x + half, y2: region.y + PIN_R + 20 }
+  }
+  return { x1: region.x - NODE_W / 2 - FORT_GAP, y1: region.y - NODE_H / 2 - FORT_GAP, x2: region.x + NODE_W / 2 + FORT_GAP, y2: region.y + NODE_H / 2 + FORT_GAP }
 }
 
-/** The map area a region's box and the sprites it shows cover. */
-function regionBoxes(region: RegionPublic): Box[] {
-  const left = region.x - NODE_W / 2
-  const right = region.x + NODE_W / 2
-  const top = region.y - NODE_H / 2
-  const bottom = region.y + NODE_H / 2
-  const boxes: Box[] = [{ x1: left - FORT_GAP, y1: top - FORT_GAP, x2: right + FORT_GAP, y2: bottom + FORT_GAP }]
-  if (region.marks.village) boxes.push({ x1: region.x - SPRITE.village.w / 2, y1: top - SPRITE.village.h - 2, x2: region.x + SPRITE.village.w / 2, y2: top - 2 })
-  if (region.marks.farmhouse) boxes.push({ x1: left - SPRITE.farmhouse.w - 4, y1: bottom - SPRITE.farmhouse.h, x2: left - 4, y2: bottom })
-  if (region.marks.castle) boxes.push({ x1: right + 4, y1: bottom - SPRITE.castle.h, x2: right + 4 + SPRITE.castle.w, y2: bottom })
-  return boxes
-}
-
-/**
- * The centre of the boat lying off a region. The ocean is on the side away from the region's neighbours, so the boat goes out
- * from the region's box in the direction that points furthest that way without landing on a sprite or another region's box.
- */
-function boatSpot(region: RegionPublic, byId: Map<number, RegionPublic>): { x: number; y: number } {
+/** The direction from a region towards open water: away from the middle of its neighbours. */
+function seaward(region: RegionPublic, byId: Map<number, RegionPublic>): number {
   const around = region.neighbors.map((id) => byId.get(id)).filter((item): item is RegionPublic => item !== undefined)
-  let awayX = 0
-  let awayY = 1
-  if (around.length > 0) {
-    const mx = around.reduce((sum, item) => sum + item.x, 0) / around.length
-    const my = around.reduce((sum, item) => sum + item.y, 0) / around.length
-    const length = Math.hypot(region.x - mx, region.y - my)
-    if (length > 1e-6) {
-      awayX = (region.x - mx) / length
-      awayY = (region.y - my) / length
+  if (around.length === 0) return Math.PI / 2
+  const mx = around.reduce((sum, item) => sum + item.x, 0) / around.length
+  const my = around.reduce((sum, item) => sum + item.y, 0) / around.length
+  if (Math.hypot(region.x - mx, region.y - my) < 1e-6) return Math.PI / 2
+  return Math.atan2(region.y - my, region.x - mx)
+}
+
+/** The rectangle of every picture on the map, by key ("village:3", "farmhouse:3", "castle:3", "boat:7"). */
+function layoutPictures(current: StateMsg, world: boolean): Map<string, Rect> {
+  const regions = current.map.regions
+  const byId = new Map(regions.map((region) => [region.id, region]))
+  const geometry = world ? worldGeometry : null
+  const sig = `${current.map.kind}|${geometry ? "geo" : "nogeo"}|${regions.map((region) => `${region.id},${region.x},${region.y},${region.neighbors.join(".")}`).join(";")}`
+  if (sig !== spotSig) {
+    spotSig = sig
+    spotCache = new Map()
+  }
+  const scale = world ? WORLD_SPRITE : 1
+  const boatScale = world ? WORLD_BOAT : 1
+  const requests: Request[] = []
+  for (const kind of ["village", "farmhouse", "castle"] as const) {
+    const angle = kind === "village" ? -Math.PI / 2 : kind === "farmhouse" ? Math.PI : 0
+    for (const region of regions) {
+      if (!region.marks[kind]) continue
+      requests.push({ key: `${kind}:${region.id}`, ax: region.x, ay: region.y, w: SPRITE[kind].w * scale, h: SPRITE[kind].h * scale, water: false, angle })
     }
   }
-  const own = regionBoxes(region)
-  const others: Box[] = []
-  for (const other of byId.values()) if (other.id !== region.id && Math.hypot(other.x - region.x, other.y - region.y) < 400) others.push(...regionBoxes(other))
-  let best: { x: number; y: number; score: number } | null = null
-  for (let step = 0; step < 16; step++) {
-    const angle = (step * Math.PI) / 8
-    const dx = Math.cos(angle)
-    const dy = Math.sin(angle)
-    const reachX = Math.abs(dx) > 1e-6 ? NODE_W / 2 / Math.abs(dx) : Infinity
-    const reachY = Math.abs(dy) > 1e-6 ? NODE_H / 2 / Math.abs(dy) : Infinity
-    const out = Math.min(reachX, reachY) + BOAT_GAP + Math.max(SPRITE.boat.w, SPRITE.boat.h) / 2
-    const x = region.x + dx * out
-    const y = region.y + dy * out
-    const boat: Box = { x1: x - SPRITE.boat.w / 2 - 3, y1: y - SPRITE.boat.h / 2 - 3, x2: x + SPRITE.boat.w / 2 + 3, y2: y + SPRITE.boat.h / 2 + 3 }
-    const blocked = [...own.slice(1), ...others].some((box) => overlaps(boat, box))
-    // A blocked direction still counts, but far behind any free one.
-    const score = dx * awayX + dy * awayY - (blocked ? 10 : 0)
-    if (!best || score > best.score) best = { x, y, score }
+  for (const boat of current.map.boats) {
+    const region = byId.get(boat.regionId)
+    if (!region) continue
+    // The box holds the boat and the coloured halo under it.
+    requests.push({
+      key: `boat:${boat.id}`,
+      ax: region.x,
+      ay: region.y,
+      w: SPRITE.boat.w * boatScale + (world ? 8 : 12),
+      h: SPRITE.boat.h * boatScale + (world ? 3 : 4),
+      water: true,
+      angle: seaward(region, byId),
+    })
   }
-  return best ? { x: best.x, y: best.y } : { x: region.x, y: region.y + NODE_H }
+  const specOf = (request: Request): string => `${request.ax},${request.ay},${request.w},${request.h}`
+  const kept = new Map<string, Rect>()
+  for (const request of requests) {
+    const old = spotCache.get(request.key)
+    if (old && old.spec === specOf(request)) kept.set(request.key, old.rect)
+  }
+  let mask: Mask | null = null
+  if (kept.size < requests.length) {
+    mask = world ? (geometry ? worldMask(geometry) : null) : polygonMask(landFor(regions).map((patch) => patch.points))
+  }
+  const bounds: Rect = { x1: view.x, y1: view.y, x2: view.x + view.w, y2: view.y + view.h }
+  const placed = placeAll(requests, mask, bounds, regions.map((region) => regionBody(region, world)), kept)
+  const rects = placed.rects
+  // A picture no spot could hold is still drawn, close to its region, rather than lost.
+  for (const key of placed.unplaced) {
+    const request = requests.find((item) => item.key === key)!
+    const cx = request.ax + Math.cos(request.angle) * (request.w / 2 + 30)
+    const cy = request.ay + Math.sin(request.angle) * (request.h / 2 + 30)
+    rects.set(key, { x1: cx - request.w / 2, y1: cy - request.h / 2, x2: cx + request.w / 2, y2: cy + request.h / 2 })
+  }
+  spotCache = new Map(requests.map((request) => [request.key, { spec: specOf(request), rect: rects.get(request.key)! }]))
+  return rects
 }
 
+/** The town, castle and farmhouse pictures of a region, each with its own hover text. */
+function markSprites(region: RegionPublic, spots: Map<string, Rect>): SVGElement[] {
+  const out: SVGElement[] = []
+  for (const kind of ["village", "farmhouse", "castle"] as const) {
+    if (!region.marks[kind]) continue
+    const rect = spots.get(`${kind}:${region.id}`)
+    if (!rect) continue
+    out.push(s("image", { class: `sprite ${kind}`, href: `img/${kind}.png`, x: rect.x1, y: rect.y1, width: rect.x2 - rect.x1, height: rect.y2 - rect.y1, ...tipAttrs("mark", `${kind}:${region.id}`) }))
+  }
+  return out
+}
 /** Before a nation is founded, the first unclaimed region the player clicks becomes their homeland. */
 function pickHomeland(current: StateMsg, region: RegionPublic): void {
   if (current.info || current.homelandsOpen <= 0 || homelandId !== null) return
@@ -1637,6 +1689,12 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
   if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
   if (kind === "mode") return plain(Object.hasOwn(MODE_TIPS, key) ? MODE_TIPS[key] : undefined)
+  if (kind === "mark" && state) {
+    const [mark, id] = key.split(":")
+    const region = state.map.regions.find((item) => String(item.id) === id)
+    if (!region || (mark !== "village" && mark !== "farmhouse" && mark !== "castle")) return null
+    return [h("p", {}, markHover(mark, region.name))]
+  }
   if (kind === "boat" && state) {
     const boat = state.map.boats.find((item) => String(item.id) === key)
     if (!boat) return null
