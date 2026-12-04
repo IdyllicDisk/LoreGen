@@ -33,7 +33,7 @@ export interface Request {
 /** Space kept clear around every picture and box. */
 export const SPRITE_GAP = 2
 /** Samples across a picture are at most this far apart when checking land and water. */
-const SAMPLE_STEP = 4
+const SAMPLE_STEP = 2
 /** Rings are this far apart when searching outwards from a region. */
 const RING_STEP = 4
 /** Boats keep this far from any land, and everything else this far from the water. */
@@ -94,7 +94,10 @@ export function polygonMask(polygons: readonly (readonly Point[])[]): Mask {
   }
 }
 
-/** True when a picture of this kind may stand in `rect`: inside the bounds, on land or on water, clear of everything taken. */
+/**
+ * True when a picture of this kind may stand in `rect`: inside the bounds, clear of everything taken, and with its whole
+ * bottom half on land (or on water, for boats). Its top half may reach over the other kind of ground.
+ */
 export function fits(rect: Rect, water: boolean, mask: Mask | null, bounds: Rect | null, taken: readonly Rect[]): boolean {
   if (bounds && (rect.x1 < bounds.x1 || rect.y1 < bounds.y1 || rect.x2 > bounds.x2 || rect.y2 > bounds.y2)) return false
   for (const other of taken) if (rectsOverlap(rect, other, SPRITE_GAP)) return false
@@ -102,7 +105,7 @@ export function fits(rect: Rect, water: boolean, mask: Mask | null, bounds: Rect
   const margin = water ? SHORE_MARGIN : LAND_MARGIN
   const x1 = rect.x1 - margin
   const x2 = rect.x2 + margin
-  const y1 = rect.y1 - margin
+  const y1 = (rect.y1 + rect.y2) / 2
   const y2 = rect.y2 + margin
   const nx = Math.max(1, Math.ceil((x2 - x1) / SAMPLE_STEP))
   const ny = Math.max(1, Math.ceil((y2 - y1) / SAMPLE_STEP))

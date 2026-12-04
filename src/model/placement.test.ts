@@ -29,6 +29,19 @@ test("land pictures need all of their area on land, boats none of theirs, and ne
   assert.ok(!fits(rect(50, 50, 100, 100), false, mask, rect(60, 0, 300, 300), []), "outside the bounds")
 })
 
+test("only the bottom half of a picture needs the right ground", () => {
+  // Land fills y 100 to 300. A castle 40 tall may have its top half over the sea above the coast.
+  const land = polygonMask([square(0, 100, 200, 300)])
+  assert.ok(fits(rect(50, 80, 90, 120), false, land, null, []), "top half over the sea, bottom half on land")
+  assert.ok(!fits(rect(50, 60, 90, 100), false, land, null, []), "bottom half in the sea")
+  assert.ok(!fits(rect(190, 120, 230, 160), false, land, null, []), "bottom half running off the side of the land")
+  // The same coast seen by a boat: sea above y 100. Its top half may reach over land, its bottom half may not touch it.
+  assert.ok(!fits(rect(50, 60, 90, 120), true, land, null, []), "boat bottom half touching land")
+  assert.ok(fits(rect(50, 40, 90, 80), true, land, null, []), "boat wholly on water")
+  assert.ok(fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 80 ? 0 : 1) }, null, []), "boat top half over land, bottom half on water")
+  assert.ok(!fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 95 ? 1 : 0) }, null, []), "boat bottom half over land")
+})
+
 test("a narrow strip of sea inside a picture is noticed", () => {
   const mask = polygonMask([square(0, 0, 100, 100), square(103, 0, 200, 100)])
   assert.ok(!fits(rect(60, 20, 140, 60), false, mask, null, []))
