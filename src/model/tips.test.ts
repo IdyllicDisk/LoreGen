@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, orderTipKey, regionHover } from "../client/tips.js"
 import {
+  BROKE_MORALE_LOSS,
+  taxMoraleLoss,
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_MAX_TICKS,
   ALLIANCE_REQUEST_TTL_TICKS,
@@ -112,7 +114,7 @@ test("every abbreviation in the region tables and every figure on the nation pan
   for (const key of ["farmability", "weather", "workers", "soldiers", "farmers", "population", "training", "defense", "health", "morale", "food", "timber", "ore", "stone", "terrain", "owner"]) {
     assert.ok(REGION_TIPS[key], `the region card explains ${key}`)
   }
-  for (const label of ["Wealth", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Wars", "Proposals sent", "Conflicts"]) {
+  for (const label of ["Wealth", "Taxation", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Wars", "Proposals sent", "Conflicts"]) {
     assert.ok(NATION_TIPS[label], `the nation panel explains ${label}`)
   }
 })
@@ -150,6 +152,8 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   const trade = text(ORDER_TIPS.trade!)
   assert.ok(trade.includes(`${TRADE_WEALTH_PER_UNIT} wealth for each unit`) && trade.includes(`${TRADE_TICKS} ticks later`))
   assert.ok(NATION_TIPS.Wealth!.text.includes(`${TRADE_WEALTH_PER_UNIT} wealth a unit`))
+  assert.ok(NATION_TIPS.Taxation!.text.includes(`costs every region ${BROKE_MORALE_LOSS} morale a tick`), "the empty-treasury penalty matches the simulation")
+  assert.ok(NATION_TIPS.Taxation!.text.includes(`up to ${taxMoraleLoss(100)} at 100%`) && NATION_TIPS.Taxation!.text.includes(`gains ${-taxMoraleLoss(0)}`), "the morale cost matches the simulation")
 
   const ally = text(ORDER_TIPS["declare-alliance"]!)
   assert.ok(ally.includes(`1 to ${ALLIANCE_MAX_TICKS} ticks`))

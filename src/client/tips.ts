@@ -251,6 +251,10 @@ export const NATION_TIPS: Record<string, Tip> = {
     title: "Wealth",
     text: "Your treasury. Develop and taxes earn it; upkeep (2 per square root of your regions, plus the square root of your soldiers, rounded up) and Trade spend it, Trade at 10 wealth a unit. An empty treasury costs every region 2 morale a tick. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
   },
+  Taxation: {
+    title: "Taxation",
+    text: "The rate you tax your people each tick, in steps of 10. Every region you hold pays (its population + its morale) x the rate x 0.5 in wealth, rounded up, and counts everyone on orders or aboard boats that set out from it. Taxes cost morale: every region loses 1 morale a tick for each 10 points of rate above 10%, up to 9 at 100%. At 10% nothing is lost, and at 0% each region gains 1. Upkeep is paid out of the same treasury, and an empty one costs every region 2 morale a tick.",
+  },
   Skill: {
     title: "Skill",
     text: "Everyone starts at 1, which allows two actions at once. Earned by the most regions you have ever held: 2 at 3 regions, 3 at 6, 4 at 10, 5 at 15. Each level adds one action slot, so more orders can run at once. It is never lost.",
