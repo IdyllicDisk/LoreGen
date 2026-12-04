@@ -1955,6 +1955,31 @@ test("a region at or below freezing has a 25% chance of snow each tick, and a wa
   assert.ok(share > 0.22 && share < 0.28, `about a quarter of freezing ticks had snow (${share.toFixed(3)} of ${cold})`)
 })
 
+test("the chronicle announces storms and snow, but only in regions a nation controls", () => {
+  const world = createWorld({ seed: 5, randomEvents: true, botsEnabled: false, populationGrowth: false })
+  const { nation } = claim(world)
+  // Odd regions belong to the nation, even ones to nobody. Regions 0 and 1 (mod 4) are freezing, 2 and 3 are mild, so
+  // both snow and storms come to claimed and unclaimed land alike.
+  for (const region of world.regions) region.ownerId = region.id % 2 === 1 ? nation.id : null
+  const seen = { snow: 0, storm: 0 }
+  for (let t = 0; t < 200; t++) {
+    world.log.length = 0
+    for (const region of world.regions) region.temperature = region.id % 4 < 2 ? -5 : 15
+    applyEnvironment(world)
+    world.tick += 1
+    for (const entry of world.log) {
+      const kind = entry.text.startsWith("Snow hits ") ? "snow" : entry.text.startsWith("A storm hits ") ? "storm" : null
+      if (!kind) continue
+      seen[kind] += 1
+      assert.equal(entry.audience, "public")
+      const region = world.regions[entry.numbers!.regionId!]!
+      assert.notEqual(region.ownerId, null, `${kind} reported in an unclaimed region`)
+      assert.ok(entry.text.includes(`${region.name} (region ${region.id})`))
+    }
+  }
+  assert.ok(seen.snow > 20 && seen.storm > 5, `both were announced (${JSON.stringify(seen)})`)
+})
+
 test("workers away on a job still count towards the village on the map, travellers do not", () => {
   const world = quietWorld()
   const { nation, region } = claim(world)
@@ -2569,27 +2594,3 @@ test("hot regions get rain half as often as other regions, and every terrain dri
   }
 })
 
-test("storms are not announced in the chronicle, though snow still is", () => {
-  const world = createWorld({ seed: 31, randomEvents: true, botsEnabled: false, populationGrowth: false })
-  let storms = 0
-  let snows = 0
-  for (let t = 0; t < 200; t++) {
-    const before = world.regions.map((region) => region.condition)
-    advanceTick(world)
-    world.regions.forEach((region, i) => {
-      if (region.condition === "storm" && before[i] !== "storm") storms++
-      if (region.condition === "snow" && before[i] !== "snow") snows++
-    })
-  }
-  for (const region of world.regions.slice(0, 3)) region.temperature = -5
-  for (let t = 0; t < 50; t++) {
-    const before = world.regions.map((region) => region.condition)
-    advanceTick(world)
-    world.regions.forEach((region, i) => {
-      if (region.condition === "snow" && before[i] !== "snow") snows++
-    })
-  }
-  assert.ok(storms > 0 && snows > 0, `storms (${storms}) and snow (${snows}) both happened`)
-  assert.equal(world.log.filter((entry) => /storm/i.test(entry.text)).length, 0, "no storm in the chronicle")
-  assert.ok(world.log.some((entry) => entry.text.startsWith("Snow hits")))
-})
