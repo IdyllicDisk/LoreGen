@@ -112,6 +112,10 @@ export interface Nation {
   isBot: boolean
   max_regions?: number
   alliances: Alliance[]
+  /** Tax rate, a whole percentage from 0 to 100. Older saves have none, which counts as DEFAULT_TAX. */
+  tax?: number
+  /** Wealth spent on trades since the last tick, so a nation that spent its last coin is not counted as broke. */
+  spent?: number
 }
 
 export interface GameOrder {
@@ -169,6 +173,11 @@ export interface Boat {
   morale: number
   /** The tick at which a boat still being assembled is finished. Absent once it is afloat. */
   readyTick?: number
+  /**
+   * Where the boat's people set out from, in the order they were loaded. They count towards those regions' population
+   * (for taxes, population max and births) until they land. Absent in older saves, which normalizeWorld fills in.
+   */
+  origins?: { regionId: number; people: number }[]
 }
 
 export interface LogEntry {
@@ -207,6 +216,8 @@ export interface World {
   botsEnabled: boolean
   /** Workers multiply slowly (each birth costs food) and everyone eats each tick. Absent in older saves, which count as on. */
   populationGrowth?: boolean
+  /** Regions pay taxes and the nation pays upkeep each tick. Absent in older saves, which count as on. */
+  economy?: boolean
   /** Region ids offered to players as homelands, in order. Absent in older saves, which use PLAYER_STARTS. */
   playerStarts?: number[]
   regions: Region[]

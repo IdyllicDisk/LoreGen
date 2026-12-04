@@ -22,7 +22,7 @@ import type { Nation, OrderDraft, Region, World } from "./index.js"
 import type { Boat } from "./types.js"
 
 function quietWorld(): World {
-  const world = createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false })
+  const world = createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false, economy: false })
   for (const region of world.regions) {
     region.popMax = Math.max(1, region.popMax - region.farmers)
     region.farmers = 0

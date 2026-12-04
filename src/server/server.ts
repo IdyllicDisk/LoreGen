@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, respondToAllianceRequest, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
@@ -676,6 +676,15 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
           return send(conn.ws, { type: "result", ok: false, message: "That answer is not valid." })
         }
         const answer = respondToAllianceRequest(world, conn.nationId, message.requestId, message.accept)
+        send(conn.ws, { type: "result", ok: answer.ok, message: answer.message })
+        if (!answer.ok) return sendState(conn)
+        requestSave()
+        return broadcast()
+      }
+      case "tax": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        if (flow.phase === "lobby") return send(conn.ws, { type: "result", ok: false, message: notStarted })
+        const answer = setTax(world, conn.nationId, message.percent)
         send(conn.ws, { type: "result", ok: answer.ok, message: answer.message })
         if (!answer.ok) return sendState(conn)
         requestSave()

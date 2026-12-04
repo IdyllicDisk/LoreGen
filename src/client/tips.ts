@@ -161,7 +161,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   population: {
     title: "Population",
-    text: "Workers (including those away on orders), soldiers and farmers in the region, out of its population max. Growth slows as it fills and stops at the max. Everyone eats: 1 food per 20 people each tick. Raise the max with Expand.",
+    text: "Workers (including those away on orders), soldiers and farmers in the region, plus anyone aboard a boat that set out from it (they count here until they land elsewhere), out of its population max. Growth slows as it fills and stops at the max. Everyone eats: 1 food per 20 people each tick. Raise the max with Expand.",
   },
   training: {
     title: "Training",
@@ -249,7 +249,7 @@ export const TABLE_COLUMNS: { label: string; tip: string }[] = [
 export const NATION_TIPS: Record<string, Tip> = {
   Wealth: {
     title: "Wealth",
-    text: "Your treasury. Develop earns it, and Trade spends it at 10 wealth a unit. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
+    text: "Your treasury. Develop and taxes earn it; upkeep (2 per square root of your regions, plus the square root of your soldiers, rounded up) and Trade spend it, Trade at 10 wealth a unit. An empty treasury costs every region 2 morale a tick. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
   },
   Skill: {
     title: "Skill",

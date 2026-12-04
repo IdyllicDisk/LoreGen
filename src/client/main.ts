@@ -65,6 +65,7 @@ interface StatusView {
   name: string
   color: string
   wealth: number
+  economy: { tax: number; income: number; upkeep: number; moraleLoss: number }
   skill: number
   maxActions: number
   slotsUsed: number
@@ -109,6 +110,7 @@ interface RegionSheet {
   defense: number
   popMax: number
   onJobs: number
+  aboard: number
   quelling: number
   population: number
 }
@@ -365,6 +367,10 @@ const els = {
   game: $("game"),
   nationName: $("nation-name"),
   status: $("status"),
+  wealth: $("wealth"),
+  taxForm: $<HTMLFormElement>("tax-form"),
+  tax: $<HTMLInputElement>("tax"),
+  taxNote: $("tax-note"),
   cmdForm: $<HTMLFormElement>("cmd-form"),
   cmd: $<HTMLInputElement>("cmd"),
   cmdMsg: $("cmd-msg"),
@@ -1305,6 +1311,8 @@ function renderEnding(current: StateMsg): void {
   els.ending.hidden = ending === null
   els.ending.classList.toggle("won", ending?.won === true)
   els.cmdForm.hidden = ending !== null || current.flow.phase === "lobby"
+  els.taxForm.hidden = els.cmdForm.hidden
+  els.taxNote.hidden = els.cmdForm.hidden
   if (!ending) return
   if (ending.won) {
     els.endingTitle.textContent = "Victory!"
@@ -1393,12 +1401,15 @@ function renderPanel(current: StateMsg): void {
 
   const status = info.status
   els.nationName.textContent = status.name
+  els.wealth.replaceChildren(h("dl", { class: "stats" }, ...pairs([["Wealth", String(status.wealth)]])))
+  // The tax box is not rebuilt each tick, so a rate being typed is left alone; it follows the server when not focused.
+  if (document.activeElement !== els.tax) els.tax.value = String(status.economy.tax)
+  els.taxNote.textContent = taxSummary(status.economy)
   els.status.replaceChildren(
     h(
       "dl",
       { class: "stats" },
       ...pairs([
-        ["Wealth", String(status.wealth)],
         ["Skill", `${status.skill} (${status.maxActions} actions at once)`],
         ["Actions in progress", `${status.slotsUsed} / ${status.maxActions}`],
         ["Regions", String(status.regions)],
@@ -1430,6 +1441,11 @@ function renderPanel(current: StateMsg): void {
     )
   els.own.replaceChildren(table(info.ownRegions, false))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
+}
+
+function taxSummary(economy: StatusView["economy"]): string {
+  const morale = economy.moraleLoss > 0 ? `-${economy.moraleLoss} morale per region` : economy.moraleLoss < 0 ? `+${-economy.moraleLoss} morale per region` : "no morale change"
+  return `Each tick: +${economy.income} from taxes, -${economy.upkeep} upkeep, ${morale}.`
 }
 
 function pairs(rows: [string, string][]): HTMLElement[] {
@@ -1624,6 +1640,18 @@ els.cmdForm.addEventListener("submit", (event) => {
   if (!text) return
   els.cmdMsg.textContent = ""
   send({ type: "command", text })
+})
+
+els.taxForm.addEventListener("submit", (event) => {
+  event.preventDefault()
+  const text = els.tax.value.trim()
+  const percent = /^\d+$/.test(text) ? Number(text) : Number.NaN
+  if (!Number.isInteger(percent) || percent < 0 || percent > 100) {
+    say(els.cmdMsg, "Taxation must be a whole number from 0 to 100.", false)
+    return
+  }
+  els.cmdMsg.textContent = ""
+  send({ type: "tax", percent })
 })
 
 function chooseChatTab(tab: "global" | "private"): void {

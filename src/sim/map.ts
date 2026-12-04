@@ -14,6 +14,8 @@ export interface WorldOptions {
   botsEnabled?: boolean
   /** Workers multiply slowly (each birth costs food) and everyone eats each tick. Defaults to on. */
   populationGrowth?: boolean
+  /** Regions pay taxes and the nation pays upkeep each tick. Defaults to on. */
+  economy?: boolean
   /** Number of regions on the generated map (8 to 80). Defaults to 40. Ignored on the world map. */
   regionCount?: number
   /** Which map: a random landmass (the default) or the real-world map. */
@@ -41,6 +43,7 @@ export function createWorld(options: WorldOptions = {}): World {
     randomEvents: options.randomEvents ?? true,
     botsEnabled: options.botsEnabled ?? true,
     populationGrowth: options.populationGrowth ?? true,
+    economy: options.economy ?? true,
     regions: mapKind === "world" ? generateWorldRegions(seed) : generateRegions(seed, options.regionCount),
     nations: [],
     orders: [],
@@ -285,6 +288,10 @@ export function normalizeWorld(world: World): World {
   if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []
   // Boats came later: an older save simply has none.
   if (!Array.isArray(world.boats)) world.boats = []
+  // Boats from before people counted towards the region they set out from: take the shore they lie off as home.
+  for (const boat of world.boats) {
+    if (!boat.origins) boat.origins = [{ regionId: boat.regionId, people: boat.workers + boat.soldiers + boat.farmers }]
+  }
   if (typeof world.nextBoatId !== "number") world.nextBoatId = 1 + world.boats.reduce((most, boat) => Math.max(most, boat.id), 0)
   // Wars are declared now, and kept apart from bandits and riots. A save from the short time when a conquest started
   // a war or skirmish conflict turns each one between two nations into a declared war; anything else is dropped.

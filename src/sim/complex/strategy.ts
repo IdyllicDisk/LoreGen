@@ -9,6 +9,7 @@ import { hashRandom } from "../rng.js"
 import type { Material, Nation, OrderDraft, Region, World } from "../types.js"
 import { interventionThreshold, mixProfiles, type Personality } from "./personality.js"
 import { ensureBotMemory, governmentOf, observeInvasions, regionalOf } from "./state.js"
+import { setBotTaxes } from "./taxes.js"
 
 export interface Candidate {
   draft: OrderDraft
@@ -267,6 +268,7 @@ function threshold(p: Personality): number {
 export function issueBotOrders(world: World): void {
   ensureBotMemory(world)
   observeInvasions(world)
+  setBotTaxes(world)
   // A seeded rotating initiative, so low region ids never always move first.
   const bots = world.nations
     .filter((nation) => nation.isBot)

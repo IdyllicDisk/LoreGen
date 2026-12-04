@@ -42,6 +42,7 @@ import {
   acceptFish,
   acceptLand,
   acceptSail,
+  boatPeopleByRegion,
   boatPeopleOf,
   finishBoatOrderLost,
   resolveAssemble,
@@ -108,10 +109,11 @@ export function nationSize(world: World, nationId: string): { regions: number; p
 
 /**
  * People who count towards a region's population without standing in it right now: workers away on a job
- * there, people travelling towards it, and people travelling out of it (they come home if their route is cut).
+ * there, people travelling towards it, people travelling out of it (they come home if their route is cut), and people
+ * aboard a boat that set out from it.
  * Births and arrivals both leave this room free, so a returning group can never overfill a region.
  */
-export function reservedHeadcount(world: World): Map<number, number> {
+export function reservedHeadcount(world: World, exceptBoatId?: number): Map<number, number> {
   const reserved = new Map<number, number>()
   const add = (regionId: number | null, count: number) => {
     if (regionId != null && count > 0) reserved.set(regionId, (reserved.get(regionId) ?? 0) + count)
@@ -128,6 +130,11 @@ export function reservedHeadcount(world: World): Map<number, number> {
       // Bought people are on their way: keep their room free.
       add(order.targetRegionId, order.amount ?? 0)
     }
+  }
+  // People afloat still count towards the regions they set out from, until they land somewhere else.
+  for (const boat of world.boats) {
+    if (boat.id === exceptBoatId) continue
+    for (const [regionId, people] of boatPeopleByRegion(world, boat)) add(regionId, people)
   }
   return reserved
 }
@@ -477,6 +484,7 @@ function acceptTrade(world: World, nation: Nation, draft: OrderDraft, used: numb
     }
   }
   nation.wealth -= wealth
+  nation.spent = (nation.spent ?? 0) + wealth
   const order = pushOrder(world, {
     nationId: nation.id,
     type: "trade",

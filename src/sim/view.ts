@@ -1,6 +1,7 @@
 import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
 import type { RegionMarks } from "./formulas.js"
-import { afloatBoats, boatConflictIntensity, boatName, fishingWorkers } from "./boats.js"
+import { afloatBoats, boatConflictIntensity, boatName, boatPeopleByRegion, fishingWorkers } from "./boats.js"
+import { economyOf } from "./economy.js"
 import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
@@ -74,6 +75,8 @@ export interface StatusView {
   name: string
   color: string
   wealth: number
+  /** The tax rate (percent) and what the next tick's taxes and upkeep come to. */
+  economy: { tax: number; income: number; upkeep: number; moraleLoss: number }
   skill: number
   maxActions: number
   slotsUsed: number
@@ -141,6 +144,8 @@ export interface RegionSheet {
   popMax: number
   /** Workers away on an order in this region. They are still its people, though they are not in `workers`. */
   onJobs: number
+  /** People aboard a boat that set out from this region: still part of its population. */
+  aboard: number
   /** Soldiers of the region away quelling its bandits and riots. */
   quelling: number
   /** Everyone who lives here: idle workers, workers and soldiers on orders, soldiers and farmers. This is what the population max limits. */
@@ -200,6 +205,7 @@ export function statusFor(world: World, nationId: string): StatusView | null {
     name: nation.name,
     color: nation.color,
     wealth: nation.wealth,
+    economy: economyOf(world, nation),
     skill: nation.skill,
     maxActions: slotLimit(nation.skill),
     slotsUsed: slotsUsed(world, nationId),
@@ -364,6 +370,7 @@ export function visibleLog(world: World, nationId: string): LogEntry[] {
 
 function sheet(world: World, region: Region): RegionSheet {
   const onJobs = workersOnJobs(world).get(region.id) ?? 0
+  const aboard = world.boats.reduce((sum, boat) => sum + (boatPeopleByRegion(world, boat).get(region.id) ?? 0), 0)
   const quelling = world.orders
     .filter((order) => order.status === "active" && order.type === "quell" && order.boatId == null && order.targetRegionId === region.id)
     .reduce((sum, order) => sum + order.lockedSoldiers, 0)
@@ -392,8 +399,9 @@ function sheet(world: World, region: Region): RegionSheet {
     defense: region.defense ?? 0,
     popMax: region.popMax ?? populationOf(region),
     onJobs,
+    aboard,
     quelling,
-    population: populationOf(region) + onJobs + quelling,
+    population: populationOf(region) + onJobs + quelling + aboard,
   }
 }
 
@@ -403,7 +411,7 @@ function formatBoat(boat: BoatSheet, showState = true): string {
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling ? ` (including ${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders)` : ""}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling || region.aboard ? ` (including ${[region.onJobs || region.quelling ? `${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders` : "", region.aboard ? `${region.aboard} aboard boats` : ""].filter(Boolean).join(" and ")})` : ""}.`
 }
 
 function orderLine(

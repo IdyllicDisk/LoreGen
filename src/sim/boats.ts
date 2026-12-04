@@ -53,6 +53,48 @@ export function boatPeopleOf(boat: Pick<Boat, "workers" | "soldiers" | "farmers"
   return boat.workers + boat.soldiers + boat.farmers
 }
 
+/** Everyone belonging to a boat: those standing aboard and those away from it fishing or quelling. */
+export function boatCrew(world: World, boat: Boat): number {
+  return boatPeopleOf(boat) + crewAway(world, boat.id)
+}
+
+/** Notes that `people` more came aboard from a region. Cargo alone adds nothing. */
+function noteLoaded(boat: Boat, regionId: number, people: number): void {
+  if (people <= 0) return
+  boat.origins ??= []
+  const known = boat.origins.find((origin) => origin.regionId === regionId)
+  if (known) known.people += people
+  else boat.origins.push({ regionId, people })
+}
+
+/**
+ * How many of a boat's people count towards each region they set out from. A boat's people only ever leave all
+ * together, but some may have been lost (to bandits, battle or the sea), so the survivors are taken from the
+ * earliest loaded first. Anyone not accounted for (an old save, or soldiers who joined in a fight) counts to the
+ * first region. Only regions still held by the boat's nation take them: a region that fell has no use for them.
+ */
+export function boatPeopleByRegion(world: World, boat: Boat): Map<number, number> {
+  const crew = boatCrew(world, boat)
+  const shares = new Map<number, number>()
+  if (crew <= 0) return shares
+  const origins = boat.origins?.length ? boat.origins : [{ regionId: boat.regionId, people: crew }]
+  const recorded = origins.reduce((sum, origin) => sum + origin.people, 0)
+  let lost = Math.max(0, recorded - crew)
+  const kept = origins.map((origin) => ({ ...origin }))
+  for (let i = kept.length - 1; i >= 0 && lost > 0; i -= 1) {
+    const cut = Math.min(kept[i]!.people, lost)
+    kept[i]!.people -= cut
+    lost -= cut
+  }
+  if (recorded < crew) kept[0]!.people += crew - recorded
+  for (const origin of kept) {
+    if (origin.people <= 0) continue
+    if (world.regions.find((region) => region.id === origin.regionId)?.ownerId !== boat.nationId) continue
+    shares.set(origin.regionId, (shares.get(origin.regionId) ?? 0) + origin.people)
+  }
+  return shares
+}
+
 /** Workers of a boat who are out fishing: still the boat's people, and still eating its food. */
 export function fishingWorkers(world: World, boatId: number): number {
   let total = 0
@@ -166,6 +208,7 @@ export function acceptAssemble(world: World, nation: Nation, draft: OrderDraft, 
   for (const kind of RESOURCE_KINDS) region.resources[kind] -= asked[kind]
   if (moored) {
     // Loading: it all goes aboard now, and the boat is tied up at the quay for the same 2 ticks it takes to build one.
+    noteLoaded(moored, region.id, asked.workers + asked.soldiers + asked.farmers)
     moored.workers += asked.workers
     moored.farmers += asked.farmers
     addSoldiers(moored, asked.soldiers, region)
@@ -202,6 +245,7 @@ export function acceptAssemble(world: World, nation: Nation, draft: OrderDraft, 
     health: region.health,
     morale: region.morale,
     readyTick: world.tick + ASSEMBLE_TICKS,
+    origins: [{ regionId: region.id, people: asked.workers + asked.soldiers + asked.farmers }],
   }
   world.boats.push(boat)
   const order = pushOrder(world, {
@@ -430,7 +474,8 @@ export function resolveSail(world: World, order: GameOrder): Outcome {
 /** Why a boat's people and goods cannot come ashore at one of the nation's own regions, or null if they can. */
 function noRoomAshore(world: World, region: Region, boat: Boat): string | null {
   const people = boatPeopleOf(boat)
-  const room = region.popMax - (populationOf(region) + (reservedHeadcount(world).get(region.id) ?? 0))
+  // The boat's own people already count towards the region they set out from, so they are left out of the reckoning.
+  const room = region.popMax - (populationOf(region) + (reservedHeadcount(world, boat.id).get(region.id) ?? 0))
   if (people > room) {
     return room > 0
       ? `${region.name} has room for only ${room} more people (population max ${region.popMax}), and ${boatName(boat)} carries ${people}.`

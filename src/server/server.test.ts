@@ -220,6 +220,44 @@ test("a player founds their nation on the region they clicked", async () => {
   }
 })
 
+test("taxation is set over the wire: whole numbers from 0 to 100, for a nation you control", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    server.world.randomEvents = false
+    const spectator = await Client.open(server.port)
+    await spectator.next("config")
+    spectator.send({ type: "hello" })
+    await spectator.next("state")
+    spectator.send({ type: "tax", percent: 20 })
+    const refusedSpectator = await spectator.next("result")
+    assert.equal(refusedSpectator.ok, false, "a spectator has no nation to tax")
+
+    const { client } = await join(server)
+    const first = await client.next("state", (m) => m.info !== null)
+    assert.equal(first.info.status.economy.tax, 10, "a new nation starts at 10%")
+    assert.equal(typeof first.info.status.economy.income, "number")
+    assert.equal(typeof first.info.status.economy.upkeep, "number")
+
+    client.send({ type: "tax", percent: 35 })
+    const accepted = await client.next("result")
+    assert.equal(accepted.ok, true, accepted.message)
+    assert.match(accepted.message, /Taxation set to 35%/)
+    const changed = await client.next("state", (m) => m.info?.status.economy.tax === 35)
+    assert.equal(changed.info.status.economy.moraleLoss, 3)
+
+    for (const bad of [-1, 101, 2.5, "40", null]) {
+      client.send({ type: "tax", percent: bad })
+      const refused = await client.next("result")
+      assert.equal(refused.ok, false, String(bad))
+      assert.match(refused.message, /whole number from 0 to 100/)
+    }
+    assert.equal(server.world.nations.find((nation) => nation.id === first.info.status.nationId)!.tax, 35, "refused values changed nothing")
+  } finally {
+    await t.cleanup()
+  }
+})
+
 test("the new commands work over the wire", async () => {
   const t = await rig()
   try {

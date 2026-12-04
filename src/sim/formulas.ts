@@ -521,3 +521,31 @@ export function trainingAfterEnlist(soldiers: number, training: number, recruits
   if (total <= 0) return training
   return Math.round((soldiers * training + recruits * RECRUIT_TRAINING) / total)
 }
+
+// ---- upkeep and taxation ------------------------------------------------------------------------------------------
+
+/** The tax rate (percent) a new nation starts at. At 10% taxes cost no morale. */
+export const DEFAULT_TAX = 10
+
+/** What a nation's regions and soldiers cost to keep each tick: 2 per square root of its regions plus the square root of its soldiers, rounded up. */
+export function upkeepCost(regions: number, soldiers: number): number {
+  return Math.ceil(Math.sqrt(Math.max(0, regions)) * 2 + Math.sqrt(Math.max(0, soldiers)))
+}
+
+/** Wealth a region pays in tax each tick: (people + morale) x rate x 0.5, rounded up. `percent` is the rate from 0 to 100. */
+export function taxIncome(people: number, morale: number, percent: number): number {
+  return Math.ceil(((Math.max(0, people) + Math.max(0, morale)) * clampTax(percent)) / 200)
+}
+
+/** Morale a region loses each tick to taxes: (rate x 10 - 1) rounded up, so under 10% a region gains 1 morale only at exactly 0%, and 11% costs 1. */
+export function taxMoraleLoss(percent: number): number {
+  return Math.ceil((clampTax(percent) - 10) / 10) || 0
+}
+
+/** Morale every region loses in a tick that begins with an empty treasury. */
+export const BROKE_MORALE_LOSS = 2
+
+/** A tax rate as a whole percentage from 0 to 100. */
+export function clampTax(percent: number): number {
+  return Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : DEFAULT_TAX
+}

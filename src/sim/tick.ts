@@ -1,5 +1,6 @@
 import { issueBotOrders } from "./complex/strategy.js"
 import { ensureBotMemory, observeInvasions } from "./complex/state.js"
+import { applyEconomy } from "./economy.js"
 import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
 import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { reapBoats } from "./boats.js"
@@ -21,6 +22,8 @@ export function advanceTick(world: World): TickReport {
     ensureBotMemory(world)
     observeInvasions(world)
   }
+  // Taxes, upkeep and the morale they cost, before anything else this tick changes the treasury.
+  if (world.economy !== false) applyEconomy(world)
   regrowFarmability(world)
   if (world.randomEvents) {
     applyEnvironment(world)

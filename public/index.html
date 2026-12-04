@@ -90,6 +90,14 @@
 
       <section id="game" class="card" hidden>
         <h2 id="nation-name"></h2>
+        <div id="wealth"></div>
+        <form id="tax-form" autocomplete="off">
+          <label for="tax">Taxation</label>
+          <input id="tax" type="number" min="0" max="100" step="1" inputmode="numeric" aria-label="Taxation percentage">
+          <span class="unit">%</span>
+          <button type="submit">Set</button>
+        </form>
+        <p id="tax-note" class="hint"></p>
         <div id="status"></div>
         <form id="cmd-form" autocomplete="off">
           <input id="cmd" maxlength="200" placeholder="develop farm at Region with 10 workers" aria-label="Command">
