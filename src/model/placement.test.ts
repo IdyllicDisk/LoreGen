@@ -29,17 +29,20 @@ test("land pictures need all of their area on land, boats none of theirs, and ne
   assert.ok(!fits(rect(50, 50, 100, 100), false, mask, rect(60, 0, 300, 300), []), "outside the bounds")
 })
 
-test("only the bottom half of a picture needs the right ground", () => {
-  // Land fills y 100 to 300. A castle 40 tall may have its top half over the sea above the coast.
+test("only the bottom quarter of a picture needs the right ground", () => {
+  // Land fills y 100 to 300. A castle 50 tall may have most of its height over the sea above the coast.
   const land = polygonMask([square(0, 100, 200, 300)])
-  assert.ok(fits(rect(50, 80, 90, 120), false, land, null, []), "top half over the sea, bottom half on land")
-  assert.ok(!fits(rect(50, 60, 90, 100), false, land, null, []), "bottom half in the sea")
-  assert.ok(!fits(rect(190, 120, 230, 160), false, land, null, []), "bottom half running off the side of the land")
-  // The same coast seen by a boat: sea above y 100. Its top half may reach over land, its bottom half may not touch it.
-  assert.ok(!fits(rect(50, 60, 90, 120), true, land, null, []), "boat bottom half touching land")
+  assert.ok(fits(rect(50, 65, 90, 115), false, land, null, []), "top three quarters over the sea, bottom quarter on land")
+  assert.ok(!fits(rect(50, 60, 90, 110), false, land, null, []), "bottom quarter partly in the sea")
+  assert.ok(!fits(rect(190, 120, 230, 170), false, land, null, []), "bottom quarter running off the side of the land")
+  // Land from y 85: the old half-height rule would have refused this 60-tall picture, the quarter rule accepts it.
+  const shelf = polygonMask([square(0, 85, 200, 300)])
+  assert.ok(fits(rect(50, 45, 90, 105), false, shelf, null, []), "only the lowest quarter is on land")
+  // The same coast seen by a boat: sea above y 100. Its upper part may reach over land, its bottom quarter may not touch it.
+  assert.ok(!fits(rect(50, 60, 90, 120), true, land, null, []), "boat bottom quarter touching land")
   assert.ok(fits(rect(50, 40, 90, 80), true, land, null, []), "boat wholly on water")
-  assert.ok(fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 80 ? 0 : 1) }, null, []), "boat top half over land, bottom half on water")
-  assert.ok(!fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 95 ? 1 : 0) }, null, []), "boat bottom half over land")
+  assert.ok(fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 80 ? 0 : 1) }, null, []), "boat top over land, bottom quarter on water")
+  assert.ok(!fits(rect(50, 70, 90, 110), true, { cover: (_x, y) => (y > 95 ? 1 : 0) }, null, []), "boat bottom quarter over land")
 })
 
 test("a narrow strip of sea inside a picture is noticed", () => {

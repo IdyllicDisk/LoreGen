@@ -39,6 +39,8 @@ const RING_STEP = 4
 /** Boats keep this far from any land, and everything else this far from the water. */
 export const SHORE_MARGIN = 2
 export const LAND_MARGIN = 1
+/** Only this share of a picture, measured up from its bottom edge, needs to stand on the right ground. */
+export const GROUND_SHARE = 0.25
 /** A point counts as land for a picture standing on it only when it is nearly solid, not a half-covered coastline pixel. */
 const SOLID = 0.99
 
@@ -96,7 +98,7 @@ export function polygonMask(polygons: readonly (readonly Point[])[]): Mask {
 
 /**
  * True when a picture of this kind may stand in `rect`: inside the bounds, clear of everything taken, and with its whole
- * bottom half on land (or on water, for boats). Its top half may reach over the other kind of ground.
+ * bottom quarter on land (or on water, for boats). The rest may reach over the other kind of ground.
  */
 export function fits(rect: Rect, water: boolean, mask: Mask | null, bounds: Rect | null, taken: readonly Rect[]): boolean {
   if (bounds && (rect.x1 < bounds.x1 || rect.y1 < bounds.y1 || rect.x2 > bounds.x2 || rect.y2 > bounds.y2)) return false
@@ -105,7 +107,7 @@ export function fits(rect: Rect, water: boolean, mask: Mask | null, bounds: Rect
   const margin = water ? SHORE_MARGIN : LAND_MARGIN
   const x1 = rect.x1 - margin
   const x2 = rect.x2 + margin
-  const y1 = (rect.y1 + rect.y2) / 2
+  const y1 = rect.y2 - (rect.y2 - rect.y1) * GROUND_SHARE
   const y2 = rect.y2 + margin
   const nx = Math.max(1, Math.ceil((x2 - x1) / SAMPLE_STEP))
   const ny = Math.max(1, Math.ceil((y2 - y1) / SAMPLE_STEP))
