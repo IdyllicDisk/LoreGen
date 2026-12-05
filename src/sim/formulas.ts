@@ -181,10 +181,10 @@ export function movementCost(
 export const ASSEMBLE_TICKS = 2
 /** Putting a boat's people and goods ashore takes this many ticks. */
 export const LAND_TICKS = 2
-/** A boat covers this much path length (the map's own distance units) in a tick. A standard step of PATH_LENGTH_UNIT takes 2. */
-export const SAIL_LENGTH_PER_TICK = 100
+/** A boat covers this much path length (the map's own distance units) in a tick: twice as far as it once did, so voyages take half the time. */
+export const SAIL_LENGTH_PER_TICK = 200
 /** The fewest ticks any voyage takes. */
-export const SAIL_MIN_TICKS = 2
+export const SAIL_MIN_TICKS = 1
 
 /**
  * How far it is by the map's paths from one region to another, whoever owns the land between: the shortest total of path

@@ -604,13 +604,18 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
+/**
+ * Where an attack with no stated starting region sets out from: of the nation's regions that have at least the soldiers
+ * needed standing idle and a route to the target, the closest to it, meaning the lowest path cost (the cost that
+ * decides how long the march takes). A tie goes to the region with more soldiers, then to the lower region number.
+ */
 export function chooseFromRegion(world: World, nationId: string, targetId: number, soldiersNeeded: number): number | null {
   let best: { id: number; soldiers: number; cost: number } | null = null
   for (const region of world.regions) {
     if (region.ownerId !== nationId || region.soldiers < soldiersNeeded) continue
     const cost = movementCost(world.regions, region.id, targetId, nationId, true)
     if (cost == null) continue
-    if (!best || region.soldiers > best.soldiers || (region.soldiers === best.soldiers && cost < best.cost) || (region.soldiers === best.soldiers && cost === best.cost && region.id < best.id)) {
+    if (!best || cost < best.cost || (cost === best.cost && region.soldiers > best.soldiers) || (cost === best.cost && region.soldiers === best.soldiers && region.id < best.id)) {
       best = { id: region.id, soldiers: region.soldiers, cost }
     }
   }

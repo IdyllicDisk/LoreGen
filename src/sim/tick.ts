@@ -1,5 +1,6 @@
 import { issueBotOrders } from "./complex/strategy.js"
 import { ensureBotMemory, observeInvasions } from "./complex/state.js"
+import { applyCancellations } from "./cancel.js"
 import { applyEconomy } from "./economy.js"
 import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
 import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
@@ -30,7 +31,7 @@ export function advanceTick(world: World): TickReport {
     recoverQuietRegions(world)
   }
   if (world.populationGrowth !== false) applyPopulationGrowth(world)
-  const outcomes = [...interruptBrokenOrders(world), ...resolveDueOrders(world)]
+  const outcomes = [...applyCancellations(world), ...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   reapBoats(world)
   endWarsOfFallen(world)
   expireAllianceRequests(world)

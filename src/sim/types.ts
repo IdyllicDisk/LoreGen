@@ -140,6 +140,10 @@ export interface GameOrder {
   startedTick: number
   duration: number
   resolvesAtTick: number
+  /** Set once the nation has asked to cancel: the tick on which the order is called off and its slot freed. */
+  cancelAtTick?: number
+  /** True on an order that was called off (its status is then "interrupted"). */
+  cancelled?: boolean
   /** Materials committed up front by train, expand and bolster, the load of a move that carries a resource, the units a trade buys, or the length in ticks of the alliance an alliance order proposes. */
   amount?: number
 }

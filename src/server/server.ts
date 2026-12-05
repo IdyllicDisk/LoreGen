@@ -7,12 +7,12 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
 import { ChatLog, cleanChatText } from "./chat.js"
-import { GAME_MODES, MAP_CHOICES, castMapVote, castVote, closeMapVote, isMapId, isModeId, lobbyFlow, mapById, mapVoteCounts, modeById, playingFlow, restoreFlow, voteCounts, winningMode } from "./flow.js"
+import { CAMPAIGN_STAGES, GAME_MODES, MAP_CHOICES, campaignTickSeconds, castMapVote, castVote, closeMapVote, isMapId, isModeId, lobbyFlow, mapById, mapVoteCounts, modeById, playingFlow, restoreFlow, startMapVote, voteCounts, winningMode } from "./flow.js"
 import type { Flow } from "./flow.js"
 import { Store, hashToken, newToken } from "./store.js"
 import type { SaveData, SaveStore } from "./store.js"
@@ -30,7 +30,7 @@ export interface ServerOptions {
   tickMs: number
   /**
    * How long each of the lobby's two votes stays open. A new world waits in a lobby, with no ticks and no orders: first
-   * visitors vote on the map (its clock starts when the first one arrives) and nobody may found a nation; then nations are
+   * visitors vote on the map (its clock starts when someone presses Start) and nobody may found a nation; then nations are
    * founded on the winning map and vote on the game's speed. Zero or unset: no lobby, a random map, and the game starts at
    * once at `tickMs`.
    */
@@ -55,6 +55,8 @@ export interface ServerOptions {
 export interface GameServer {
   readonly port: number
   readonly world: World
+  /** Wall-clock milliseconds per tick right now. A campaign lengthens it as its players gain skill. */
+  readonly tickMsNow: number
   tickNow(): Promise<void>
   /** Moves the game on if a deadline has passed: voting closing, or a finished game's rematch coming due. */
   checkFlow(): Promise<void>
@@ -97,6 +99,14 @@ const MIME: Record<string, string> = {
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
   ".map": "application/json; charset=utf-8",
+}
+
+/** "5 minutes", "1 hour", "2 hours", "45 seconds". */
+function paceWords(seconds: number): string {
+  const unit = (count: number, name: string): string => `${count} ${name}${count === 1 ? "" : "s"}`
+  if (seconds % 3600 === 0) return unit(seconds / 3600, "hour")
+  if (seconds % 60 === 0) return unit(seconds / 60, "minute")
+  return unit(seconds, "second")
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -188,6 +198,10 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       phase: flow.phase,
       stage: flow.stage,
       lobbyEndsAt: flow.lobbyEndsAt,
+      /** How long each lobby vote lasts, in seconds. */
+      voteSeconds: Math.round(lobbyMs / 1000),
+      /** Lobby only: whether anyone has pressed Start. Until then there is nothing to vote on. */
+      started: flow.stage !== "map" || flow.lobbyEndsAt !== null,
       map: world.mapKind ?? "random",
       maps: MAP_CHOICES,
       mapVotes: mapVoteCounts(flow),
@@ -198,6 +212,22 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       votes: voteCounts(flow),
       myVote: conn.nationId ? (flow.votes[conn.nationId]?.mode ?? null) : null,
     }
+  }
+
+  /**
+   * Campaign only: the pace lengthens once at least half of the players have reached the next skill (see CAMPAIGN_STAGES).
+   * It never speeds back up. The new pace applies from the next tick on.
+   */
+  function adjustCampaignSpeed(): void {
+    if (flow.phase !== "playing" || flow.mode !== "campaign") return
+    const skills = world.nations.filter((nation) => !nation.isBot).map((nation) => nation.skill)
+    const seconds = Math.max(campaignTickSeconds(skills), flow.tickMs / 1000)
+    if (seconds * 1000 === flow.tickMs) return
+    flow.tickMs = seconds * 1000
+    tickMs = flow.tickMs
+    const stage = CAMPAIGN_STAGES.filter((item) => item.tickSeconds <= seconds).length
+    log(`Campaign pace: one tick every ${seconds}s (stage ${stage}).`)
+    pushLog(world, { tick: world.tick, audience: "public", text: `The world slows: from now on there is one tick every ${paceWords(seconds)}.` })
   }
 
   /** Voting has closed: play at the winning speed. */
@@ -222,7 +252,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   function closeMapStage(): void {
     if (flow.phase !== "lobby" || flow.stage !== "map") return
     const counts = mapVoteCounts(flow)
-    const map = closeMapVote(flow, now(), lobbyMs)
+    // With no votes at all the map is a coin toss, settled by the world's seed.
+    const map = closeMapVote(flow, now(), lobbyMs, hashRandom(world.seed, 0, "map-coin"))
     // Nobody can have founded a nation yet, so the world can simply be replaced by one on the chosen map.
     if ((world.mapKind ?? "random") !== map) world = createWorld({ seed: world.seed, map })
     const label = mapById(map)!.label
@@ -322,6 +353,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     try {
       const report = advanceTick(world)
       lastTickAt += tickMs
+      adjustCampaignSpeed()
       if (world.gameOver && flow.endedAt === null) {
         flow.endedAt = now()
         scheduleFlow()
@@ -447,8 +479,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     world = createWorld({ seed })
     lastTickAt = now()
     flow = lobbyMs > 0 ? lobbyFlow(baseTickMs) : playingFlow(baseTickMs)
-    // Players still connected are already here, so the map vote opens at once.
-    if (lobbyMs > 0 && conns.size > 0) flow.lobbyEndsAt = now() + lobbyMs
+    // The new lobby waits for someone to press Start, even if players are still connected.
     tickMs = baseTickMs
     players.clear()
     chat.clear()
@@ -592,14 +623,6 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
           conn.nationId = players.get(hashToken(token)) ?? null
         }
         if (typeof message.voter === "string" && /^[0-9a-f]{32}$/.test(message.voter)) conn.voterId = message.voter
-        // The map vote's clock starts when the first player arrives.
-        if (flow.phase === "lobby" && flow.stage === "map" && flow.lobbyEndsAt === null && lobbyMs > 0) {
-          flow.lobbyEndsAt = now() + lobbyMs
-          scheduleFlow()
-          requestSave()
-          log(`The first player arrived: the map vote is open for ${Math.round(lobbyMs / 1000)}s.`)
-          broadcast()
-        }
         send(conn.ws, { type: "hello", loggedIn: conn.nationId !== null, nationId: conn.nationId })
         sendState(conn)
         return send(conn.ws, { type: "chat-history", messages: chat.historyFor(conn.nationId) })
@@ -644,8 +667,21 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (!draft) return send(conn.ws, { type: "result", ok: false, message: "That order is not valid." })
         return placeOrder(conn, draft)
       }
+      case "start": {
+        // The map vote's clock starts when someone present presses Start, so a vote never runs out with nobody there.
+        const started = startMapVote(flow, now(), lobbyMs)
+        send(conn.ws, { type: "result", ok: started.ok, message: started.message })
+        if (!started.ok) return
+        scheduleFlow()
+        requestSave()
+        log(`Someone pressed Start: the map vote is open for ${Math.round(lobbyMs / 1000)}s.`)
+        return broadcast()
+      }
       case "map-vote": {
         if (!conn.voterId) return send(conn.ws, { type: "result", ok: false, message: "Your browser could not be identified. Reload the page and try again." })
+        if (flow.phase === "lobby" && flow.stage === "map" && flow.lobbyEndsAt === null) {
+          return send(conn.ws, { type: "result", ok: false, message: "Press Start to open the voting first." })
+        }
         if (flow.phase !== "lobby" || flow.stage !== "map" || (flow.lobbyEndsAt !== null && now() >= flow.lobbyEndsAt)) {
           return send(conn.ws, { type: "result", ok: false, message: "The map vote is closed." })
         }
@@ -676,6 +712,15 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
           return send(conn.ws, { type: "result", ok: false, message: "That answer is not valid." })
         }
         const answer = respondToAllianceRequest(world, conn.nationId, message.requestId, message.accept)
+        send(conn.ws, { type: "result", ok: answer.ok, message: answer.message })
+        if (!answer.ok) return sendState(conn)
+        requestSave()
+        return broadcast()
+      }
+      case "cancel": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        if (flow.phase === "lobby") return send(conn.ws, { type: "result", ok: false, message: notStarted })
+        const answer = requestCancel(world, conn.nationId, message.orderId)
         send(conn.ws, { type: "result", ok: answer.ok, message: answer.message })
         if (!answer.ok) return sendState(conn)
         requestSave()
@@ -790,6 +835,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     port,
     get world() {
       return world
+    },
+    get tickMsNow() {
+      return tickMs
     },
     tickNow,
     checkFlow,

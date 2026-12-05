@@ -71,7 +71,7 @@ interface StatusView {
   slotsUsed: number
   regions: number
   population: number
-  orders: { id: string; text: string; resolvesAtTick: number }[]
+  orders: { id: string; text: string; resolvesAtTick: number; cancelAtTick: number | null; cancellable: boolean }[]
   alliances: { name: string; endsTick: number }[]
   wars: { name: string; declaredByUs: boolean; sinceTick: number }[]
   allianceRequests: AllianceRequestView[]
@@ -134,6 +134,8 @@ interface GameModeView {
   id: string
   label: string
   tickSeconds: number
+  /** The pace lengthens as nations gain skill. */
+  escalates?: boolean
 }
 interface FlowView {
   phase: "lobby" | "playing"
@@ -141,6 +143,10 @@ interface FlowView {
   stage: "map" | "speed"
   /** When the current vote closes. Null until its clock starts. */
   lobbyEndsAt: number | null
+  /** How long each lobby vote lasts, in seconds. */
+  voteSeconds: number
+  /** Whether anyone has pressed Start. Until then the lobby has nothing to vote on. */
+  started: boolean
   /** The map this world is on, and the map vote. */
   map: "random" | "world"
   maps: { id: string; label: string }[]
@@ -262,7 +268,7 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
-function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat" | "mark", key: string | number): Record<string, string> {
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat" | "mark" | "cancel", key: string | number): Record<string, string> {
   return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
@@ -384,6 +390,7 @@ const els = {
   lobbyModes: $("lobby-modes"),
   lobbyTimer: $("lobby-timer"),
   lobbyClear: $<HTMLButtonElement>("lobby-clear"),
+  lobbyStart: $<HTMLButtonElement>("lobby-start"),
   lobbyMsg: $("lobby-msg"),
   ending: $("ending"),
   endingTitle: $("ending-title"),
@@ -1421,10 +1428,7 @@ function renderPanel(current: StateMsg): void {
       ]),
     ),
     ...(status.orders.length
-      ? [h("p", {}, "In progress:"), h("ul", {}, ...status.orders.map((order) => {
-        const key = orderTipKey(order.text)
-        return h("li", key ? tipAttrs("order", key) : {}, `${order.text}, done at tick ${order.resolvesAtTick}`)
-      }))]
+      ? [h("p", {}, "In progress:"), h("ul", { class: "orders" }, ...status.orders.map(orderItem))]
       : [h("p", { class: "hint" }, "No orders in progress.")]),
   )
   els.cmd.placeholder = `develop farm at ${info.ownRegions[0]?.name ?? "Region"} with 10 workers`
@@ -1441,6 +1445,48 @@ function renderPanel(current: StateMsg): void {
     )
   els.own.replaceChildren(table(info.ownRegions, false))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
+}
+
+/**
+ * One order in progress, with a cross to cancel it. The cross must be clicked twice, like the admin reset, because a
+ * cancelled order gives nothing back that it has already used. An order that has been cancelled but still fills its slot
+ * is struck through until it is called off.
+ */
+function orderItem(order: StatusView["orders"][number]): HTMLElement {
+  const key = orderTipKey(order.text)
+  const text = `${order.text}, done at tick ${order.resolvesAtTick}`
+  if (order.cancelAtTick !== null) {
+    return h("li", { class: "cancelling" }, h("s", key ? tipAttrs("order", key) : {}, text), h("span", { class: "cancel-note" }, ` cancelled on tick ${order.cancelAtTick}`))
+  }
+  const armed = cancelArmed?.id === order.id
+  const button = h(
+    "button",
+    {
+      type: "button",
+      class: armed ? "cancel-order confirm" : "cancel-order",
+      "aria-label": armed ? "Click again to cancel the command" : "Cancel command",
+      ...tipAttrs("cancel", "order"),
+      ...(order.cancellable ? {} : { disabled: "" }),
+    },
+    armed ? "Cancel it?" : "×",
+  )
+  button.addEventListener("click", () => {
+    if (cancelArmed?.id === order.id) {
+      disarmCancel()
+      send({ type: "cancel", orderId: order.id })
+      return
+    }
+    disarmCancel()
+    cancelArmed = { id: order.id, timer: window.setTimeout(() => { disarmCancel(); if (state) renderPanel(state) }, 8000) }
+    if (state) renderPanel(state)
+  })
+  return h("li", {}, h("span", key ? tipAttrs("order", key) : {}, text), " ", button)
+}
+
+let cancelArmed: { id: string; timer: number } | null = null
+function disarmCancel(): void {
+  if (cancelArmed) window.clearTimeout(cancelArmed.timer)
+  cancelArmed = null
 }
 
 function taxSummary(economy: StatusView["economy"]): string {
@@ -1511,6 +1557,7 @@ function renderLobby(current: StateMsg): void {
   const open = flow.phase === "lobby" && current.ending === null
   els.lobby.hidden = !open
   if (!open) return
+  els.lobbyStart.hidden = true
   if (flow.stage === "map") return renderMapVote(current)
   els.lobbyTitle.textContent = "Choose a game mode"
   const claimed = current.info !== null
@@ -1524,7 +1571,7 @@ function renderLobby(current: StateMsg): void {
         "button",
         { type: "button", class: flow.myVote === mode.id ? "mode chosen" : "mode", ...tipAttrs("mode", mode.id), ...(claimed ? {} : { disabled: "" }) },
         h("strong", {}, mode.label),
-        h("span", { class: "pace" }, paceText(mode.tickSeconds)),
+        h("span", { class: "pace" }, mode.escalates ? `${paceText(mode.tickSeconds)}, slowing as nations grow` : paceText(mode.tickSeconds)),
         h("span", { class: "count" }, `${votes} vote${votes === 1 ? "" : "s"}`),
       )
       button.addEventListener("click", () => {
@@ -1538,12 +1585,28 @@ function renderLobby(current: StateMsg): void {
   renderClock()
 }
 
+/** "5 minutes", "90 seconds": how long a vote lasts, for the lobby text. */
+function lastsText(seconds: number): string {
+  if (seconds >= 60 && seconds % 60 === 0) return `${seconds / 60} minute${seconds === 60 ? "" : "s"}`
+  return `${seconds} second${seconds === 1 ? "" : "s"}`
+}
+
 /** The first stage of the lobby: everyone present votes on the map. Nobody can found a nation until it closes. */
 function renderMapVote(current: StateMsg): void {
   const flow = current.flow
+  els.lobbyStart.hidden = flow.started
+  if (!flow.started) {
+    els.lobbyTitle.textContent = "Start the game"
+    els.lobbyNote.textContent =
+      `Nothing is decided yet. Anyone here can press Start to open the voting, which lasts ${lastsText(flow.voteSeconds)}: first the map, then, once nations are founded, the game's speed.`
+    els.lobbyModes.replaceChildren()
+    els.lobbyClear.hidden = true
+    renderClock()
+    return
+  }
   els.lobbyTitle.textContent = "Choose the map"
   els.lobbyNote.textContent =
-    "Vote on the map for this game: a randomly made landmass, or the real world in 55 regions with real populations. The most votes wins; a tie goes to the map that got there first, and with no votes the land is random. Nations are founded once this vote closes, and then you vote on the game's speed."
+    "Vote on the map for this game: a randomly made landmass, or the real world in 55 regions with real populations. The most votes wins; a tie goes to the map that got there first, and with no votes at all the game is a toss-up between the two. Nations are founded once this vote closes, and then you vote on the game's speed."
   els.lobbyModes.replaceChildren(
     ...flow.maps.map((map) => {
       const votes = flow.mapVotes[map.id] ?? 0
@@ -1573,12 +1636,12 @@ function renderClock(): void {
   if (lobby) {
     const closes = flow.lobbyEndsAt === null ? null : leftText(flow.lobbyEndsAt - now)
     const what = flow.stage === "map" ? "map vote" : "speed vote"
-    els.clock.textContent = closes === null ? (flow.stage === "map" ? "Lobby · waiting for players" : "Lobby · waiting for the first nation") : `Lobby · ${what} closes in ${closes}`
+    els.clock.textContent = closes === null ? (flow.stage === "map" ? "Lobby · waiting for someone to press Start" : "Lobby · waiting for the first nation") : `Lobby · ${what} closes in ${closes}`
     els.lobbyTimer.textContent =
       closes === null
         ? flow.stage === "map"
-          ? "The map vote opens when the first player arrives, and lasts 5 minutes."
-          : "The speed vote waits for the first nation to be founded, and then lasts 5 minutes."
+          ? `The map vote opens when someone presses Start, and lasts ${lastsText(flow.voteSeconds)}.`
+          : `The speed vote waits for the first nation to be founded, and then lasts ${lastsText(flow.voteSeconds)}.`
         : `The ${what} closes in ${closes}.`
   } else if (state.ending) {
     els.clock.textContent = `Tick ${state.tick} · game over`
@@ -1587,6 +1650,8 @@ function renderClock(): void {
   }
   els.endingNext.textContent = flow.rematchAt === null ? "" : `A new lobby opens in ${leftText(flow.rematchAt - now)}.`
 }
+
+els.lobbyStart.addEventListener("click", () => send({ type: "start" }))
 
 els.lobbyClear.addEventListener("click", () => {
   awaitingVote = true
@@ -1717,6 +1782,7 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
   if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
   if (kind === "mode") return plain(Object.hasOwn(MODE_TIPS, key) ? MODE_TIPS[key] : undefined)
+  if (kind === "cancel") return [h("p", {}, "cancel command.")]
   if (kind === "mark" && state) {
     const [mark, id] = key.split(":")
     const region = state.map.regions.find((item) => String(item.id) === id)

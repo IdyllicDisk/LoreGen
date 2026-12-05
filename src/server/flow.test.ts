@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { DEFAULT_MAP, DEFAULT_MODE, GAME_MODES, MAP_CHOICES, REMATCH_MS, STAGE_MS, castMapVote, castVote, closeMapVote, lobbyFlow, mapVoteCounts, playingFlow, restoreFlow, voteCounts, winningMap, winningMode } from "./flow.js"
+import { CAMPAIGN_STAGES, DEFAULT_MODE, GAME_MODES, MAP_CHOICES, REMATCH_MS, STAGE_MS, campaignTickSeconds, castMapVote, castVote, closeMapVote, lobbyFlow, mapVoteCounts, mapVoteOpen, playingFlow, restoreFlow, startMapVote, voteCounts, winningMap, winningMode } from "./flow.js"
 import type { Flow, ModeId } from "./flow.js"
 
 /** A lobby in which the given nations vote in order. */
@@ -10,11 +10,11 @@ function lobbyWith(...votes: [string, ModeId][]): Flow {
   return flow
 }
 
-test("the three modes run at one tick every 45 minutes, every 45 seconds and every 25 seconds, and classic is the default", () => {
+test("the three modes run at one tick every 5 minutes (campaign, to start with), every 45 seconds and every 25 seconds, and classic is the default", () => {
   assert.deepEqual(
     GAME_MODES.map((mode) => [mode.id, mode.label, mode.tickSeconds]),
     [
-      ["campaign", "Campaign", 2700],
+      ["campaign", "Campaign", 300],
       ["classic", "Classic", 45],
       ["frenzy", "Frenzy", 25],
     ],
@@ -106,15 +106,18 @@ test("a saved flow is rebuilt exactly, and a damaged one is refused", () => {
 
 // ---- the map vote ----------------------------------------------------------------------------------------------------
 
-test("a lobby opens on the map vote: random land or the world map, random when nobody votes", () => {
+test("a lobby opens on the map vote: random land or the world map, a toss-up when nobody votes", () => {
   assert.deepEqual(MAP_CHOICES.map((map) => [map.id, map.label]), [["random", "Random land"], ["world", "World map"]])
   const flow = lobbyFlow(1000)
   assert.equal(flow.stage, "map")
-  assert.equal(DEFAULT_MAP, "random")
-  assert.equal(winningMap(flow), "random")
+  assert.equal(winningMap(flow, 0), "random", "no votes: a low coin gives the random land")
+  assert.equal(winningMap(flow, 0.49), "random")
+  assert.equal(winningMap(flow, 0.5), "world", "no votes: a high coin gives the world map")
+  assert.equal(winningMap(flow, 0.99), "world")
   assert.deepEqual(castMapVote(flow, "v1", "world"), { ok: true, message: "You voted for the world map." })
   assert.deepEqual(castMapVote(flow, "v1", "world"), { ok: false, message: "You have already voted for the world map." })
   assert.equal(winningMap(flow), "world")
+  assert.equal(winningMap(flow, 0), "world", "the coin matters only when nobody voted")
   assert.ok(castMapVote(flow, "v2", "random").ok)
   assert.equal(winningMap(flow), "world", "a tie goes to the map that got there first")
   assert.ok(castMapVote(flow, "v3", "random").ok)
@@ -122,6 +125,44 @@ test("a lobby opens on the map vote: random land or the world map, random when n
   assert.equal(winningMap(flow), "random")
   assert.deepEqual(castMapVote(flow, "v3", null), { ok: true, message: "Your map vote has been removed." })
   assert.equal(castMapVote(flow, "v3", "moon" as "world").ok, false)
+})
+
+test("the map vote waits for Start: its clock does not run, and then lasts one stage", () => {
+  const flow = lobbyFlow(1000)
+  assert.equal(flow.lobbyEndsAt, null)
+  assert.equal(mapVoteOpen(flow), false)
+  assert.deepEqual(startMapVote(flow, 10_000, STAGE_MS), { ok: true, message: "The voting has started." })
+  assert.equal(flow.lobbyEndsAt, 10_000 + STAGE_MS)
+  assert.equal(mapVoteOpen(flow), true)
+  assert.deepEqual(startMapVote(flow, 20_000, STAGE_MS), { ok: false, message: "The voting has already started." })
+  assert.equal(flow.lobbyEndsAt, 10_000 + STAGE_MS, "pressing Start again changes nothing")
+  assert.equal(startMapVote(playingFlow(1000), 0, STAGE_MS).ok, false)
+  const speed = lobbyFlow(1000)
+  speed.stage = "speed"
+  assert.equal(startMapVote(speed, 0, STAGE_MS).ok, false)
+})
+
+test("a map vote nobody cast is settled by the coin when the vote closes", () => {
+  const low = lobbyFlow(1000)
+  low.lobbyEndsAt = 5000
+  assert.equal(closeMapVote(low, 5000, STAGE_MS, 0.1), "random")
+  const high = lobbyFlow(1000)
+  high.lobbyEndsAt = 5000
+  assert.equal(closeMapVote(high, 5000, STAGE_MS, 0.9), "world")
+})
+
+test("campaign starts at 5 minutes a tick and slows once half the players reach skill 2, 3, 4 and 5", () => {
+  assert.deepEqual(CAMPAIGN_STAGES.map((stage) => [stage.skill, stage.tickSeconds]), [[1, 300], [2, 600], [3, 900], [4, 3600], [5, 7200]])
+  assert.equal(campaignTickSeconds([]), 300, "nobody yet")
+  assert.equal(campaignTickSeconds([1, 1, 1, 1]), 300)
+  assert.equal(campaignTickSeconds([2, 1, 1, 1]), 300, "one of four is under half")
+  assert.equal(campaignTickSeconds([2, 2, 1, 1]), 600, "exactly half counts")
+  assert.equal(campaignTickSeconds([3, 2, 1]), 600, "two of three have skill 2, but only one has skill 3")
+  assert.equal(campaignTickSeconds([3, 3, 1]), 900)
+  assert.equal(campaignTickSeconds([4, 4, 1, 1]), 3600)
+  assert.equal(campaignTickSeconds([5, 1]), 7200)
+  assert.equal(campaignTickSeconds([5, 4, 2]), 3600, "two of three reached skill 4, one of three skill 5")
+  assert.equal(campaignTickSeconds([2]), 600, "a lone player sets the pace")
 })
 
 test("closing the map vote opens the speed vote for another full stage, and map votes are then refused", () => {

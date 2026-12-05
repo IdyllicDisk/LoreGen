@@ -228,7 +228,7 @@ test("every game mode and map has hover text, and the one the game falls back on
     const tip = MODE_TIPS[id]
     assert.ok(tip.text.length > 20 && tip.pros && tip.cons, id)
   }
-  assert.match(MODE_TIPS.campaign.text, /45 minutes/)
+  assert.match(MODE_TIPS.campaign.text, /5 minutes/)
   assert.match(MODE_TIPS.classic.text, /45 seconds/)
   assert.match(MODE_TIPS.frenzy.text, /25 seconds/)
   assert.match(MODE_TIPS.classic.pros ?? "", /if nobody votes/)

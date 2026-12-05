@@ -7,7 +7,7 @@
   },
   "scripts": {
     "build:client": "tsc -p tsconfig.client.json",
-    "test": "tsx --test src/sim/sim.test.ts src/sim/boats.test.ts src/sim/ally-move.test.ts src/sim/quell.test.ts src/sim/bots.test.ts src/sim/declare.test.ts src/sim/economy.test.ts src/sim/boat-population.test.ts src/sim/worldmap.test.ts src/model/parse.test.ts src/model/narrate.test.ts src/model/landmass.test.ts src/model/tips.test.ts src/model/placement.test.ts src/server/flow.test.ts src/server/store.test.ts src/server/remote-store.test.ts src/server/chat.test.ts src/server/server.test.ts",
+    "test": "tsx --test src/sim/sim.test.ts src/sim/boats.test.ts src/sim/ally-move.test.ts src/sim/quell.test.ts src/sim/bots.test.ts src/sim/declare.test.ts src/sim/economy.test.ts src/sim/boat-population.test.ts src/sim/autoattack.test.ts src/sim/cancel.test.ts src/sim/worldmap.test.ts src/model/parse.test.ts src/model/narrate.test.ts src/model/landmass.test.ts src/model/tips.test.ts src/model/placement.test.ts src/server/flow.test.ts src/server/store.test.ts src/server/remote-store.test.ts src/server/chat.test.ts src/server/server.test.ts",
     "check:store": "tsx src/server/check-store.ts",
     "start": "npm run build:client && tsx src/server/index.ts"
   },

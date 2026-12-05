@@ -10,15 +10,40 @@ export type ModeId = "campaign" | "classic" | "frenzy"
 export interface GameMode {
   id: ModeId
   label: string
-  /** Wall-clock seconds per simulation tick. */
+  /** Wall-clock seconds per simulation tick. For a mode that escalates, the pace it starts at. */
   tickSeconds: number
+  /** The pace lengthens as nations grow in skill: see CAMPAIGN_STAGES. */
+  escalates?: boolean
 }
 
 export const GAME_MODES: readonly GameMode[] = [
-  { id: "campaign", label: "Campaign", tickSeconds: 2700 },
+  { id: "campaign", label: "Campaign", tickSeconds: 300, escalates: true },
   { id: "classic", label: "Classic", tickSeconds: 45 },
   { id: "frenzy", label: "Frenzy", tickSeconds: 25 },
 ]
+
+/**
+ * Campaign starts at one tick every 5 minutes and slows as the players grow: each stage applies once at least half of the
+ * players have reached its skill. The pace only ever lengthens.
+ */
+export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] = [
+  { skill: 1, tickSeconds: 300 },
+  { skill: 2, tickSeconds: 600 },
+  { skill: 3, tickSeconds: 900 },
+  { skill: 4, tickSeconds: 3600 },
+  { skill: 5, tickSeconds: 7200 },
+]
+
+/** Seconds per tick for a campaign whose players have these skills (one entry per player), before the never-speed-back-up rule. */
+export function campaignTickSeconds(skills: readonly number[]): number {
+  let seconds = CAMPAIGN_STAGES[0]!.tickSeconds
+  if (skills.length === 0) return seconds
+  for (const stage of CAMPAIGN_STAGES) {
+    const reached = skills.filter((skill) => skill >= stage.skill).length
+    if (reached * 2 >= skills.length) seconds = Math.max(seconds, stage.tickSeconds)
+  }
+  return seconds
+}
 
 /** The mode played when nobody votes. */
 export const DEFAULT_MODE: ModeId = "classic"
@@ -33,8 +58,8 @@ export const MAP_CHOICES: readonly MapChoice[] = [
   { id: "world", label: "World map" },
 ]
 
-/** The map played when nobody votes: the random landmass the game has always had. */
-export const DEFAULT_MAP: MapKind = "random"
+/** The map played when nobody votes is picked at random between the choices: a coin below this gives the random landmass, otherwise the world map. */
+export const NO_VOTE_RANDOM_BELOW = 0.5
 
 /** How long each stage of voting stays open: the map vote, then the speed vote. */
 export const STAGE_MS = 5 * 60_000
@@ -53,8 +78,9 @@ export interface Flow {
   /** Lobby only: "map" while the map is chosen (nobody may found a nation), then "speed" while nations vote on speed. */
   stage: "map" | "speed"
   /**
-   * When the current stage closes. The map vote's clock starts when the first player arrives; the speed vote's when the
-   * map vote closes, or, if nobody has founded a nation by the time it would close, when the first nation is founded.
+   * When the current stage closes. The map vote's clock starts when someone presses Start (null until then); the speed
+   * vote's when the map vote closes, or, if nobody has founded a nation by the time it would close, when the first nation
+   * is founded.
    */
   lobbyEndsAt: number | null
   /** Visitor id -> that visitor's map vote. Visitors are browsers: nobody has a nation yet. */
@@ -103,9 +129,26 @@ export function mapVoteCounts(flow: Flow): Record<MapKind, number> {
   return counts
 }
 
-/** The map with the most votes; a tie goes to the map that reached that score first; with no votes, the random map. */
-export function winningMap(flow: Flow): MapKind {
-  return leader(MAP_CHOICES.map((map) => map.id), flow.mapVotes, DEFAULT_MAP)
+/**
+ * The map with the most votes; a tie goes to the map that reached that score first. With no votes at all it is a toss-up
+ * between the two: `coin` is a number from 0 up to (not including) 1, and below one half the land is random, otherwise it
+ * is the world map.
+ */
+export function winningMap(flow: Flow, coin = 0): MapKind {
+  return leader(MAP_CHOICES.map((map) => map.id), flow.mapVotes, coin < NO_VOTE_RANDOM_BELOW ? "random" : "world")
+}
+
+/** Whether the map vote has been opened by someone pressing Start. Before that its clock is not running and nobody can vote. */
+export function mapVoteOpen(flow: Flow): boolean {
+  return flow.phase === "lobby" && flow.stage === "map" && flow.lobbyEndsAt !== null
+}
+
+/** Opens the map vote: its clock starts now. Anyone present may do it, once. */
+export function startMapVote(flow: Flow, at: number, stageMs: number): { ok: boolean; message: string } {
+  if (flow.phase !== "lobby" || flow.stage !== "map") return { ok: false, message: "The voting has already started." }
+  if (flow.lobbyEndsAt !== null) return { ok: false, message: "The voting has already started." }
+  flow.lobbyEndsAt = at + stageMs
+  return { ok: true, message: "The voting has started." }
 }
 
 /** Records, changes or (with null) removes a visitor's map vote. */
@@ -125,9 +168,9 @@ export function castMapVote(flow: Flow, voterId: string, map: MapKind | null): {
   return { ok: true, message: current ? `You changed your vote to the ${chosen.label.toLowerCase()}.` : `You voted for the ${chosen.label.toLowerCase()}.` }
 }
 
-/** The map vote has closed: the speed vote opens, and nations may be founded. Returns the map chosen. */
-export function closeMapVote(flow: Flow, at: number, stageMs: number): MapKind {
-  const map = winningMap(flow)
+/** The map vote has closed: the speed vote opens, and nations may be founded. Returns the map chosen. `coin` settles a vote nobody cast. */
+export function closeMapVote(flow: Flow, at: number, stageMs: number, coin = 0): MapKind {
+  const map = winningMap(flow, coin)
   flow.stage = "speed"
   flow.lobbyEndsAt = at + stageMs
   return map

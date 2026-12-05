@@ -69,7 +69,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   attack: {
     title: "Attack",
-    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed). Another nation's land can only be attacked once you have declared war on it; unclaimed land, at any time.",
+    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If you do not say where from, they set out from your closest region (by path cost) that has enough idle soldiers. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed). Another nation's land can only be attacked once you have declared war on it; unclaimed land, at any time.",
     pros: "The only way to gain regions, which raise your skill and so your action slots.",
     cons: "A failed attack loses at least half the soldiers. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. If peace is made while your soldiers march, the attack is called off and they come home.",
   },
@@ -93,7 +93,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   sail: {
     title: "Sail",
-    text: "Move a boat to the shores of any other region. It takes 1 tick for every 100 of path length between the two regions along the borders, and at least 2. If an enemy boat lies there, every soldier aboard attacks it.",
+    text: "Move a boat to the shores of any other region. It takes 1 tick for every 200 of path length between the two regions along the borders, and at least 1. If an enemy boat lies there, every soldier aboard attacks it.",
     pros: "Reaches regions your land does not, and a win sinks the other boat.",
     cons: "A failed attack fails the voyage and the boat stays where it was. It will not sail to a shore where your own or an ally's boat lies. Hunger and unrest still follow the boat.",
   },
@@ -196,7 +196,7 @@ export const REGION_TIPS: Record<string, Tip> = {
 export const MODE_TIPS: Record<string, Tip> = {
   campaign: {
     title: "Campaign",
-    text: "One tick every 45 minutes. A slow game played over days: orders take hours to finish, and you can check in now and then.",
+    text: "Starts at one tick every 5 minutes and slows as nations grow: 10 minutes once half the players reach skill 2, 15 minutes at skill 3, an hour at skill 4 and 2 hours at skill 5. A long game played over days, and you can check in now and then.",
     pros: "Time to plan, trade and bargain, and it fits around a busy day.",
     cons: "Slow. It needs players who keep coming back, and a game takes a long while to finish.",
   },

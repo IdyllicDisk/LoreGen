@@ -1,6 +1,7 @@
 import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
 import type { RegionMarks } from "./formulas.js"
 import { afloatBoats, boatConflictIntensity, boatName, boatPeopleByRegion, fishingWorkers } from "./boats.js"
+import { canCancel } from "./cancel.js"
 import { economyOf } from "./economy.js"
 import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
@@ -68,6 +69,10 @@ export interface OrderView {
   id: string
   text: string
   resolvesAtTick: number
+  /** The tick on which the order is called off, once cancelling has been asked for. It still fills its slot until then. */
+  cancelAtTick: number | null
+  /** Whether a cancel can be asked for now. */
+  cancellable: boolean
 }
 
 export interface StatusView {
@@ -216,6 +221,8 @@ export function statusFor(world: World, nationId: string): StatusView | null {
       .map((order) => ({
         id: order.id,
         resolvesAtTick: order.resolvesAtTick,
+        cancelAtTick: order.cancelAtTick ?? null,
+        cancellable: canCancel(world, order),
         text:
           order.boatId != null
             ? boatOrderLine(world, order)
