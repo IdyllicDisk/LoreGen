@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isEliminated, isResource, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
@@ -220,7 +220,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
    */
   function adjustCampaignSpeed(): void {
     if (flow.phase !== "playing" || flow.mode !== "campaign") return
-    const skills = world.nations.filter((nation) => !nation.isBot).map((nation) => nation.skill)
+    // Bots do not count, and neither does a player who has been wiped out (no region, boat or order left).
+    const skills = world.nations.filter((nation) => !nation.isBot && !isEliminated(world, nation.id)).map((nation) => nation.skill)
     const seconds = Math.max(campaignTickSeconds(skills), flow.tickMs / 1000)
     if (seconds * 1000 === flow.tickMs) return
     flow.tickMs = seconds * 1000

@@ -1249,24 +1249,56 @@ test("a campaign slows from 5 minutes a tick as half the players reach skill 2, 
     nations("Alpha Realm").max_regions = 6
     nations("Beta Realm").max_regions = 6
     await server.tickNow()
-    assert.equal(server.tickMsNow, 900_000, "15 minutes once half have skill 3")
+    assert.equal(server.tickMsNow, 3_600_000, "an hour once half have skill 3")
     nations("Alpha Realm").max_regions = 10
     await server.tickNow()
-    assert.equal(server.tickMsNow, 3_600_000, "an hour at skill 4")
+    assert.equal(server.tickMsNow, 7_200_000, "2 hours once half have skill 4")
     nations("Beta Realm").max_regions = 15
     nations("Alpha Realm").max_regions = 15
     await server.tickNow()
-    assert.equal(server.tickMsNow, 7_200_000, "2 hours at skill 5")
-    await alpha.client.next("state", (m) => m.tickMs === 7_200_000)
+    assert.equal(server.tickMsNow, 10_800_000, "3 hours at skill 5")
+    await alpha.client.next("state", (m) => m.tickMs === 10_800_000)
 
     // A player who falls back does not speed the game up again.
     nations("Alpha Realm").max_regions = 0
     nations("Beta Realm").max_regions = 0
     for (const nation of server.world.nations) nation.skill = 1
     await server.tickNow()
-    assert.equal(server.tickMsNow, 7_200_000)
+    assert.equal(server.tickMsNow, 10_800_000)
     await alpha.client.close()
     await beta.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a campaign does not count players who have lost everything", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now })
+    await passMapVote(server, clk)
+    const alpha = await join(server, "Alpha Realm")
+    const beta = await join(server, "Beta Realm")
+    const gamma = await join(server, "Gamma Realm")
+    alpha.client.send({ type: "vote", mode: "campaign" })
+    await alpha.client.next("result")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await alpha.client.next("state", (m) => flowOf(m).phase === "playing")
+    const nations = (name: string) => server.world.nations.find((nation) => nation.name === name)!
+
+    nations("Alpha Realm").max_regions = 3
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 300_000, "one of three at skill 2 is under half")
+
+    // Beta loses its land. It has no boats and no orders, so it is out, and one of two is half.
+    for (const region of server.world.regions) if (region.ownerId === nations("Beta Realm").id) region.ownerId = null
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 600_000, "Beta no longer counts")
+    await alpha.client.close()
+    await beta.client.close()
+    await gamma.client.close()
   } finally {
     await t.cleanup()
   }

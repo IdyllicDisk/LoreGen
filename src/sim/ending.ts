@@ -8,6 +8,13 @@ export function survivors(world: World): Nation[] {
   return world.nations.filter((nation) => holding.has(nation.id))
 }
 
+/** A nation with nothing left: no region, no boat and no order in progress. (Soldiers or people on an order count as an order.) */
+export function isEliminated(world: World, nationId: string): boolean {
+  if (world.regions.some((region) => region.ownerId === nationId)) return false
+  if (world.boats.some((boat) => boat.nationId === nationId)) return false
+  return !world.orders.some((order) => order.nationId === nationId && order.status === "active")
+}
+
 function alliedWith(nation: Nation, otherId: string): boolean {
   return nation.alliances.some((item) => item.nationId === otherId)
 }

@@ -152,16 +152,16 @@ test("a map vote nobody cast is settled by the coin when the vote closes", () =>
 })
 
 test("campaign starts at 5 minutes a tick and slows once half the players reach skill 2, 3, 4 and 5", () => {
-  assert.deepEqual(CAMPAIGN_STAGES.map((stage) => [stage.skill, stage.tickSeconds]), [[1, 300], [2, 600], [3, 900], [4, 3600], [5, 7200]])
+  assert.deepEqual(CAMPAIGN_STAGES.map((stage) => [stage.skill, stage.tickSeconds]), [[1, 300], [2, 600], [3, 3600], [4, 7200], [5, 10_800]])
   assert.equal(campaignTickSeconds([]), 300, "nobody yet")
   assert.equal(campaignTickSeconds([1, 1, 1, 1]), 300)
   assert.equal(campaignTickSeconds([2, 1, 1, 1]), 300, "one of four is under half")
   assert.equal(campaignTickSeconds([2, 2, 1, 1]), 600, "exactly half counts")
   assert.equal(campaignTickSeconds([3, 2, 1]), 600, "two of three have skill 2, but only one has skill 3")
-  assert.equal(campaignTickSeconds([3, 3, 1]), 900)
-  assert.equal(campaignTickSeconds([4, 4, 1, 1]), 3600)
-  assert.equal(campaignTickSeconds([5, 1]), 7200)
-  assert.equal(campaignTickSeconds([5, 4, 2]), 3600, "two of three reached skill 4, one of three skill 5")
+  assert.equal(campaignTickSeconds([3, 3, 1]), 3600, "an hour at skill 3")
+  assert.equal(campaignTickSeconds([4, 4, 1, 1]), 7200, "2 hours at skill 4")
+  assert.equal(campaignTickSeconds([5, 1]), 10_800, "3 hours at skill 5")
+  assert.equal(campaignTickSeconds([5, 4, 2]), 7200, "two of three reached skill 4, one of three skill 5")
   assert.equal(campaignTickSeconds([2]), 600, "a lone player sets the pace")
 })
 

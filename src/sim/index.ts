@@ -9,7 +9,7 @@ export { ensureBotMemory, observeInvasions, MEMORY_TICKS } from "./complex/state
 export type { BotMemory, Incident } from "./complex/state.js"
 export { personality, AXES, interventionThreshold, mixProfiles } from "./complex/personality.js"
 export { boatAt, boatById, boatName, boatPeopleOf, afloatBoats } from "./boats.js"
-export { checkEnding, declareEnding, fullyAllied, survivors } from "./ending.js"
+export { checkEnding, declareEnding, fullyAllied, isEliminated, survivors } from "./ending.js"
 export { buildInfo, endingFor, formatInfo, publicMap, statusFor, visibleLog } from "./view.js"
 export type { AllianceRequestView, BoatPublic, BoatSheet, EndingView, InfoReport, StatusView, RegionPublic } from "./view.js"
 export { generateRegions } from "./mapgen.js"
