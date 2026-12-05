@@ -673,7 +673,7 @@ export function interruptBrokenOrders(world: World): Outcome[] {
 export function resolveDueOrders(world: World): Outcome[] {
   const due = world.orders
     .filter((order) => order.status === "active" && order.resolvesAtTick <= world.tick)
-    .sort((a, b) => priority(a.type) - priority(b.type) || a.id.localeCompare(b.id))
+    .sort((a, b) => priority(a.type) - priority(b.type) || compareOrderIds(a.id, b.id))
   const outcomes: Outcome[] = []
   for (const order of due) {
     if (order.status !== "active") continue
@@ -1143,12 +1143,32 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
   return outcome
 }
 
+/**
+ * The attacker's region nearest to `fromId` by path cost, or, if none can be reached over land, the one with the lowest
+ * number. Null when the nation has no region left.
+ */
+function nearestOwnRegion(world: World, nationId: string, fromId: number): Region | undefined {
+  let best: { region: Region; cost: number } | undefined
+  let lowest: Region | undefined
+  for (const region of world.regions) {
+    if (region.ownerId !== nationId) continue
+    if (!lowest || region.id < lowest.id) lowest = region
+    const cost = movementCost(world.regions, region.id, fromId, nationId, true)
+    if (cost != null && (!best || cost < best.cost || (cost === best.cost && region.id < best.region.id))) best = { region, cost }
+  }
+  return best?.region ?? lowest
+}
+
 /** The region is already the attacker's, so there is no battle: the soldiers go back where they set out from, or garrison the region if that is gone. */
 function finishAttackRedundant(world: World, order: GameOrder, target: Region, peaceful = false): Outcome {
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   const soldiers = order.lockedSoldiers
-  const home = from && from.ownerId === order.nationId ? from : target
-  addSoldiers(home, soldiers, order)
+  // They go back where they set out from. If that is gone: when the target is the attacker's own, they garrison it; when it
+  // is someone else's (a peaceful call-off), they must not be handed to that nation, so they fall back on the attacker's
+  // nearest region, and if the attacker has none left they disband.
+  const origin = from && from.ownerId === order.nationId ? from : undefined
+  const home = origin ?? (peaceful ? nearestOwnRegion(world, order.nationId, target.id) : target)
+  if (home) addSoldiers(home, soldiers, order)
   order.lockedSoldiers = 0
   order.status = "interrupted"
   const outcome = withSummary({
@@ -1160,13 +1180,14 @@ function finishAttackRedundant(world: World, order: GameOrder, target: Region, p
     numbers: {
       fromRegionId: order.fromRegionId ?? -1,
       regionId: target.id,
-      attackerLosses: 0,
+      attackerLosses: home ? 0 : soldiers,
       defenderLosses: 0,
-      survivors: soldiers,
+      survivors: home ? soldiers : 0,
       loot: 0,
       ...(peaceful ? { peaceful: 1 } : { redundant: 1 }),
+      ...(home ? {} : { disbanded: soldiers }),
     },
-    names: { target: target.name, from: from?.name ?? "origin", focus: home.name, ...(peaceful ? { ally: nationById(world, target.ownerId ?? "")?.name ?? "its owner" } : {}) },
+    names: { target: target.name, from: from?.name ?? "origin", focus: home?.name ?? "nowhere", ...(peaceful ? { ally: nationById(world, target.ownerId ?? "")?.name ?? "its owner" } : {}) },
   })
   record(world, outcome, order.nationId)
   return outcome
@@ -1531,6 +1552,14 @@ export function record(world: World, outcome: Outcome, audience: "public" | stri
     text: outcome.summary,
     numbers: outcome.numbers,
   })
+}
+
+/** Order ids are "o" and a counter. They are compared as numbers, so o9 comes before o10, as the orders were given. */
+export function compareOrderIds(a: string, b: string): number {
+  const number = (id: string): number => (/^o\d+$/.test(id) ? Number(id.slice(1)) : Number.NaN)
+  const x = number(a)
+  const y = number(b)
+  return Number.isFinite(x) && Number.isFinite(y) && x !== y ? x - y : a.localeCompare(b)
 }
 
 function priority(type: GameOrder["type"]): number {

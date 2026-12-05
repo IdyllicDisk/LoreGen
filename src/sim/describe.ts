@@ -48,7 +48,7 @@ export function describeOutcome(input: {
   if (input.type === "sail") {
     const from = input.names.from ?? "origin"
     if (n.gone) return `The voyage of Boat ${n.boatId} to ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
-    if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours or an ally's lies there.`
+    if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours, or of a nation you are not at war with, lies there.`
     if (n.fought) {
       return input.success
         ? `Boat ${n.boatId} sank the boat off ${target} (region ${n.regionId}) and now lies off its shores. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
@@ -96,7 +96,7 @@ export function describeOutcome(input: {
       return `Attack on ${target} (region ${n.regionId}) called off: it is already yours. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
     }
     if (n.peaceful) {
-      return `Attack on ${target} (region ${n.regionId}) called off: you are not at war with ${input.names.ally ?? "its owner"}. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
+      return `Attack on ${target} (region ${n.regionId}) called off: you are not at war with ${input.names.ally ?? "its owner"}. ${n.disbanded ? `With no region of yours left to go back to, ${n.disbanded} soldiers disbanded.` : `${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`}`
     }
     if (input.interrupted) {
       return `Attack on ${target} (region ${n.regionId}) interrupted. Survivors ${n.survivors}. Losses ${n.attackerLosses}.`
