@@ -6,7 +6,7 @@ export function describeOutcome(input: {
   success: boolean
   interrupted: boolean
   numbers: Record<string, number>
-  names: { target: string; from?: string; ally?: string; focus?: string }
+  names: { target: string; from?: string; ally?: string; focus?: string; stop?: string }
 }): string {
   const n = input.numbers
   const target = input.names.target
@@ -48,7 +48,8 @@ export function describeOutcome(input: {
   if (input.type === "sail") {
     const from = input.names.from ?? "origin"
     if (n.gone) return `The voyage of Boat ${n.boatId} to ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
-    if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours, or of a nation you are not at war with, lies there.`
+    if (input.interrupted && n.stoppedAtRegionId !== undefined) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}): a boat of yours, or of a nation you are not at war with, lies there. It put in at ${input.names.stop ?? "the last free shore"} (region ${n.stoppedAtRegionId}), the last free shore on its route.`
+    if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours, or of a nation you are not at war with, lies there, and no shore on its route was free.`
     if (n.fought) {
       return input.success
         ? `Boat ${n.boatId} sank the boat off ${target} (region ${n.regionId}) and now lies off its shores. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
@@ -126,7 +127,7 @@ export function describeOutcome(input: {
   return `Alliance formed with ${input.names.ally ?? "that nation"} for ${n.ticks} ticks, until tick ${n.endsTick}.`
 }
 
-export function withSummary(input: Omit<Outcome, "summary"> & { names: { target: string; from?: string; ally?: string; focus?: string } }): Outcome {
+export function withSummary(input: Omit<Outcome, "summary"> & { names: { target: string; from?: string; ally?: string; focus?: string; stop?: string } }): Outcome {
   const summary = describeOutcome(input)
   return {
     orderId: input.orderId,

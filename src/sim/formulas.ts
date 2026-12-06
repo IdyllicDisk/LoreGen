@@ -191,10 +191,19 @@ export const SAIL_MIN_TICKS = 1
  * lengths (see pathLength) through neighbouring regions. Null when there is no route.
  */
 export function seaPathLength(regions: Region[], fromId: number, toId: number): number | null {
-  if (fromId === toId) return 0
+  return seaRoute(regions, fromId, toId)?.length ?? null
+}
+
+/**
+ * The shortest route (see seaPathLength) as the regions passed through, from the start to the destination, both included,
+ * with its length. Null when there is no route. The same inputs always give the same route.
+ */
+export function seaRoute(regions: Region[], fromId: number, toId: number): { length: number; route: number[] } | null {
+  if (fromId === toId) return { length: 0, route: [fromId] }
   const byId = new Map(regions.map((region) => [region.id, region]))
   if (!byId.has(fromId) || !byId.has(toId)) return null
   const dist = new Map<number, number>([[fromId, 0]])
+  const before = new Map<number, number>()
   const done = new Set<number>()
   for (;;) {
     let best: number | null = null
@@ -206,14 +215,21 @@ export function seaPathLength(regions: Region[], fromId: number, toId: number): 
       }
     }
     if (best === null) return null
-    if (best === toId) return bestD
+    if (best === toId) {
+      const route = [toId]
+      while (route[0] !== fromId) route.unshift(before.get(route[0]!)!)
+      return { length: bestD, route }
+    }
     done.add(best)
     const node = byId.get(best)!
     for (const next of node.neighbors) {
       const other = byId.get(next)
       if (!other) continue
       const nd = bestD + pathLength(node, other)
-      if (nd < (dist.get(next) ?? Infinity)) dist.set(next, nd)
+      if (nd < (dist.get(next) ?? Infinity)) {
+        dist.set(next, nd)
+        before.set(next, best)
+      }
     }
   }
 }

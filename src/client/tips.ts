@@ -95,7 +95,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
     title: "Sail",
     text: "Move a boat to the shores of any other region. It takes 1 tick for every 200 of path length between the two regions along the borders, and at least 1. If an enemy boat lies there, every soldier aboard attacks it.",
     pros: "Reaches regions your land does not, and a win sinks the other boat.",
-    cons: "A failed attack fails the voyage and the boat stays where it was. It will not sail to a shore where your own or an ally's boat lies. Hunger and unrest still follow the boat.",
+    cons: "A failed attack fails the voyage and the boat stays where it was. It is refused a shore where your own boat, or one of a nation you are not at war with, already lies. If that boat arrives there while you are still on your way, yours puts in at the last free shore on its route instead, or stays put if none is free. Hunger and unrest still follow the boat.",
   },
   land: {
     title: "Land",

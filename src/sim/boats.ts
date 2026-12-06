@@ -18,6 +18,7 @@ import {
   populationOf,
   sailDuration,
   seaPathLength,
+  seaRoute,
   unrestOn,
 } from "./formulas.js"
 import type { BattleCalc } from "./formulas.js"
@@ -421,6 +422,22 @@ function fightBoats(attacker: Boat, defender: Boat, weather: Region["condition"]
   return calc
 }
 
+/**
+ * Where a boat turned away from a shore puts in instead: the region nearest the destination, on the route it sailed, that
+ * has no boat off it. The start does not count, and nor does the destination. Undefined when every shore on the way is
+ * taken, in which case the boat stays where it set out from.
+ */
+function lastFreeShore(world: World, boat: Boat, dest: Region): Region | undefined {
+  const sailed = seaRoute(world.regions, boat.regionId, dest.id)
+  if (!sailed) return undefined
+  const between = sailed.route.slice(1, -1)
+  for (let i = between.length - 1; i >= 0; i--) {
+    const region = findRegion(world, between[i]!)
+    if (region && !boatAt(world, region.id, boat.id)) return region
+  }
+  return undefined
+}
+
 export function resolveSail(world: World, order: GameOrder): Outcome {
   const boat = boatById(world, order.boatId)
   const dest = findRegion(world, order.targetRegionId)
@@ -433,6 +450,9 @@ export function resolveSail(world: World, order: GameOrder): Outcome {
     if (there.nationId === boat.nationId || !atWar(world, boat.nationId, there.nationId)) blocked = true
     else calc = fightBoats(boat, there, dest.condition)
   }
+  // A shore taken by a boat we cannot fight: the boat puts in at the last free shore on the route it took, if there is one.
+  const stop = blocked ? lastFreeShore(world, boat, dest) : undefined
+  if (stop) boat.regionId = stop.id
   const arrived = !blocked && (calc === undefined || calc.success)
   if (arrived) {
     if (there && calc?.success) {
@@ -462,8 +482,9 @@ export function resolveSail(world: World, order: GameOrder): Outcome {
       attackerLosses: calc?.attackerLosses ?? 0,
       defenderLosses: calc?.defenderLosses ?? 0,
       survivors: calc?.survivors ?? boat.soldiers,
+      ...(stop ? { stoppedAtRegionId: stop.id } : {}),
     },
-    names: { target: dest.name, from: from.name },
+    names: { target: dest.name, from: from.name, ...(stop ? { stop: stop.name } : {}) },
   })
   record(world, outcome, calc ? "public" : order.nationId)
   return outcome
