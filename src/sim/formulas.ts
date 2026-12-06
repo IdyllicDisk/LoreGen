@@ -543,9 +543,15 @@ export function trainingAfterEnlist(soldiers: number, training: number, recruits
 /** The tax rate (percent) a new nation starts at. At 10% taxes cost no morale. */
 export const DEFAULT_TAX = 10
 
-/** What a nation's regions and soldiers cost to keep each tick: 2 per square root of its regions plus the square root of its soldiers, rounded up. */
+/** Every nation's upkeep is this many times the base figure below. */
+export const UPKEEP_MULTIPLIER = 2
+
+/**
+ * What a nation's regions and soldiers cost to keep each tick: twice (UPKEEP_MULTIPLIER) the sum of 2 per square root of
+ * its regions and the square root of its soldiers, rounded up once at the end.
+ */
 export function upkeepCost(regions: number, soldiers: number): number {
-  return Math.ceil(Math.sqrt(Math.max(0, regions)) * 2 + Math.sqrt(Math.max(0, soldiers)))
+  return Math.ceil(UPKEEP_MULTIPLIER * (Math.sqrt(Math.max(0, regions)) * 2 + Math.sqrt(Math.max(0, soldiers))))
 }
 
 /** Wealth a region pays in tax each tick: (people + morale) x rate x 0.5, rounded up. `percent` is the rate from 0 to 100. */

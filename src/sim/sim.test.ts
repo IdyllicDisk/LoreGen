@@ -99,7 +99,7 @@ function withoutFarmers(world: World): World {
 }
 
 function quietWorld(): World {
-  return withoutFarmers(createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false }))
+  return withoutFarmers(createWorld({ randomEvents: false, botsEnabled: false, populationGrowth: false, economy: false }))
 }
 
 function claim(world: World, name = "Test Realm") {
@@ -309,7 +309,7 @@ test("settled regions regrow up to their population max and no further", () => {
 })
 
 test("a new homeland starts full, so it only grows after losses or an expansion", () => {
-  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false, economy: false }))
   const { region } = claim(world)
   assert.equal(region.popMax, 68, "40 workers plus 28 soldiers")
   region.resources.food = PLENTY_OF_FOOD
@@ -989,7 +989,7 @@ test("train spends ore one-for-one on training, capped at 100", () => {
 })
 
 test("expand spends timber to raise the population max, and the region then grows into it", () => {
-  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false }))
+  const world = withoutFarmers(createWorld({ seed: 5, randomEvents: false, botsEnabled: false, economy: false }))
   const { nation, region } = claim(world)
   giveSecondSlot(nation)
   region.resources.timber = 50

@@ -32,12 +32,13 @@ function claim(world: World, name = "Ardent"): { nation: Nation; home: Region } 
 
 const people = (region: Region) => region.workers + region.soldiers + region.farmers
 
-test("upkeep is 2 per square root of regions plus the square root of soldiers, rounded up", () => {
-  assert.equal(upkeepCost(1, 0), 2)
-  assert.equal(upkeepCost(1, 1), 3)
-  assert.equal(upkeepCost(4, 0), 4)
-  assert.equal(upkeepCost(4, 9), 7)
-  assert.equal(upkeepCost(3, 10), Math.ceil(Math.sqrt(3) * 2 + Math.sqrt(10)))
+test("upkeep is twice the base: 4 per square root of regions plus 2 per square root of soldiers, rounded up once", () => {
+  assert.equal(upkeepCost(1, 0), 4)
+  assert.equal(upkeepCost(1, 1), 6)
+  assert.equal(upkeepCost(4, 0), 8)
+  assert.equal(upkeepCost(4, 9), 14)
+  assert.equal(upkeepCost(3, 10), Math.ceil(2 * (Math.sqrt(3) * 2 + Math.sqrt(10))))
+  assert.equal(upkeepCost(3, 0), 7, "6.93 rounds up once; doubling an already rounded 4 would give 8")
   assert.equal(upkeepCost(0, 0), 0)
 })
 

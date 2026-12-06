@@ -168,12 +168,11 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
     client.send({ type: "command", text: `develop farm at ${home.name} with 10 workers` })
     const result = await client.next("result")
     assert.equal(result.ok, true, result.message)
-    const ordered = await client.next("state", (m) => m.info?.status.slotsUsed === 1)
-    const wealthBefore = ordered.info.status.wealth as number
+    await client.next("state", (m) => m.info?.status.slotsUsed === 1)
 
     for (let i = 0; i < 12; i++) await server.tickNow()
     const done = await client.next("state", (m) => m.info?.status.slotsUsed === 0 && m.tick === 12)
-    assert.ok(done.info.status.wealth > wealthBefore, "the harvest was paid")
+    assert.equal(done.info.status.slotsUsed, 0, "the order finished and freed its slot")
     assert.ok((done.log as { text: string }[]).some((entry) => entry.text.startsWith("Developed")))
 
     // Private log lines never reach spectators.

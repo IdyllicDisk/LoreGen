@@ -249,7 +249,7 @@ export const TABLE_COLUMNS: { label: string; tip: string }[] = [
 export const NATION_TIPS: Record<string, Tip> = {
   Wealth: {
     title: "Wealth",
-    text: "Your treasury. Develop and taxes earn it; upkeep (2 per square root of your regions, plus the square root of your soldiers, rounded up) and Trade spend it, Trade at 10 wealth a unit. An empty treasury costs every region 2 morale a tick. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
+    text: "Your treasury. Develop and taxes earn it; upkeep (4 per square root of your regions, plus 2 per square root of your soldiers, rounded up) and Trade spend it, Trade at 10 wealth a unit. An empty treasury costs every region 2 morale a tick. Conquerors loot 12% of it when they take a region from you, and if every survivor is allied the wealthiest nation wins.",
   },
   Taxation: {
     title: "Taxation",

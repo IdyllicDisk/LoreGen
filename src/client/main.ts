@@ -1159,8 +1159,19 @@ function pickHomeland(current: StateMsg, region: RegionPublic): void {
   els.claimMsg.textContent = ""
 }
 
-/** The card for a selected boat: what anyone can see, and for its owner what is aboard and the boat's orders. */
+/**
+ * The card for a selected boat: what anyone can see, and for its owner what is aboard and the boat's orders. Below it
+ * comes the card of the region the boat lies off, as if that region had been chosen, since the boat is there to see it.
+ */
 function renderSelectedBoat(current: StateMsg, boat: BoatPublic): void {
+  appendBoatCard(current, boat)
+  const region = current.map.regions.find((item) => item.id === boat.regionId)
+  if (!region) return
+  els.selected.append(h("div", { class: "selected-divider" }))
+  appendRegionCard(current, region)
+}
+
+function appendBoatCard(current: StateMsg, boat: BoatPublic): void {
   const own = current.info?.ownBoats.find((item) => item.id === boat.id)
   const sheet = own ?? current.info?.borderBoats.find((item) => item.id === boat.id)
   const region = current.map.regions.find((item) => item.id === boat.regionId)
@@ -1190,12 +1201,6 @@ function renderSelectedBoat(current: StateMsg, boat: BoatPublic): void {
     line.append(...fact)
   })
   els.selected.append(line)
-  const back = h("button", { type: "button", class: "small" }, `Show ${region?.name ?? "region"}`)
-  back.addEventListener("click", () => {
-    selectedBoatId = null
-    render()
-  })
-  els.selected.append(back)
   if (!own || current.flow.phase === "lobby") return
   const quick = (label: string, text: string): void => {
     const key = orderTipKey(text)
@@ -1222,6 +1227,11 @@ function renderSelected(current: StateMsg): void {
     els.selected.append(h("p", { class: "hint" }, "Select a region on the map."))
     return
   }
+  appendRegionCard(current, region)
+}
+
+/** What can be seen of a region, the boats lying off it, and the commands that can be started from it. */
+function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][number]): void {
   const sheet = [...(current.info?.ownRegions ?? []), ...(current.info?.borderRegions ?? [])].find((item) => item.id === region.id)
   els.selected.append(h("h2", {}, `${region.name} (region ${region.id})`))
   // Each figure's name carries its hover text.
