@@ -1303,6 +1303,67 @@ test("a campaign does not count players who have lost everything", async () => {
   }
 })
 
+test("a campaign does not count vassals, neither as players nor for their skill", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now })
+    await passMapVote(server, clk)
+    const alpha = await join(server, "Alpha Realm")
+    const beta = await join(server, "Beta Realm")
+    const gamma = await join(server, "Gamma Realm")
+    alpha.client.send({ type: "vote", mode: "campaign" })
+    await alpha.client.next("result")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await alpha.client.next("state", (m) => flowOf(m).phase === "playing")
+    const nations = (name: string) => server.world.nations.find((nation) => nation.name === name)!
+
+    // Counting everyone, one of three at skill 2 would be under half and stay at a minute. A vassal is not counted as
+    // a player, so Alpha is one of two (Alpha and Gamma): half.
+    nations("Alpha Realm").max_regions = 3
+    nations("Beta Realm").vassalOf = nations("Gamma Realm").id
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 120_000, "Beta is a vassal, so one of two (Alpha, Gamma) at skill 2 is half")
+    await alpha.client.close()
+    await beta.client.close()
+    await gamma.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a campaign is not pushed on by the skill of a vassal", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now })
+    await passMapVote(server, clk)
+    const alpha = await join(server, "Alpha Realm")
+    const beta = await join(server, "Beta Realm")
+    alpha.client.send({ type: "vote", mode: "campaign" })
+    await alpha.client.next("result")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await alpha.client.next("state", (m) => flowOf(m).phase === "playing")
+    const nations = (name: string) => server.world.nations.find((nation) => nation.name === name)!
+
+    // Beta is a skilled vassal of Alpha. Counting it, one of two at skill 2 would be half and slow the game down.
+    nations("Beta Realm").max_regions = 3
+    nations("Beta Realm").vassalOf = nations("Alpha Realm").id
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 60_000, "Beta's skill does not count, and Alpha (skill 1) is the only player")
+    // Free again, the same skill counts: one of two is half.
+    delete nations("Beta Realm").vassalOf
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 120_000, "once Beta is free its skill counts again")
+    await alpha.client.close()
+    await beta.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
 test("a tie goes to the mode that got there first, and no votes at all means classic", async () => {
   const t = await rig()
   const clk = clock()

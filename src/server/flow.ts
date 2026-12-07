@@ -24,7 +24,7 @@ export const GAME_MODES: readonly GameMode[] = [
 
 /**
  * Campaign starts at one tick every minute and slows as the players grow: each stage applies once at least half of the
- * players have reached its skill. The pace only ever lengthens.
+ * players have reached its skill (bots, vassals and wiped-out players are not counted). The pace only ever lengthens.
  */
 export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] = [
   { skill: 1, tickSeconds: 60 },
