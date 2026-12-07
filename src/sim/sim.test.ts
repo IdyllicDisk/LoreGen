@@ -23,6 +23,8 @@ import {
   hashRandom,
   homelandsOpen,
   nationById,
+  islandSizeFor,
+  mainlandOf,
   playerStartsOf,
   regionById,
   respondToAllianceRequest,
@@ -170,9 +172,12 @@ test("a world survives a JSON round trip and then evolves identically", () => {
 test("every seed makes a connected, symmetric, spread-out map with unique names", () => {
   for (let seed = 1; seed <= 60; seed++) {
     const world = createWorld({ seed: seed * 7919 })
+    // Every region, the island (if the seed has one) included; the island is looked at on its own in the island tests.
     const regions = world.regions
-    assert.equal(regions.length, regionCountFor(world.seed), `seed ${seed}: the size comes from the seed`)
-    assert.ok(regions.length >= MIN_REGIONS && regions.length <= MAX_REGIONS, `seed ${seed}: ${regions.length} regions`)
+    const mainland = mainlandOf(world)
+    assert.equal(mainland.length, regionCountFor(world.seed), `seed ${seed}: the size comes from the seed`)
+    assert.ok(mainland.length >= MIN_REGIONS && mainland.length <= MAX_REGIONS, `seed ${seed}: ${mainland.length} regions`)
+    assert.equal(regions.length, mainland.length + islandSizeFor(world.seed))
     regions.forEach((region, index) => assert.equal(region.id, index, "ids are sequential"))
     assert.equal(new Set(regions.map((region) => region.name)).size, regions.length, `seed ${seed}: names are unique`)
 
@@ -183,7 +188,7 @@ test("every seed makes a connected, symmetric, spread-out map with unique names"
         assert.ok(regions[other]!.neighbors.includes(region.id), `seed ${seed}: link ${region.id}-${other} is two-way`)
       }
     }
-    for (let id = 1; id < regions.length; id++) {
+    for (let id = 1; id < mainland.length; id++) {
       assert.ok(hops(regions, 0, id) < Infinity, `seed ${seed}: region ${id} is reachable`)
     }
     let closest = Infinity
@@ -221,11 +226,12 @@ test("homelands and bot realms start far apart on settleable land", () => {
   for (let seed = 1; seed <= 40; seed++) {
     const world = createWorld({ seed: seed * 104729 })
     const starts = playerStartsOf(world)
-    assert.equal(starts.length, playerSlotsFor(world.regions.length), `seed ${seed}: one place per ${REGIONS_PER_PLAYER} regions, up to ${MAX_PLAYERS}`)
+    assert.equal(starts.length, playerSlotsFor(mainlandOf(world).length), `seed ${seed}: one place per ${REGIONS_PER_PLAYER} regions, up to ${MAX_PLAYERS}`)
     assert.equal(new Set(starts).size, starts.length)
     for (const id of starts) {
       const region = regionById(world, id)
       assert.equal(region.ownerId, null, "homelands start unclaimed")
+      assert.ok(!region.island, `seed ${seed}: nobody starts on the island`)
       assert.ok(region.terrain !== "mountains" && region.terrain !== "desert", `seed ${seed}: homeland ${region.name} is ${region.terrain}`)
     }
     for (let i = 0; i < starts.length; i++) {

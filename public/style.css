@@ -72,6 +72,7 @@ main {
 #map { display: block; max-width: none; }
 #map .edge-casing { stroke: #000; stroke-width: 11; stroke-linecap: round; }
 #map .edge { stroke: #e3d6a8; stroke-width: 6; stroke-linecap: round; }
+#map .edge-sea { stroke: #e3d6a8; stroke-width: 4; stroke-dasharray: 3 12; stroke-linecap: round; opacity: 0.85; pointer-events: none; }
 #map .region { cursor: pointer; outline: none; }
 #map .region rect { stroke: #0c0b09; stroke-width: 2; }
 #map g.region rect.fortified { stroke: #000; stroke-width: 4; }

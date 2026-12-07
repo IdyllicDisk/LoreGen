@@ -54,31 +54,81 @@ export function regionCountFor(seed: number): number {
   return MIN_REGIONS + Math.floor(hashRandom(seed, 0, "region-count") * (MAX_REGIONS - MIN_REGIONS + 1))
 }
 
+/** The chance that a random map also has an island, no path joining it to the mainland. */
+export const ISLAND_CHANCE = 0.1
+/** An island has from ISLAND_MIN_REGIONS to ISLAND_MAX_REGIONS regions. They do not count towards MAX_REGIONS. */
+export const ISLAND_MIN_REGIONS = 2
+export const ISLAND_MAX_REGIONS = 10
+/** The open water between the island and the mainland, at least this far and at most this much more (in map units). */
+const ISLAND_GAP_MIN = 320
+const ISLAND_GAP_SPREAD = 120
+
+/** How many regions the island of a seed's map has: 0 for most seeds, ISLAND_MIN_REGIONS to ISLAND_MAX_REGIONS for 10% of them. */
+export function islandSizeFor(seed: number): number {
+  if (hashRandom(seed, 0, "island") >= ISLAND_CHANCE) return 0
+  return ISLAND_MIN_REGIONS + Math.floor(hashRandom(seed, 0, "island-size") * (ISLAND_MAX_REGIONS - ISLAND_MIN_REGIONS + 1))
+}
+
 /**
  * Builds an irregular landmass of `count` regions from a seed: the same seed always gives the same map.
  * Regions are scattered with blue-noise spacing inside a lumpy outline, joined by a planar neighbour graph
  * (with some routes severed to leave passes and chokepoints), then given terrain, names and rough starting populations.
+ *
+ * When `count` is left to the seed, the seed may also add an island (see islandSizeFor) after the mainland's regions: a
+ * small landmass of its own with no path to the mainland, joined to it only by sea links from its coast. A `count` given
+ * outright makes the mainland alone, exactly that big.
  */
-export function generateRegions(seed: number, count: number = regionCountFor(seed)): Region[] {
-  const n = Math.max(MIN_REGIONS, Math.min(MAX_REGIONS, Math.floor(count)))
+export function generateRegions(seed: number, count?: number): Region[] {
+  const n = Math.max(MIN_REGIONS, Math.min(MAX_REGIONS, Math.floor(count ?? regionCountFor(seed))))
   const rand = (key: string, index = 0): number => hashRandom(seed, index, key)
 
   const points = scatterPoints(n, rand)
   const edges = buildNeighbourGraph(points, rand)
+  const used = new Set<string>()
+  const mainland = makeRegions(points, edges, rand, { first: 0, x: 100, y: 90, used, ensureCoast: false })
+  const size = count === undefined ? islandSizeFor(seed) : 0
+  return size > 0 ? [...mainland, ...generateIsland(seed, mainland, size, used)] : mainland
+}
 
-  // Normalise coordinates so the map starts near the origin.
+interface Placing {
+  /** Id of the first region made. */
+  first: number
+  /** Where the landmass's top left corner goes on the map. */
+  x: number
+  y: number
+  used: Set<string>
+  /** Make sure at least one region is coast, by turning the outermost one into coast if none came out so. */
+  ensureCoast: boolean
+}
+
+/** Turns scattered points and their routes into regions with terrain, names and starting people. */
+function makeRegions(points: Point[], edges: Set<number>[], rand: (key: string, index?: number) => number, placing: Placing): Region[] {
+  // Normalise coordinates so the landmass starts at the given corner.
   const minX = Math.min(...points.map((p) => p.x))
   const minY = Math.min(...points.map((p) => p.y))
   const maxY = Math.max(...points.map((p) => p.y))
   const elevation = makeWaves("elev", rand)
   const moisture = makeWaves("moist", rand)
-  const used = new Set<string>()
+  const { first, used } = placing
 
-  return points.map((point, id) => {
-    const x = Math.round(point.x - minX + 100)
-    const y = Math.round(point.y - minY + 90)
+  const terrains = points.map((point, index) => {
     const latitude = maxY === minY ? 0.5 : (point.y - minY) / (maxY - minY)
-    const terrain = pickTerrain(point.radial, field(elevation, point.x, point.y), field(moisture, point.x, point.y), latitude, rand(`coast:${id}`))
+    return pickTerrain(point.radial, field(elevation, point.x, point.y), field(moisture, point.x, point.y), latitude, rand(`coast:${first + index}`))
+  })
+  if (placing.ensureCoast && !terrains.includes("coast")) {
+    let outer = 0
+    points.forEach((point, index) => {
+      if (point.radial > points[outer]!.radial) outer = index
+    })
+    terrains[outer] = "coast"
+  }
+
+  return points.map((point, index) => {
+    const id = first + index
+    const x = Math.round(point.x - minX + placing.x)
+    const y = Math.round(point.y - minY + placing.y)
+    const latitude = maxY === minY ? 0.5 : (point.y - minY) / (maxY - minY)
+    const terrain = terrains[index]!
     const farmability = clampFarm(FARM_BASE[terrain] + (rand(`farm:${id}`) - 0.5) * 0.14)
 
     let temperature = 6 + 22 * latitude + (rand(`temp:${id}`) - 0.5) * 4
@@ -116,16 +166,60 @@ export function generateRegions(seed: number, count: number = regionCountFor(see
       defense: 0,
       popMax: Math.min(POP_MAX_CAP, workers + soldiers + farmers),
       ownerId: null,
-      neighbors: [...(edges[id] ?? [])].sort((a, b) => a - b),
+      neighbors: [...(edges[index] ?? [])].map((other) => first + other).sort((a, b) => a - b),
     }
   })
 }
 
+/**
+ * A small landmass of `size` regions lying off the mainland's east or south side, with paths among its own regions and
+ * none to the mainland. At least one of its regions is coast. Each coast region is joined by a sea link to the nearest coast
+ * region of the mainland, so boats can cross (see seaRoute) and soldiers can land on its shore.
+ */
+function generateIsland(seed: number, mainland: Region[], size: number, used: Set<string>): Region[] {
+  const rand = (key: string, index = 0): number => hashRandom(seed, index, `island:${key}`)
+  const points = scatterPoints(size, rand, { rx: 210 + 60 * rand("shape:wide"), ry: 170 + 50 * rand("shape:tall") })
+  const edges = buildNeighbourGraph(points, rand)
+
+  const width = Math.max(...points.map((p) => p.x)) - Math.min(...points.map((p) => p.x))
+  const height = Math.max(...points.map((p) => p.y)) - Math.min(...points.map((p) => p.y))
+  const west = Math.min(...mainland.map((region) => region.x))
+  const east = Math.max(...mainland.map((region) => region.x))
+  const north = Math.min(...mainland.map((region) => region.y))
+  const south = Math.max(...mainland.map((region) => region.y))
+  const gap = ISLAND_GAP_MIN + ISLAND_GAP_SPREAD * rand("gap")
+  const along = rand("along")
+  const toTheEast = rand("side") < 0.5
+  const placing: Placing = toTheEast
+    ? { first: mainland.length, x: Math.round(east + gap), y: Math.max(90, Math.round(north + (south - north - height) * along)), used, ensureCoast: true }
+    : { first: mainland.length, x: Math.max(100, Math.round(west + (east - west - width) * along)), y: Math.round(south + gap), used, ensureCoast: true }
+  const island = makeRegions(points, edges, rand, placing)
+  for (const region of island) region.island = true
+
+  // The mainland needs a shore for the boats to come from; every map has one, but a freak one is given its nearest region.
+  const centre = { x: island.reduce((sum, region) => sum + region.x, 0) / island.length, y: island.reduce((sum, region) => sum + region.y, 0) / island.length }
+  let harbours = mainland.filter((region) => region.terrain === "coast")
+  if (harbours.length === 0) {
+    const nearest = mainland.reduce((best, region) => (Math.hypot(region.x - centre.x, region.y - centre.y) < Math.hypot(best.x - centre.x, best.y - centre.y) ? region : best))
+    nearest.terrain = "coast"
+    harbours = [nearest]
+  }
+  for (const shore of island.filter((region) => region.terrain === "coast")) {
+    let across = harbours[0]!
+    for (const harbour of harbours) {
+      if (Math.hypot(harbour.x - shore.x, harbour.y - shore.y) < Math.hypot(across.x - shore.x, across.y - shore.y)) across = harbour
+    }
+    shore.seaNeighbors = [...new Set([...(shore.seaNeighbors ?? []), across.id])].sort((a, b) => a - b)
+    across.seaNeighbors = [...new Set([...(across.seaNeighbors ?? []), shore.id])].sort((a, b) => a - b)
+  }
+  return island
+}
+
 // ---- layout ---------------------------------------------------------------
 
-function scatterPoints(n: number, rand: (key: string, index?: number) => number): Point[] {
-  const baseRx = 800 + 60 * rand("shape:rx")
-  const baseRy = 480 + 70 * rand("shape:ry")
+function scatterPoints(n: number, rand: (key: string, index?: number) => number, radii?: { rx: number; ry: number }): Point[] {
+  const baseRx = radii?.rx ?? 800 + 60 * rand("shape:rx")
+  const baseRy = radii?.ry ?? 480 + 70 * rand("shape:ry")
   const phase = [0, 1, 2].map((i) => rand(`shape:ph${i}`) * Math.PI * 2)
   const amp = [0.1 + 0.1 * rand("shape:a0"), 0.06 + 0.08 * rand("shape:a1"), 0.04 + 0.05 * rand("shape:a2")]
 

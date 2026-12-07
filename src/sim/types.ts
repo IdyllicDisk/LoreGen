@@ -48,8 +48,13 @@ export interface Region {
   y: number
   /** World map only: the map wraps round at this width, so a route across the date line is short. */
   wrapWidth?: number
-  /** World map only: neighbours reached over water (a subset of `neighbors`). */
+  /**
+   * Neighbours reached over water. On the world map these are a subset of `neighbors`. On a random map's island they are the
+   * only link to the mainland: boats sail over them (see seaRoute), but no path leads that way.
+   */
   seaNeighbors?: number[]
+  /** Random map only: set on the regions of the island that no path connects to the mainland. */
+  island?: boolean
   terrain: Terrain
   farmability: number
   temperature: number
@@ -116,6 +121,8 @@ export interface Nation {
   tax?: number
   /** Wealth spent on trades since the last tick, so a nation that spent its last coin is not counted as broke. */
   spent?: number
+  /** True once the nation has been announced destroyed for holding no region, until it holds one again. */
+  destroyed?: boolean
 }
 
 export interface GameOrder {

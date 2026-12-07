@@ -909,6 +909,7 @@ function renderMap(current: StateMsg): void {
   // Paths are drawn twice, a wide black line and a lighter one on top, so each has a black outline.
   const casing = s("g", { class: "paths-casing" })
   const paths = s("g", { class: "paths" })
+  const seaLinks = s("g", { class: "sea-links" })
   for (const region of regions) {
     for (const other of region.neighbors) {
       const to = byId.get(other)
@@ -917,8 +918,14 @@ function renderMap(current: StateMsg): void {
       casing.append(s("line", { class: "edge-casing", ...line }))
       paths.append(s("line", { class: "edge", ...line }))
     }
+    // A sea link is no path: a dashed line over the water, where boats (and only boats) cross.
+    for (const other of region.sea ?? []) {
+      const to = byId.get(other)
+      if (!to || other < region.id || region.neighbors.includes(other)) continue
+      seaLinks.append(s("line", { class: "edge-sea", x1: region.x, y1: region.y, x2: to.x, y2: to.y }))
+    }
   }
-  els.map.append(casing, paths)
+  els.map.append(casing, paths, seaLinks)
   for (const region of regions) {
     const classes = ["region"]
     if (mine.has(region.id)) classes.push("own")

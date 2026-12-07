@@ -15,6 +15,23 @@ export function isEliminated(world: World, nationId: string): boolean {
   return !world.orders.some((order) => order.nationId === nationId && order.status === "active")
 }
 
+/**
+ * Tells everyone, in the public chat, of each nation that holds no region now: "The nation of X has been destroyed." Said once
+ * for each fall; a nation that wins a region back (by landing from a boat, say) can be destroyed again later. Called once per tick.
+ */
+export function announceDestroyed(world: World): void {
+  const holding = new Set<string>()
+  for (const region of world.regions) if (region.ownerId) holding.add(region.ownerId)
+  for (const nation of world.nations) {
+    if (holding.has(nation.id)) {
+      nation.destroyed = false
+    } else if (!nation.destroyed) {
+      nation.destroyed = true
+      pushLog(world, { tick: world.tick, audience: "public", text: `The nation of ${nation.name} has been destroyed.` })
+    }
+  }
+}
+
 function alliedWith(nation: Nation, otherId: string): boolean {
   return nation.alliances.some((item) => item.nationId === otherId)
 }

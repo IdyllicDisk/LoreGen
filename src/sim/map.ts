@@ -56,7 +56,8 @@ export function createWorld(options: WorldOptions = {}): World {
   }
 
   // Two bot realms and the player homelands start as far apart as the map allows.
-  const anchors = pickAnchors(world, 2 + playerSlotsFor(world.regions.length))
+  // Starting places go by the mainland alone: the island is a prize to sail to, not somewhere to begin.
+  const anchors = pickAnchors(world, 2 + playerSlotsFor(mainlandOf(world).length))
   world.playerStarts = anchors.slice(2)
   const taken = new Set(anchors)
   // On the world map the bot realms keep each region's real people and only gain readiness and a treasury.
@@ -64,6 +65,11 @@ export function createWorld(options: WorldOptions = {}): World {
   foundBot(world, "Ashen Compact", cluster(world, anchors[0]!, 3, taken), 90, 22, 30, 38, real)
   foundBot(world, "River League", cluster(world, anchors[1]!, 3, taken), 110, 18, 34, 34, real)
   return world
+}
+
+/** The regions of the mainland: all of them, except the island a random map may have. */
+export function mainlandOf(world: World): Region[] {
+  return world.regions.filter((region) => !region.island)
 }
 
 /** Route distance (in regions) from `from` to every region, or Infinity where unreachable. */
@@ -85,8 +91,9 @@ function hopsFrom(world: World, from: number): number[] {
 
 /** Spread-out, settleable regions: each pick is as many routes away as possible from the ones already chosen. */
 function pickAnchors(world: World, count: number): number[] {
-  let eligible = world.regions.filter((region) => region.terrain !== "mountains" && region.terrain !== "desert" && region.farmability >= 0.3)
-  if (eligible.length < count) eligible = world.regions
+  const mainland = mainlandOf(world)
+  let eligible = mainland.filter((region) => region.terrain !== "mountains" && region.terrain !== "desert" && region.farmability >= 0.3)
+  if (eligible.length < count) eligible = mainland
   const first = eligible[Math.floor(hashRandom(world.seed, 0, "anchor:first") * eligible.length)]!
   const chosen = [first]
   const reach = [hopsFrom(world, first.id)]
@@ -286,6 +293,10 @@ export function normalizeWorld(world: World): World {
     if (typeof region.popMax !== "number") fillPopMax(region)
   }
   if (!Array.isArray(world.allianceRequests)) world.allianceRequests = []
+  // A nation with no region in an older save was destroyed long ago: do not announce it now.
+  for (const nation of world.nations) {
+    if (typeof nation.destroyed !== "boolean") nation.destroyed = !world.regions.some((region) => region.ownerId === nation.id)
+  }
   // Boats came later: an older save simply has none.
   if (!Array.isArray(world.boats)) world.boats = []
   // Boats from before people counted towards the region they set out from: take the shore they lie off as home.

@@ -196,7 +196,7 @@ export function seaPathLength(regions: Region[], fromId: number, toId: number): 
 
 /**
  * The shortest route (see seaPathLength) as the regions passed through, from the start to the destination, both included,
- * with its length. Null when there is no route. The same inputs always give the same route.
+ * with its length. Null when there is no route. The same inputs always give the same route. Sea links count as routes here.
  */
 export function seaRoute(regions: Region[], fromId: number, toId: number): { length: number; route: number[] } | null {
   if (fromId === toId) return { length: 0, route: [fromId] }
@@ -222,7 +222,8 @@ export function seaRoute(regions: Region[], fromId: number, toId: number): { len
     }
     done.add(best)
     const node = byId.get(best)!
-    for (const next of node.neighbors) {
+    // Boats follow the map's paths and also the sea links no path runs along (a random map's island).
+    for (const next of new Set([...node.neighbors, ...(node.seaNeighbors ?? [])])) {
       const other = byId.get(next)
       if (!other) continue
       const nd = bestD + pathLength(node, other)

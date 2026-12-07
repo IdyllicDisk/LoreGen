@@ -195,7 +195,8 @@ export function publicMap(world: World): {
         color: owner?.color ?? null,
         neighbors: region.neighbors,
         marks: regionMarks({ ...region, workers: region.workers + (onJobs.get(region.id) ?? 0) }),
-        ...(region.code ? { code: region.code, short: region.short ?? region.name, sea: region.seaNeighbors ?? [] } : {}),
+        ...(region.code ? { code: region.code, short: region.short ?? region.name } : {}),
+        ...(region.code || region.seaNeighbors ? { sea: region.seaNeighbors ?? [] } : {}),
       }
     }),
   }

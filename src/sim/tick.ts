@@ -5,7 +5,7 @@ import { applyEconomy } from "./economy.js"
 import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./environment.js"
 import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { reapBoats } from "./boats.js"
-import { checkEnding, declareEnding } from "./ending.js"
+import { announceDestroyed, checkEnding, declareEnding } from "./ending.js"
 import { applyPopulationGrowth, hungerAtStart } from "./population.js"
 import type { Outcome, World } from "./types.js"
 
@@ -36,6 +36,7 @@ export function advanceTick(world: World): TickReport {
   const outcomes = [...applyCancellations(world), ...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   reapBoats(world)
   endWarsOfFallen(world)
+  announceDestroyed(world)
   expireAllianceRequests(world)
   expireAlliances(world)
   for (const nation of world.nations) refreshSkill(world, nation)

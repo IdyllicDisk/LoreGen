@@ -82,7 +82,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
   assemble: {
     title: "Assemble boat",
     text: "Only on a coast region you own. Put workers, soldiers, farmers, food, timber, ore and stone from the region aboard a new boat, which floats off its shores after 2 ticks. Anything you leave out is 0, but a boat needs at least 1 worker, soldier or farmer aboard. Only one boat can lie off a shore: where one of yours already lies and is idle, the same order loads more onto it (for 2 ticks), and then it needs no new people.",
-    pros: "The only way across the sea: carry a whole expedition, with its supplies, to any other shore, and top it up from the quay.",
+    pros: "The only way across the sea, and to an island no path reaches: carry a whole expedition, with its supplies, to any other shore, and top it up from the quay.",
     cons: "The people and goods leave the region until the boat lands, the order holds a slot for 2 ticks, and everything aboard is lost if the boat is sunk.",
   },
   fish: {
