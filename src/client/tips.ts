@@ -196,7 +196,7 @@ export const REGION_TIPS: Record<string, Tip> = {
 export const MODE_TIPS: Record<string, Tip> = {
   campaign: {
     title: "Campaign",
-    text: "Starts at one tick every 5 minutes and slows as nations grow: 10 minutes once half the players reach skill 2, an hour at skill 3, 2 hours at skill 4 and 3 hours at skill 5. Players who have lost everything are not counted. A long game played over days, and you can check in now and then.",
+    text: "Starts at one tick every minute and slows as nations grow: 2 minutes once half the players reach skill 2, 2 hours at skill 3, 3 hours at skill 4 and 4 hours at skill 5. Players who have lost everything are not counted. A long game played over days, and you can check in now and then.",
     pros: "Time to plan, trade and bargain, and it fits around a busy day.",
     cons: "Slow. It needs players who keep coming back, and a game takes a long while to finish.",
   },

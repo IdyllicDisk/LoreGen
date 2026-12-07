@@ -17,13 +17,13 @@ export interface GameMode {
 }
 
 export const GAME_MODES: readonly GameMode[] = [
-  { id: "campaign", label: "Campaign", tickSeconds: 300, escalates: true },
+  { id: "campaign", label: "Campaign", tickSeconds: 60, escalates: true },
   { id: "classic", label: "Classic", tickSeconds: 45 },
   { id: "frenzy", label: "Frenzy", tickSeconds: 25 },
 ]
 
 /**
- * Campaign starts at one tick every 5 minutes and slows as the players grow: each stage applies once at least half of the
+ * Campaign starts at one tick every minute and slows as the players grow: each stage applies once at least half of the
  * players have reached its skill. The pace only ever lengthens.
  */
 export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] = [

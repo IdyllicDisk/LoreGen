@@ -10,11 +10,11 @@ function lobbyWith(...votes: [string, ModeId][]): Flow {
   return flow
 }
 
-test("the three modes run at one tick every 5 minutes (campaign, to start with), every 45 seconds and every 25 seconds, and classic is the default", () => {
+test("the three modes run at one tick every minute (campaign, to start with), every 45 seconds and every 25 seconds, and classic is the default", () => {
   assert.deepEqual(
     GAME_MODES.map((mode) => [mode.id, mode.label, mode.tickSeconds]),
     [
-      ["campaign", "Campaign", 300],
+      ["campaign", "Campaign", 60],
       ["classic", "Classic", 45],
       ["frenzy", "Frenzy", 25],
     ],
@@ -151,18 +151,18 @@ test("a map vote nobody cast is settled by the coin when the vote closes", () =>
   assert.equal(closeMapVote(high, 5000, STAGE_MS, 0.9), "world")
 })
 
-test("campaign starts at 5 minutes a tick and slows once half the players reach skill 2, 3, 4 and 5", () => {
-  assert.deepEqual(CAMPAIGN_STAGES.map((stage) => [stage.skill, stage.tickSeconds]), [[1, 300], [2, 600], [3, 3600], [4, 7200], [5, 10_800]])
-  assert.equal(campaignTickSeconds([]), 300, "nobody yet")
-  assert.equal(campaignTickSeconds([1, 1, 1, 1]), 300)
-  assert.equal(campaignTickSeconds([2, 1, 1, 1]), 300, "one of four is under half")
-  assert.equal(campaignTickSeconds([2, 2, 1, 1]), 600, "exactly half counts")
-  assert.equal(campaignTickSeconds([3, 2, 1]), 600, "two of three have skill 2, but only one has skill 3")
-  assert.equal(campaignTickSeconds([3, 3, 1]), 3600, "an hour at skill 3")
-  assert.equal(campaignTickSeconds([4, 4, 1, 1]), 7200, "2 hours at skill 4")
-  assert.equal(campaignTickSeconds([5, 1]), 10_800, "3 hours at skill 5")
-  assert.equal(campaignTickSeconds([5, 4, 2]), 7200, "two of three reached skill 4, one of three skill 5")
-  assert.equal(campaignTickSeconds([2]), 600, "a lone player sets the pace")
+test("campaign starts at 1 minute a tick and slows once half the players reach skill 2, 3, 4 and 5", () => {
+  assert.deepEqual(CAMPAIGN_STAGES.map((stage) => [stage.skill, stage.tickSeconds]), [[1, 60], [2, 120], [3, 7200], [4, 10_800], [5, 14_400]])
+  assert.equal(campaignTickSeconds([]), 60, "nobody yet")
+  assert.equal(campaignTickSeconds([1, 1, 1, 1]), 60)
+  assert.equal(campaignTickSeconds([2, 1, 1, 1]), 60, "one of four is under half")
+  assert.equal(campaignTickSeconds([2, 2, 1, 1]), 120, "exactly half counts")
+  assert.equal(campaignTickSeconds([3, 2, 1]), 120, "two of three have skill 2, but only one has skill 3")
+  assert.equal(campaignTickSeconds([3, 3, 1]), 7200, "2 hours at skill 3")
+  assert.equal(campaignTickSeconds([4, 4, 1, 1]), 10_800, "3 hours at skill 4")
+  assert.equal(campaignTickSeconds([5, 1]), 14_400, "4 hours at skill 5")
+  assert.equal(campaignTickSeconds([5, 4, 2]), 10_800, "two of three reached skill 4, one of three skill 5")
+  assert.equal(campaignTickSeconds([2]), 120, "a lone player sets the pace")
 })
 
 test("closing the map vote opens the speed vote for another full stage, and map votes are then refused", () => {

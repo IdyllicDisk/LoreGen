@@ -1077,7 +1077,7 @@ test("a new world waits in a lobby: no ticks, no orders, and nobody can vote bef
     assert.equal(flowOf(waiting).stage, "map", "a lobby opens on the map vote")
     assert.equal(waiting.nextTickAt, null)
     assert.deepEqual(flowOf(waiting).votes, { campaign: 0, classic: 0, frenzy: 0 })
-    assert.deepEqual((waiting.flow as { modes: { id: string; tickSeconds: number }[] }).modes.map((m) => [m.id, m.tickSeconds]), [["campaign", 300], ["classic", 45], ["frenzy", 25]])
+    assert.deepEqual((waiting.flow as { modes: { id: string; tickSeconds: number }[] }).modes.map((m) => [m.id, m.tickSeconds]), [["campaign", 60], ["classic", 45], ["frenzy", 25]])
 
     await server.tickNow()
     assert.equal(server.world.tick, 0, "the world does not tick in the lobby")
@@ -1218,7 +1218,7 @@ test("each nation votes once, can change or remove its vote, and sees only its o
   }
 })
 
-test("a campaign slows from 5 minutes a tick as half the players reach skill 2, 3 and so on, and never speeds back up", async () => {
+test("a campaign slows from 1 minute a tick as half the players reach skill 2, 3 and so on, and never speeds back up", async () => {
   const t = await rig()
   const clk = clock()
   try {
@@ -1231,39 +1231,39 @@ test("a campaign slows from 5 minutes a tick as half the players reach skill 2, 
     clk.advance(LOBBY)
     await server.checkFlow()
     const begun = await alpha.client.next("state", (m) => flowOf(m).phase === "playing")
-    assert.equal(begun.tickMs, 300_000, "campaign starts at one tick every 5 minutes")
+    assert.equal(begun.tickMs, 60_000, "campaign starts at one tick every minute")
 
     const nations = (name: string) => server.world.nations.find((nation) => nation.name === name)!
     // Bots do not count, however skilled they are.
     for (const nation of server.world.nations.filter((item) => item.isBot)) nation.max_regions = 15
     await server.tickNow()
-    assert.equal(server.tickMsNow, 300_000)
+    assert.equal(server.tickMsNow, 60_000)
 
     nations("Alpha Realm").max_regions = 3
     await server.tickNow()
-    assert.equal(server.tickMsNow, 600_000, "one of two players at skill 2 is half, which is enough: 10 minutes")
-    const slowed = await alpha.client.next("state", (m) => m.tickMs === 600_000)
-    assert.ok((slowed.log as { text: string }[]).some((entry) => /one tick every 10 minutes/.test(entry.text)))
+    assert.equal(server.tickMsNow, 120_000, "one of two players at skill 2 is half, which is enough: 2 minutes")
+    const slowed = await alpha.client.next("state", (m) => m.tickMs === 120_000)
+    assert.ok((slowed.log as { text: string }[]).some((entry) => /one tick every 2 minutes/.test(entry.text)))
 
     nations("Alpha Realm").max_regions = 6
     nations("Beta Realm").max_regions = 6
     await server.tickNow()
-    assert.equal(server.tickMsNow, 3_600_000, "an hour once half have skill 3")
+    assert.equal(server.tickMsNow, 7_200_000, "2 hours once half have skill 3")
     nations("Alpha Realm").max_regions = 10
     await server.tickNow()
-    assert.equal(server.tickMsNow, 7_200_000, "2 hours once half have skill 4")
+    assert.equal(server.tickMsNow, 10_800_000, "3 hours once half have skill 4")
     nations("Beta Realm").max_regions = 15
     nations("Alpha Realm").max_regions = 15
     await server.tickNow()
-    assert.equal(server.tickMsNow, 10_800_000, "3 hours at skill 5")
-    await alpha.client.next("state", (m) => m.tickMs === 10_800_000)
+    assert.equal(server.tickMsNow, 14_400_000, "4 hours at skill 5")
+    await alpha.client.next("state", (m) => m.tickMs === 14_400_000)
 
     // A player who falls back does not speed the game up again.
     nations("Alpha Realm").max_regions = 0
     nations("Beta Realm").max_regions = 0
     for (const nation of server.world.nations) nation.skill = 1
     await server.tickNow()
-    assert.equal(server.tickMsNow, 10_800_000)
+    assert.equal(server.tickMsNow, 14_400_000)
     await alpha.client.close()
     await beta.client.close()
   } finally {
@@ -1289,12 +1289,12 @@ test("a campaign does not count players who have lost everything", async () => {
 
     nations("Alpha Realm").max_regions = 3
     await server.tickNow()
-    assert.equal(server.tickMsNow, 300_000, "one of three at skill 2 is under half")
+    assert.equal(server.tickMsNow, 60_000, "one of three at skill 2 is under half")
 
     // Beta loses its land. It has no boats and no orders, so it is out, and one of two is half.
     for (const region of server.world.regions) if (region.ownerId === nations("Beta Realm").id) region.ownerId = null
     await server.tickNow()
-    assert.equal(server.tickMsNow, 600_000, "Beta no longer counts")
+    assert.equal(server.tickMsNow, 120_000, "Beta no longer counts")
     await alpha.client.close()
     await beta.client.close()
     await gamma.client.close()
@@ -1375,7 +1375,7 @@ test("the lobby, the votes and then the chosen speed all survive a restart", asy
     await second.close()
 
     // Restarted into the game itself, with a different default speed configured: the voted speed stands.
-    const third = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now, tickMs: 60_000 })
+    const third = await t.start({ lobbyMs: LOBBY, rematchMs: REMATCH, now: clk.now, tickMs: 90_000 })
     const last = await Client.open(third.port)
     await last.next("config")
     last.send({ type: "hello", token })
@@ -1383,7 +1383,7 @@ test("the lobby, the votes and then the chosen speed all survive a restart", asy
     const playing = await last.next("state")
     assert.equal(flowOf(playing).phase, "playing")
     assert.equal(flowOf(playing).mode, "campaign")
-    assert.equal(playing.tickMs, 300_000)
+    assert.equal(playing.tickMs, 60_000)
     await last.close()
   } finally {
     await t.cleanup()
