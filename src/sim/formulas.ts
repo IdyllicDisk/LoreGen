@@ -519,8 +519,10 @@ export const POP_MAX_CAP = 100
 export const RECRUIT_TRAINING = 10
 /** Ticks a mine order takes, however many workers are assigned. */
 export const MINE_TICKS = 4
-/** What one unit costs in a trade: 10 wealth buys 1 worker, soldier, food, timber, ore or stone. */
+/** What one unit costs in a trade: 10 wealth buys 1 worker, food, timber, ore or stone. Soldiers and farmers cannot be bought. */
 export const TRADE_WEALTH_PER_UNIT = 10
+/** Why a trade for soldiers or farmers is refused. */
+export const TRADE_NO_TROOPS = "Wealth buys workers, food, timber, ore or stone, not soldiers or farmers. Enlist workers to raise soldiers, and settle workers as farmers."
 /** Ticks a trade takes to arrive, however much is bought. */
 export const TRADE_TICKS = 3
 

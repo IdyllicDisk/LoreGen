@@ -9,6 +9,7 @@ import {
   MINE_TICKS,
   POP_MAX_CAP,
   RECRUIT_TRAINING,
+  TRADE_NO_TROOPS,
   TRADE_TICKS,
   TRADE_WEALTH_PER_UNIT,
   TRAINING_CAP,
@@ -451,9 +452,11 @@ function acceptSettle(world: World, nation: Nation, draft: OrderDraft, used: num
 
 function acceptTrade(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const unit = draft.unit
-  const people = unit === "workers" || unit === "soldiers"
+  // Soldiers (and farmers) are never for sale: wealth would then decide battles. Workers are the only people it buys.
+  if ((unit as string) === "soldiers" || (unit as string) === "farmers") return { ok: false, message: TRADE_NO_TROOPS }
+  const people = unit === "workers"
   if (!people && !isResource(unit)) {
-    return { ok: false, message: "Trade requires something to buy: workers, soldiers, food, timber, ore or stone." }
+    return { ok: false, message: "Trade requires something to buy: workers, food, timber, ore or stone." }
   }
   const wealth = draft.wealth
   if (wealth == null || !Number.isFinite(wealth)) return { ok: false, message: "Trade requires an amount of wealth to spend." }
@@ -803,6 +806,7 @@ function resolveTrade(world: World, order: GameOrder): Outcome {
     delivered = Math.max(0, Math.min(bought, room))
     if (unit === "workers") region.workers += delivered
     else {
+      // Soldiers can no longer be bought; this is only for a purchase made before that changed, which still arrives.
       region.training = trainingAfterEnlist(region.soldiers, region.training, delivered)
       region.soldiers += delivered
     }

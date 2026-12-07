@@ -232,7 +232,7 @@ const HELP: { title: string; lines: string[] }[] = [
       "settle <n> workers at <region>",
       "mine <timber|ore|stone> at <region> with <n> workers",
       "expand <region> with <n> timber and <n> workers",
-      "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]",
+      "trade <n> wealth for <workers|food|timber|ore|stone> [at <region>]",
       "fish boat <n> with <n> workers",
     ],
   },

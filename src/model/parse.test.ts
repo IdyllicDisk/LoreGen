@@ -155,10 +155,11 @@ test("trade commands name the wealth, the goods and, optionally, the region", ()
     ok: true,
     draft: { type: "trade", targetRegionId: -1, wealth: 50, unit: "food" },
   })
-  assert.deepEqual(parseCommand(`trade 70 wealth for soldier in region ${home.id}`, world, nationId), {
-    ok: true,
-    draft: { type: "trade", targetRegionId: home.id, wealth: 70, unit: "soldiers" },
-  })
+  for (const unit of ["soldier", "soldiers", "farmer", "farmers"]) {
+    const refused = parseCommand(`trade 70 wealth for ${unit} in region ${home.id}`, world, nationId)
+    assert.equal(refused.ok, false, unit)
+    if (!refused.ok) assert.match(refused.message, /not soldiers or farmers/)
+  }
   assert.deepEqual(parseCommand(`trade 20 wealth for workers to ${home.name}`, world, nationId), {
     ok: true,
     draft: { type: "trade", targetRegionId: home.id, wealth: 20, unit: "workers" },

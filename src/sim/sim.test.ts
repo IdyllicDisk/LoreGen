@@ -45,6 +45,7 @@ import {
   slotLimit,
   slotsUsed,
   TRADE_TICKS,
+  TRADE_NO_TROOPS,
   TRADE_WEALTH_PER_UNIT,
   trainingAfterEnlist,
   workDurationTicks,
@@ -1726,7 +1727,7 @@ test("trade goes to the region named, or to the nation's first region, and never
   assert.match(trade(landless, homeless.id, 100, "ore").message, /no region to receive/)
 })
 
-test("bought workers and soldiers need room, keep it reserved while they travel, and arrive as raw recruits", () => {
+test("bought workers need room, keep it reserved while they travel, and arrive", () => {
   const world = quietWorld()
   const { nation, region } = claim(world)
   nation.wealth = 10_000
@@ -1740,12 +1741,12 @@ test("bought workers and soldiers need room, keep it reserved while they travel,
   assert.equal(nation.wealth, 10_000)
 
   region.popMax = region.workers + region.soldiers + 12
-  const tooMany = trade(world, nation.id, 130, "soldiers", region.id)
+  const tooMany = trade(world, nation.id, 130, "workers", region.id)
   assert.equal(tooMany.ok, false)
   assert.match(tooMany.message, /room for only 12 more people.*at most 120 wealth/)
 
   const before = { workers: region.workers, soldiers: region.soldiers, training: region.training }
-  const first = trade(world, nation.id, 70, "soldiers", region.id)
+  const first = trade(world, nation.id, 70, "workers", region.id)
   assert.ok(first.ok, first.ok ? "" : first.message)
   const second = trade(world, nation.id, 60, "workers", region.id)
   assert.equal(second.ok, false, "7 of the 12 places are already spoken for")
@@ -1754,11 +1755,35 @@ test("bought workers and soldiers need room, keep it reserved while they travel,
   assert.equal(nation.wealth, 10_000 - 70 - 50)
 
   untilDone(world, first.order)
-  assert.equal(region.soldiers, before.soldiers + 7)
-  assert.equal(region.workers, before.workers + 5)
-  assert.equal(region.training, trainingAfterEnlist(before.soldiers, before.training, 7), "purchased soldiers join at basic training")
-  assert.ok(region.training < before.training)
+  assert.equal(region.workers, before.workers + 12)
+  assert.equal(region.soldiers, before.soldiers, "no soldiers came with them")
+  assert.equal(region.training, before.training)
   assert.equal(region.workers + region.soldiers, region.popMax, "exactly full, never over")
+})
+
+test("wealth cannot buy soldiers or farmers, and a refused purchase costs nothing", () => {
+  assert.match(TRADE_NO_TROOPS, /not soldiers or farmers/)
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  nation.wealth = 1000
+  region.popMax = 500
+  const slots = slotsUsed(world, nation.id)
+  for (const unit of ["soldiers", "farmers"]) {
+    const result = acceptOrder(world, nation.id, { type: "trade", targetRegionId: region.id, wealth: 100, unit: unit as "soldiers" })
+    assert.equal(result.ok, false, unit)
+    assert.equal(result.message, TRADE_NO_TROOPS)
+  }
+  assert.equal(nation.wealth, 1000)
+  assert.equal(slotsUsed(world, nation.id), slots)
+  assert.ok(trade(world, nation.id, 100, "workers", region.id).ok, "workers can still be bought")
+
+  // A soldier purchase made before the rule changed still arrives, rather than vanishing with its money.
+  const old = trade(world, nation.id, 50, "workers", region.id)
+  assert.ok(old.ok)
+  old.order.unit = "soldiers"
+  const soldiers = region.soldiers
+  untilDone(world, old.order)
+  assert.equal(region.soldiers, soldiers + 5)
 })
 
 test("a trade whose region is lost before delivery is paid back in full, and is told so privately", () => {

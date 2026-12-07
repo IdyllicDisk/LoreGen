@@ -75,9 +75,9 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   trade: {
     title: "Trade",
-    text: "Spend wealth to buy workers, soldiers, food, timber, ore or stone: 10 wealth for each unit, delivered 3 ticks later.",
+    text: "Spend wealth to buy workers, food, timber, ore or stone: 10 wealth for each unit, delivered 3 ticks later. Soldiers and farmers cannot be bought: Enlist and Settle turn workers into them.",
     pros: "Fills any gap at once, with no workers or good terrain needed.",
-    cons: "Dear: Develop earns only 1 to 3 wealth per unit. Bought people still need room in the region.",
+    cons: "Dear: Develop earns only 1 to 3 wealth per unit. Bought workers still need room in the region.",
   },
   assemble: {
     title: "Assemble boat",

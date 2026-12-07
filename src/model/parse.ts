@@ -1,3 +1,4 @@
+import { TRADE_NO_TROOPS } from "../sim/formulas.js"
 import type { OrderDraft, Resource, World } from "../sim/types.js"
 
 export type ParseResult = { ok: true; draft: OrderDraft } | { ok: false; message: string }
@@ -14,7 +15,7 @@ export const COMMAND_HELP: readonly string[] = [
   "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
   "attack <region> [from <region>] with <n> soldiers",
-  "trade <n> wealth for <workers|soldiers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
+  "trade <n> wealth for <workers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "declare war on <nation>",
   "declare peace with <nation>",
   "declare alliance with <nation> for <n> ticks",
@@ -100,10 +101,11 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
   if (/^(?:ally|alliance)\b/i.test(input)) return fail("Alliances are declared now: declare alliance with <nation> for 100 ticks.")
 
   // "trade 100 wealth for ore at <region>"; the region is optional. The amount is checked by the simulation.
-  m = /^trade (-?\d{1,9}(?:\.\d+)?)(?: wealth)? for (workers?|soldiers?|food|timber|ore|stone)(?: (?:at|in|to) (.+))?$/i.exec(input)
+  m = /^trade (-?\d{1,9}(?:\.\d+)?)(?: wealth)? for (workers?|soldiers?|farmers?|food|timber|ore|stone)(?: (?:at|in|to) (.+))?$/i.exec(input)
   if (m) {
     const word = m[2]!.toLowerCase()
-    const unit = word.startsWith("worker") ? "workers" : word.startsWith("soldier") ? "soldiers" : (word as Resource)
+    if (word.startsWith("soldier") || word.startsWith("farmer")) return fail(TRADE_NO_TROOPS)
+    const unit = word.startsWith("worker") ? "workers" : (word as Resource)
     const draft: OrderDraft = { type: "trade", targetRegionId: -1, wealth: Number(m[1]), unit }
     if (m[3]) {
       const region = regionRef(world, m[3])

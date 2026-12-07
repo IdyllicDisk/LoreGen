@@ -29,9 +29,9 @@ export const GAME_MODES: readonly GameMode[] = [
 export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] = [
   { skill: 1, tickSeconds: 300 },
   { skill: 2, tickSeconds: 600 },
-  { skill: 3, tickSeconds: 3600 },
-  { skill: 4, tickSeconds: 7200 },
-  { skill: 5, tickSeconds: 10_800 },
+  { skill: 3, tickSeconds: 7200 },
+  { skill: 4, tickSeconds: 10_800 },
+  { skill: 5, tickSeconds: 14_400 },
 ]
 
 /** Seconds per tick for a campaign whose players have these skills (one entry per player), before the never-speed-back-up rule. */
