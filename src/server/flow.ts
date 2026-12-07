@@ -27,8 +27,8 @@ export const GAME_MODES: readonly GameMode[] = [
  * players have reached its skill. The pace only ever lengthens.
  */
 export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] = [
-  { skill: 1, tickSeconds: 300 },
-  { skill: 2, tickSeconds: 600 },
+  { skill: 1, tickSeconds: 60 },
+  { skill: 2, tickSeconds: 120 },
   { skill: 3, tickSeconds: 7200 },
   { skill: 4, tickSeconds: 10_800 },
   { skill: 5, tickSeconds: 14_400 },
