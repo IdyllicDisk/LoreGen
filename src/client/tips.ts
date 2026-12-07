@@ -115,6 +115,12 @@ export const ORDER_TIPS: Record<string, Tip> = {
     pros: "Ends the fighting: neither side can attack the other's land, and attacks already marching are called off.",
     cons: "They may refuse, and a refused or ignored offer cannot be repeated for 40 ticks. Only possible during a war.",
   },
+  "declare-surrender": {
+    title: "Declare surrender",
+    text: "Offer to surrender to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline. Only a player can take a surrender, never a bot, and a bot never offers one. If they accept, you become their vassal: half your wealth goes to them at once, your war with them ends, and from then on you are at war and allied as they are.",
+    pros: "Ends the war with them and keeps all your land. They must also defend you, since your enemies are now theirs.",
+    cons: "A vassal cannot enlist, attack or declare anything. Half of its taxes and develop income goes to the victor, who may give orders in its regions. Only possible during a war.",
+  },
   "declare-alliance": {
     title: "Declare alliance",
     text: "Propose an alliance to another nation for 1 to 1000 ticks. It takes 4 ticks to deliver; then they have 12 ticks to answer (a bot always accepts). Allowed during a war: allying ends it.",

@@ -6,7 +6,8 @@ import { economyOf } from "./economy.js"
 import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
-import type { Boat, GameOrder, LogEntry, Region, World } from "./types.js"
+import { commandedIds, overlordOf, sovereignId, vassalsOf } from "./vassal.js"
+import type { Boat, GameOrder, LogEntry, Region, RequestKind, World } from "./types.js"
 
 export interface RegionPublic {
   id: number
@@ -25,6 +26,8 @@ export interface RegionPublic {
   short?: string
   /** World map only: neighbours reached over water, drawn as sea lanes. */
   sea?: number[]
+  /** Set when the owner is a vassal: the victor it surrendered to, whose colour the map stripes the region with. */
+  overlord?: { id: string; name: string; color: string }
 }
 
 /** What anyone can see of a boat: whose it is and where it lies. Never what is aboard. */
@@ -81,21 +84,25 @@ export interface StatusView {
   color: string
   wealth: number
   /** The tax rate (percent) and what the next tick's taxes and upkeep come to. */
-  economy: { tax: number; income: number; upkeep: number; moraleLoss: number }
+  economy: { tax: number; income: number; tribute: number; upkeep: number; moraleLoss: number }
   skill: number
   maxActions: number
   slotsUsed: number
   regions: number
   population: number
   orders: OrderView[]
-  /** The nations this nation is allied with, and the tick at which each alliance ends. */
+  /** The nations this nation is allied with, and the tick at which each alliance ends. A vassal shows its victor's. */
   alliances: { name: string; endsTick: number }[]
-  /** The nations this nation is at war with: who declared it, and since when. */
+  /** The nations this nation is at war with: who declared it, and since when. A vassal shows its victor's wars. */
   wars: { name: string; declaredByUs: boolean; sinceTick: number }[]
-  /** Proposals (alliances and peace offers) waiting for this nation's answer. */
+  /** Proposals (alliances, peace offers and surrenders) waiting for this nation's answer. */
   allianceRequests: AllianceRequestView[]
   /** Proposals this nation has made that are still waiting for an answer. */
-  proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" }[]
+  proposals: { toName: string; expiresTick: number; kind: RequestKind }[]
+  /** The victor this nation surrendered to, or null when it is its own master. */
+  overlord: string | null
+  /** The nations that have surrendered to this one. */
+  vassals: string[]
 }
 
 export interface AllianceRequestView {
@@ -104,8 +111,8 @@ export interface AllianceRequestView {
   fromRegions: number
   fromWealth: number
   expiresTick: number
-  /** An alliance, or peace: the end of a war between the two. */
-  kind: "alliance" | "peace"
+  /** An alliance, peace (the end of a war between the two), or the sender's surrender (it would become the vassal of the one asked). */
+  kind: RequestKind
   /** How many ticks the alliance would last (zero for peace). */
   lengthTicks: number
 }
@@ -115,6 +122,8 @@ export interface InfoReport {
   status: StatusView
   ownRegions: RegionSheet[]
   borderRegions: RegionSheet[]
+  /** Regions of this nation's vassals, which it may give orders in. Empty when it has none. */
+  vassalRegions: RegionSheet[]
   conflicts: { kind: string; regionId: number; regionName: string; intensity: number; boatId?: number }[]
   ownBoats: BoatSheet[]
   /** Other nations' boats lying off a region next to one where a boat of yours lies. Only the figures, no orders. */
@@ -184,6 +193,7 @@ export function publicMap(world: World): {
     })),
     regions: world.regions.map((region) => {
       const owner = region.ownerId ? nationById(world, region.ownerId) : undefined
+      const lord = owner ? overlordOf(world, owner) : undefined
       return {
         id: region.id,
         name: region.name,
@@ -195,6 +205,7 @@ export function publicMap(world: World): {
         color: owner?.color ?? null,
         neighbors: region.neighbors,
         marks: regionMarks({ ...region, workers: region.workers + (onJobs.get(region.id) ?? 0) }),
+        ...(lord ? { overlord: { id: lord.id, name: lord.name, color: lord.color } } : {}),
         ...(region.code ? { code: region.code, short: region.short ?? region.name } : {}),
         ...(region.code || region.seaNeighbors ? { sea: region.seaNeighbors ?? [] } : {}),
       }
@@ -206,6 +217,9 @@ export function statusFor(world: World, nationId: string): StatusView | null {
   const nation = nationById(world, nationId)
   if (!nation) return null
   const size = nationSize(world, nationId)
+  // A vassal stands where its victor stands: its wars and alliances are the victor's.
+  const stands = nationById(world, sovereignId(world, nationId)) ?? nation
+  const lord = overlordOf(world, nation)
   return {
     nationId: nation.id,
     name: nation.name,
@@ -229,12 +243,14 @@ export function statusFor(world: World, nationId: string): StatusView | null {
             ? boatOrderLine(world, order)
             : orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount, order.stance),
       })),
-    alliances: nation.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
+    overlord: lord?.name ?? null,
+    vassals: vassalsOf(world, nationId).map((item) => item.name),
+    alliances: stands.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
     wars: world.wars
-      .filter((war) => war.a === nationId || war.b === nationId)
+      .filter((war) => war.a === stands.id || war.b === stands.id)
       .map((war) => {
-        const otherId = war.a === nationId ? war.b : war.a
-        return { name: nationById(world, otherId)?.name ?? otherId, declaredByUs: war.declaredBy === nationId, sinceTick: war.startedTick }
+        const otherId = war.a === stands.id ? war.b : war.a
+        return { name: nationById(world, otherId)?.name ?? otherId, declaredByUs: war.declaredBy === stands.id, sinceTick: war.startedTick }
       }),
     allianceRequests: world.allianceRequests
       .filter((request) => request.status === "pending" && request.toNationId === nationId)
@@ -263,15 +279,19 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
   const status = statusFor(world, nationId)
   if (!status) return null
   const owned = world.regions.filter((region) => region.ownerId === nationId)
+  // The nation sees its vassals' land as it sees its own: what is beside it is the border.
+  const commanded = commandedIds(world, nationId)
+  const held = world.regions.filter((region) => region.ownerId !== null && commanded.has(region.ownerId))
+  const vassalLand = held.filter((region) => region.ownerId !== nationId)
   const borderIds = new Set<number>()
-  for (const region of owned) {
+  for (const region of held) {
     for (const id of region.neighbors) {
       const neighbor = world.regions.find((item) => item.id === id)
-      if (neighbor && neighbor.ownerId !== nationId) borderIds.add(id)
+      if (neighbor && (neighbor.ownerId === null || !commanded.has(neighbor.ownerId))) borderIds.add(id)
     }
   }
   const visibleConflicts = world.conflicts.filter(
-    (conflict) => conflict.boatId === undefined && (owned.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)),
+    (conflict) => conflict.boatId === undefined && (held.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)),
   )
   const ownBoats = world.boats.filter((boat) => boat.nationId === nationId)
   const waters = new Set<number>()
@@ -292,6 +312,7 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
     tick: world.tick,
     status,
     ownRegions: owned.map((region) => sheet(world, region)),
+    vassalRegions: vassalLand.map((region) => sheet(world, region)),
     borderRegions: [...borderIds].sort((a, b) => a - b).map((id) => sheet(world, world.regions.find((region) => region.id === id)!)),
     conflicts: [
       ...visibleConflicts.map((conflict) => ({
@@ -352,14 +373,17 @@ export function formatInfo(info: InfoReport): string {
       ? `Alliances: ${s.alliances.map((item) => `${item.name} until tick ${item.endsTick}`).join("; ")}.`
       : "Alliances: none.",
     s.wars.length ? `At war with: ${s.wars.map((item) => `${item.name} since tick ${item.sinceTick}`).join("; ")}.` : "At war with: nobody.",
+    ...(s.overlord ? [`Vassal of ${s.overlord}: half of your earnings go to them, and you cannot enlist, attack or declare anything.`] : []),
+    ...(s.vassals.length ? [`Vassals: ${s.vassals.join(", ")}. You may give orders in their regions.`] : []),
     ...(s.allianceRequests.length
-      ? [`Proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.kind === "peace" ? "peace with" : "alliance with"} ${item.fromName} (id ${item.id}${item.kind === "peace" ? "" : `, ${item.lengthTicks} ticks`}, answer by tick ${item.expiresTick})`).join("; ")}.`]
+      ? [`Proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.kind === "peace" ? "peace with" : item.kind === "surrender" ? "the surrender of" : "alliance with"} ${item.fromName} (id ${item.id}${item.kind === "alliance" ? `, ${item.lengthTicks} ticks` : ""}, answer by tick ${item.expiresTick})`).join("; ")}.`]
       : []),
     s.orders.length
       ? `In progress: ${s.orders.map((order) => `${order.text} until tick ${order.resolvesAtTick}`).join(" | ")}.`
       : "In progress: none.",
     "Your regions:",
     ...info.ownRegions.map(formatSheet),
+    ...(info.vassalRegions.length ? ["Regions of your vassals:", ...info.vassalRegions.map(formatSheet)] : []),
     "Border regions:",
     ...(info.borderRegions.length ? info.borderRegions.map(formatSheet) : ["none"]),
     "Your boats:",
@@ -439,6 +463,7 @@ function orderLine(
     const other = allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"
     if (stance === "war") return `declare war on ${other}`
     if (stance === "peace") return `declare peace with ${other}`
+    if (stance === "surrender") return `declare surrender to ${other}`
     return `declare alliance with ${other} for ${amount ?? 0} ticks`
   }
   const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`

@@ -56,7 +56,7 @@ test("declare commands resolve nations by name and refuse declaring on yourself"
   assert.equal(parseCommand("declare war on Test Realm", world, nationId).ok, false)
   assert.equal(parseCommand("declare war on River League for 10 ticks", world, nationId).ok, false, "only an alliance has a length")
   const vague = parseCommand("declare friendship with River League", world, nationId)
-  assert.match(vague.ok ? "" : vague.message, /Declare war, peace or alliance/)
+  assert.match(vague.ok ? "" : vague.message, /Declare war, peace, alliance or surrender/)
   const old = parseCommand("ally River League for 50 ticks", world, nationId)
   assert.match(old.ok ? "" : old.message, /declare alliance with/, "the old ally command points to the new one")
 })

@@ -54,8 +54,9 @@ import {
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { acceptQuell, finishQuellLost, resolveQuell } from "./quell.js"
 import { isResource } from "./types.js"
+import { controls, isVassal, overlordOf, sovereignId, vassalIdSet, vassalRefusal, vassalsOf } from "./vassal.js"
 import type { BattleCalc } from "./formulas.js"
-import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, World } from "./types.js"
+import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, RequestKind, World } from "./types.js"
 
 export type AcceptResult =
   | { ok: true; order: GameOrder; message: string }
@@ -163,6 +164,12 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (world.gameOver) return { ok: false, message: "The game has ended." }
   const nation = nationById(world, nationId)
   if (!nation) return { ok: false, message: "Unknown nation." }
+  // A vassal serves its victor: it cannot raise troops, attack, or speak for itself to other nations.
+  const barred = draft.type === "enlist" ? "enlist soldiers" : draft.type === "attack" ? "attack regions" : draft.type === "declare" ? "declare war, peace, alliance or surrender" : null
+  if (barred) {
+    const refusal = vassalRefusal(world, nation, barred)
+    if (refusal) return { ok: false, message: refusal }
+  }
   refreshSkill(world, nation)
   const limit = slotLimit(nation.skill)
   const used = slotsUsed(world, nationId)
@@ -196,7 +203,7 @@ function acceptDevelop(world: World, nation: Nation, draft: OrderDraft, used: nu
   if (workers == null || workers < 1) return { ok: false, message: "Develop requires at least 1 worker." }
   const region = findRegion(world, draft.targetRegionId)
   if (!region) return { ok: false, message: "Unknown region." }
-  if (region.ownerId !== nation.id) return { ok: false, message: `${region.name} is not yours.` }
+  if (!controls(world, nation.id, region)) return { ok: false, message: `${region.name} is not yours.` }
   if (region.workers < workers) {
     return { ok: false, message: `${region.name} has ${region.workers} idle workers, not ${workers}.` }
   }
@@ -239,15 +246,15 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
   const to = findRegion(world, draft.targetRegionId)
   if (!from || !to) return { ok: false, message: "Unknown region." }
   const allies = alliesOf(world, nation)
-  const toAllied = to.ownerId !== null && to.ownerId !== nation.id && allies.has(to.ownerId)
-  if (from.ownerId !== nation.id || (to.ownerId !== nation.id && !toAllied)) {
+  const toAllied = to.ownerId !== null && !controls(world, nation.id, to) && allies.has(to.ownerId)
+  if (!controls(world, nation.id, from) || (!controls(world, nation.id, to) && !toAllied)) {
     return { ok: false, message: "Move only travels between regions you own, or from yours to an ally's. Use attack to enter foreign land." }
   }
   const available = carrying ? from.resources[unit] : unit === "workers" ? from.workers : from.soldiers
   if (available < count) {
     return { ok: false, message: carrying ? `${from.name} has ${available} ${unit}, not ${count}.` : `${from.name} has ${available} idle ${unit}, not ${count}.` }
   }
-  const cost = movementCost(world.regions, from.id, to.id, nation.id, false, allies)
+  const cost = movementCost(world.regions, from.id, to.id, nation.id, false, allies, vassalIdSet(world, nation.id))
   if (cost == null) return { ok: false, message: `No route from ${from.name} to ${to.name} through your land and your allies' land.` }
   const room = to.popMax - (populationOf(to) + (reservedHeadcount(world).get(to.id) ?? 0))
   if (!carrying && count > room) {
@@ -287,7 +294,7 @@ function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: num
   if (soldiers == null || soldiers < 1) return { ok: false, message: "Attack requires at least 1 soldier." }
   const target = findRegion(world, draft.targetRegionId)
   if (!target) return { ok: false, message: "Unknown region." }
-  if (target.ownerId === nation.id) return { ok: false, message: `${target.name} is already yours.` }
+  if (controls(world, nation.id, target)) return { ok: false, message: `${target.name} is already yours.` }
   // Unclaimed land may be taken at any time; another nation's land only in a war declared on it.
   const notAtWar = warRequiredReason(world, nation.id, target)
   if (notAtWar) return { ok: false, message: notAtWar }
@@ -296,9 +303,9 @@ function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: num
     return { ok: false, message: `No owned region has ${soldiers} soldiers and a route into ${target.name}.` }
   }
   const from = findRegion(world, fromId)
-  if (!from || from.ownerId !== nation.id) return { ok: false, message: "The attack must start from a region you own." }
+  if (!from || !controls(world, nation.id, from)) return { ok: false, message: "The attack must start from a region you own." }
   if (from.soldiers < soldiers) return { ok: false, message: `${from.name} has ${from.soldiers} idle soldiers, not ${soldiers}.` }
-  const cost = movementCost(world.regions, from.id, target.id, nation.id, true)
+  const cost = movementCost(world.regions, from.id, target.id, nation.id, true, undefined, vassalIdSet(world, nation.id))
   if (cost == null) return { ok: false, message: `No route from ${from.name} to ${target.name} through your land.` }
   const duration = travelDuration(cost, from.training, harshest(from.condition, target.condition), "soldiers")
   from.soldiers -= soldiers
@@ -328,12 +335,15 @@ function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: num
  */
 function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const stance = draft.stance
-  if (stance !== "war" && stance !== "peace" && stance !== "alliance") return { ok: false, message: "Declare war, peace or alliance." }
-  if (!draft.allyNationId) return { ok: false, message: `Say which nation to declare ${stance} ${stance === "war" ? "on" : "with"}.` }
+  if (stance !== "war" && stance !== "peace" && stance !== "alliance" && stance !== "surrender") return { ok: false, message: "Declare war, peace, alliance or surrender." }
+  const towards = stance === "war" ? "on" : stance === "surrender" ? "to" : "with"
+  if (!draft.allyNationId) return { ok: false, message: `Say which nation to declare ${stance} ${towards}.` }
   const other = nationById(world, draft.allyNationId)
   if (!other) return { ok: false, message: "Unknown nation." }
-  if (other.id === nation.id) return { ok: false, message: `You cannot declare ${stance} ${stance === "war" ? "on" : "with"} yourself.` }
+  if (other.id === nation.id) return { ok: false, message: `You cannot declare ${stance} ${towards} yourself.` }
   if (!world.regions.some((region) => region.ownerId === other.id)) return { ok: false, message: `${other.name} has been wiped out.` }
+  const dealing = dealingBlockReason(world, nation, other)
+  if (dealing) return { ok: false, message: dealing }
   const already = world.orders.some((order) => order.status === "active" && order.type === "declare" && order.nationId === nation.id && order.allyNationId === other.id && order.stance === stance)
   if (already) return { ok: false, message: `You are already declaring ${stance} ${stance === "war" ? "on" : "with"} ${other.name}.` }
 
@@ -342,6 +352,9 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
     if (atWar(world, nation.id, other.id)) return { ok: false, message: `You are already at war with ${other.name}.` }
   } else if (stance === "peace") {
     const blocked = peaceBlockReason(world, nation.id, other.id)
+    if (blocked) return { ok: false, message: blocked }
+  } else if (stance === "surrender") {
+    const blocked = surrenderBlockReason(world, nation.id, other.id)
     if (blocked) return { ok: false, message: blocked }
   } else {
     const blocked = allianceBlockReason(world, nation.id, other.id)
@@ -375,7 +388,9 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
       ? `Declaring war on ${other.name}${areAllied(nation, other) ? `. You are allied, so when it is declared the alliance ends and every region of yours loses ${WAR_MORALE_PENALTY} morale` : ""}`
       : stance === "peace"
         ? `Offering peace to ${other.name}`
-        : `Alliance talks with ${other.name} for an alliance of ${length} ticks`
+        : stance === "surrender"
+          ? `Offering to surrender to ${other.name}. If they accept, you become their vassal and half your wealth goes to them`
+          : `Alliance talks with ${other.name} for an alliance of ${length} ticks`
   const message = `Order accepted. ${what}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
   pushLog(world, { tick: world.tick, audience: nation.id, text: message })
   return { ok: true, order, message }
@@ -384,7 +399,7 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
 function ownRegion(world: World, nation: Nation, regionId: number): { ok: true; region: Region } | { ok: false; message: string } {
   const region = findRegion(world, regionId)
   if (!region) return { ok: false, message: "Unknown region." }
-  if (region.ownerId !== nation.id) return { ok: false, message: `${region.name} is not yours.` }
+  if (!controls(world, nation.id, region)) return { ok: false, message: `${region.name} is not yours.` }
   return { ok: true, region }
 }
 
@@ -615,8 +630,8 @@ function capitalize(text: string): string {
 export function chooseFromRegion(world: World, nationId: string, targetId: number, soldiersNeeded: number): number | null {
   let best: { id: number; soldiers: number; cost: number } | null = null
   for (const region of world.regions) {
-    if (region.ownerId !== nationId || region.soldiers < soldiersNeeded) continue
-    const cost = movementCost(world.regions, region.id, targetId, nationId, true)
+    if (!controls(world, nationId, region) || region.soldiers < soldiersNeeded) continue
+    const cost = movementCost(world.regions, region.id, targetId, nationId, true, undefined, vassalIdSet(world, nationId))
     if (cost == null) continue
     if (!best || cost < best.cost || (cost === best.cost && region.soldiers > best.soldiers) || (cost === best.cost && region.soldiers === best.soldiers && region.id < best.id)) {
       best = { id: region.id, soldiers: region.soldiers, cost }
@@ -641,9 +656,19 @@ export function interruptBrokenOrders(world: World): Outcome[] {
   const outcomes: Outcome[] = []
   for (const order of world.orders) {
     if (order.status !== "active") continue
+    // A nation that has become a vassal since it gave the order may no longer raise troops, attack or declare.
+    const giver = nationById(world, order.nationId)
+    if (giver && isVassal(giver) && (order.type === "enlist" || order.type === "attack" || order.type === "declare")) {
+      if (order.type === "enlist") outcomes.push(finishWorkInterrupt(world, order, 1))
+      else if (order.type === "attack") {
+        const target = findRegion(world, order.targetRegionId)
+        outcomes.push(target ? finishAttackRedundant(world, order, target, "vassal") : finishAttackInterrupt(world, order))
+      } else outcomes.push(failedDeclare(world, order, giver, order.allyNationId ? nationById(world, order.allyNationId) : undefined))
+      continue
+    }
     if (isWorkOrder(order.type)) {
       const region = findRegion(world, order.targetRegionId)
-      if (!region || region.ownerId !== order.nationId) {
+      if (!region || !controls(world, order.nationId, region)) {
         outcomes.push(finishWorkInterrupt(world, order, 0))
         continue
       }
@@ -653,10 +678,10 @@ export function interruptBrokenOrders(world: World): Outcome[] {
     } else if (order.type === "quell" && order.boatId == null) {
       // The soldiers fight where they stand: if the region falls, or they are all killed, nobody comes home.
       const region = findRegion(world, order.targetRegionId)
-      if (!region || region.ownerId !== order.nationId || order.lockedSoldiers <= 0) outcomes.push(finishQuellLost(world, order))
+      if (!region || !controls(world, order.nationId, region) || order.lockedSoldiers <= 0) outcomes.push(finishQuellLost(world, order))
     } else if (order.type === "trade") {
       const dest = findRegion(world, order.targetRegionId)
-      if (!dest || dest.ownerId !== order.nationId) outcomes.push(finishTradeInterrupt(world, order))
+      if (!dest || !controls(world, order.nationId, dest)) outcomes.push(finishTradeInterrupt(world, order))
     } else if (order.type === "move") {
       const dest = findRegion(world, order.targetRegionId)
       if (!deliverable(world, order, dest)) outcomes.push(finishMoveInterrupt(world, order))
@@ -702,8 +727,8 @@ export function resolveDueOrders(world: World): Outcome[] {
 function resolveDevelop(world: World, order: GameOrder): Outcome {
   const region = regionById(world, order.targetRegionId)
   const nation = nationById(world, order.nationId)
-  if (!nation || region.ownerId !== nation.id || order.lockedWorkers <= 0) {
-    return finishWorkInterrupt(world, order, region.ownerId === order.nationId ? 0.5 : 0)
+  if (!nation || !controls(world, nation.id, region) || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, controls(world, order.nationId, region) ? 0.5 : 0)
   }
   const workers = order.lockedWorkers
   const unrest = Math.max(conflictIntensity(world, region.id, "riot"), conflictIntensity(world, region.id, "bandits"))
@@ -722,7 +747,7 @@ function resolveDevelop(world: World, order: GameOrder): Outcome {
     region.resources[focus] = Math.max(0, richness - Math.ceil(yieldAmount / 2))
     wealth = yieldAmount * EXTRACT_PRICE[focus]
   }
-  nation.wealth += wealth
+  const paid = creditRegionRevenue(world, region, nation, wealth)
   region.workers += workers
   order.lockedWorkers = 0
   order.status = "resolved"
@@ -736,21 +761,36 @@ function resolveDevelop(world: World, order: GameOrder): Outcome {
       regionId: region.id,
       workers,
       yield: yieldAmount,
-      wealth,
+      wealth: paid.toCommander,
+      ...(paid.tribute > 0 && paid.lord?.id !== nation.id ? { tribute: paid.tribute } : {}),
       temperature: Math.round(region.temperature),
       farmabilityPct: Math.round(region.farmability * 100),
       unrest: unrestOn(unrest),
     },
-    names: { target: region.name, focus },
+    names: { target: region.name, focus, ...(paid.tribute > 0 && paid.lord && paid.lord.id !== nation.id ? { ally: paid.lord.name } : {}) },
   })
   record(world, outcome, order.nationId)
   return outcome
 }
 
+/**
+ * Wealth that land earns is paid to its owner; if the owner is a vassal, half of it (rounded down) goes to its victor.
+ * Returns what reached the nation that gave the order, and what went to the victor.
+ */
+export function creditRegionRevenue(world: World, region: Region, commander: Nation, wealth: number): { toCommander: number; tribute: number; lord: Nation | undefined } {
+  const owner = (region.ownerId ? nationById(world, region.ownerId) : undefined) ?? commander
+  const lord = overlordOf(world, owner)
+  const tribute = lord ? Math.floor(wealth / 2) : 0
+  owner.wealth += wealth - tribute
+  if (lord) lord.wealth += tribute
+  const toCommander = commander.id === owner.id ? wealth - tribute : lord && commander.id === lord.id ? tribute : 0
+  return { toCommander, tribute, lord }
+}
+
 function resolveEnlist(world: World, order: GameOrder): Outcome {
   const region = findRegion(world, order.targetRegionId)
-  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
-    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  if (!region || !controls(world, order.nationId, region) || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region && controls(world, order.nationId, region) ? 0.5 : 0)
   }
   const recruits = order.lockedWorkers
   region.training = trainingAfterEnlist(region.soldiers, region.training, recruits)
@@ -772,8 +812,8 @@ function resolveEnlist(world: World, order: GameOrder): Outcome {
 
 function resolveSettle(world: World, order: GameOrder): Outcome {
   const region = findRegion(world, order.targetRegionId)
-  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
-    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  if (!region || !controls(world, order.nationId, region) || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region && controls(world, order.nationId, region) ? 0.5 : 0)
   }
   const settled = order.lockedWorkers
   region.farmers += settled
@@ -794,7 +834,7 @@ function resolveSettle(world: World, order: GameOrder): Outcome {
 
 function resolveTrade(world: World, order: GameOrder): Outcome {
   const region = findRegion(world, order.targetRegionId)
-  if (!region || region.ownerId !== order.nationId) return finishTradeInterrupt(world, order)
+  if (!region || !controls(world, order.nationId, region)) return finishTradeInterrupt(world, order)
   const nation = nationById(world, order.nationId)
   const unit = order.unit
   const bought = order.amount ?? 0
@@ -852,8 +892,8 @@ function finishTradeInterrupt(world: World, order: GameOrder): Outcome {
 
 function resolveMine(world: World, order: GameOrder): Outcome {
   const region = findRegion(world, order.targetRegionId)
-  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
-    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  if (!region || !controls(world, order.nationId, region) || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region && controls(world, order.nationId, region) ? 0.5 : 0)
   }
   const material: Material = order.focus === "timber" || order.focus === "stone" ? order.focus : "ore"
   const workers = order.lockedWorkers
@@ -878,8 +918,8 @@ function resolveMine(world: World, order: GameOrder): Outcome {
 
 function resolveImprove(world: World, order: GameOrder, kind: ImproveKind): Outcome {
   const region = findRegion(world, order.targetRegionId)
-  if (!region || region.ownerId !== order.nationId || order.lockedWorkers <= 0) {
-    return finishWorkInterrupt(world, order, region?.ownerId === order.nationId ? 0.5 : 0)
+  if (!region || !controls(world, order.nationId, region) || order.lockedWorkers <= 0) {
+    return finishWorkInterrupt(world, order, region && controls(world, order.nationId, region) ? 0.5 : 0)
   }
   const spec = IMPROVE[kind]
   const amount = order.amount ?? 0
@@ -908,7 +948,7 @@ function finishWorkInterrupt(world: World, order: GameOrder, returnFraction: num
   const region = findRegion(world, order.targetRegionId)
   const returned = Math.floor(order.lockedWorkers * returnFraction)
   const lost = order.lockedWorkers - returned
-  if (region && region.ownerId === order.nationId) region.workers += returned
+  if (region && controls(world, order.nationId, region)) region.workers += returned
   order.lockedWorkers = 0
   order.status = "interrupted"
   const numbers: Record<string, number> = { regionId: order.targetRegionId, returned, lost, workers: returned + lost }
@@ -926,17 +966,27 @@ function finishWorkInterrupt(world: World, order: GameOrder, returnFraction: num
   return outcome
 }
 
-/** The ids of the nations allied with this one right now. */
+/**
+ * The ids of the nations friendly to this one right now: those allied with it and, since a vassal stands where its victor
+ * stands, a victor, its vassals and the allies of either (with their vassals).
+ */
 export function alliesOf(world: World, nation: Nation): Set<string> {
   const ids = new Set<string>()
-  for (const other of world.nations) if (other.id !== nation.id && areAllied(nation, other)) ids.add(other.id)
+  const side = (head: Nation): void => {
+    ids.add(head.id)
+    for (const vassal of vassalsOf(world, head.id)) ids.add(vassal.id)
+  }
+  const head = nationById(world, sovereignId(world, nation.id)) ?? nation
+  side(head)
+  for (const other of world.nations) if (other.id !== head.id && !isVassal(other) && areAllied(head, other)) side(other)
+  ids.delete(nation.id)
   return ids
 }
 
 /** Whether a move may still be delivered: the region is the sender's, or an ally's while the pact stands. */
 function deliverable(world: World, order: GameOrder, dest: Region | undefined): boolean {
   if (!dest) return false
-  if (dest.ownerId === order.nationId) return true
+  if (controls(world, order.nationId, dest)) return true
   const sender = nationById(world, order.nationId)
   return !!sender && dest.ownerId !== null && alliesOf(world, sender).has(dest.ownerId)
 }
@@ -945,7 +995,7 @@ function resolveMove(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   if (!dest || !deliverable(world, order, dest)) return finishMoveInterrupt(world, order)
-  const gift = dest.ownerId !== order.nationId
+  const gift = !controls(world, order.nationId, dest)
   const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   if (isResource(order.unit)) dest.resources[order.unit] += count
   else if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
@@ -986,7 +1036,7 @@ function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   let returned = 0
-  if (from && from.ownerId === order.nationId) {
+  if (from && controls(world, order.nationId, from)) {
     returned = count
     if (isResource(order.unit)) from.resources[order.unit] += count
     else if (order.unit === "soldiers") addSoldiers(from, order.lockedSoldiers, order)
@@ -1068,12 +1118,16 @@ export function assaultRegion(world: World, assault: Assault, target: Region): {
 
 /** Whether the two nations are at war, whichever of them declared it. */
 export function atWar(world: World, a: string, b: string): boolean {
-  return world.wars.some((war) => (war.a === a && war.b === b) || (war.a === b && war.b === a))
+  // A vassal stands where its victor stands: it is at war with whoever its victor is at war with, and never with the victor's own side.
+  const x = sovereignId(world, a)
+  const y = sovereignId(world, b)
+  if (x === y) return false
+  return world.wars.some((war) => (war.a === x && war.b === y) || (war.a === y && war.b === x))
 }
 
 /** Why `nationId` may not attack `target` (another nation's land with no war declared on it), or null when it may. */
 export function warRequiredReason(world: World, nationId: string, target: Region): string | null {
-  if (!target.ownerId || target.ownerId === nationId || atWar(world, nationId, target.ownerId)) return null
+  if (!target.ownerId || controls(world, nationId, target) || atWar(world, nationId, target.ownerId)) return null
   const owner = nationById(world, target.ownerId)?.name ?? "its owner"
   return `${target.name} belongs to ${owner}, and you are not at war with them. Declare war first.`
 }
@@ -1085,9 +1139,12 @@ export function warRequiredReason(world: World, nationId: string, target: Region
  */
 export function declareWar(world: World, declarer: Nation, other: Nation): number | null {
   if (atWar(world, declarer.id, other.id)) return null
+  // Nations of one side (a victor and its vassals) have no war between them.
+  if (sovereignId(world, declarer.id) === sovereignId(world, other.id)) return null
   world.wars.push({ a: declarer.id, b: other.id, declaredBy: declarer.id, startedTick: world.tick })
   const betrayal = breakAlliance(world, declarer, other, `${declarer.name} declared war on ${other.name}.`)
-  pushLog(world, { tick: world.tick, audience: "public", text: `${declarer.name} declares war on ${other.name}.` })
+  const followers = vassalsOf(world, declarer.id).map((item) => item.name)
+  pushLog(world, { tick: world.tick, audience: "public", text: `${declarer.name} declares war on ${other.name}.${followers.length ? ` Its ${followers.length === 1 ? "vassal" : "vassals"} ${followers.join(" and ")} must fight too.` : ""}` })
   if (!betrayal) return 0
   for (const region of world.regions) {
     if (region.ownerId === declarer.id) region.morale = Math.max(0, region.morale - WAR_MORALE_PENALTY)
@@ -1105,7 +1162,9 @@ export function endWarsOfFallen(world: World): void {
 /** Ends the war between two nations, if there is one. Returns false if there was none. */
 export function makePeace(world: World, a: Nation, b: Nation, how = "make peace"): boolean {
   if (!atWar(world, a.id, b.id)) return false
-  world.wars = world.wars.filter((war) => !((war.a === a.id && war.b === b.id) || (war.a === b.id && war.b === a.id)))
+  const x = sovereignId(world, a.id)
+  const y = sovereignId(world, b.id)
+  world.wars = world.wars.filter((war) => !((war.a === x && war.b === y) || (war.a === y && war.b === x)))
   pushLog(world, { tick: world.tick, audience: "public", text: `${a.name} and ${b.name} ${how}: their war is over.` })
   return true
 }
@@ -1115,7 +1174,7 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   if (!target || order.lockedSoldiers <= 0) return finishAttackInterrupt(world, order)
   // An earlier attack may already have taken the region: soldiers do not fight their own side.
-  if (target.ownerId === order.nationId) return finishAttackRedundant(world, order, target)
+  if (controls(world, order.nationId, target)) return finishAttackRedundant(world, order, target)
   // Peace was made while the soldiers marched, or the region changed hands to a nation not at war with the attacker.
   if (warRequiredReason(world, order.nationId, target)) return finishAttackRedundant(world, order, target, true)
   const { calc, loot } = assaultRegion(
@@ -1123,7 +1182,7 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
     { nationId: order.nationId, soldiers: order.lockedSoldiers, training: order.training, health: order.health, morale: order.morale },
     target,
   )
-  if (!calc.success && from && from.ownerId === order.nationId) addSoldiers(from, calc.survivors, order)
+  if (!calc.success && from && controls(world, order.nationId, from)) addSoldiers(from, calc.survivors, order)
   order.lockedSoldiers = 0
   order.status = "resolved"
   const outcome = withSummary({
@@ -1155,22 +1214,22 @@ function nearestOwnRegion(world: World, nationId: string, fromId: number): Regio
   let best: { region: Region; cost: number } | undefined
   let lowest: Region | undefined
   for (const region of world.regions) {
-    if (region.ownerId !== nationId) continue
+    if (!controls(world, nationId, region)) continue
     if (!lowest || region.id < lowest.id) lowest = region
-    const cost = movementCost(world.regions, region.id, fromId, nationId, true)
+    const cost = movementCost(world.regions, region.id, fromId, nationId, true, undefined, vassalIdSet(world, nationId))
     if (cost != null && (!best || cost < best.cost || (cost === best.cost && region.id < best.region.id))) best = { region, cost }
   }
   return best?.region ?? lowest
 }
 
 /** The region is already the attacker's, so there is no battle: the soldiers go back where they set out from, or garrison the region if that is gone. */
-function finishAttackRedundant(world: World, order: GameOrder, target: Region, peaceful = false): Outcome {
+function finishAttackRedundant(world: World, order: GameOrder, target: Region, peaceful: boolean | "vassal" = false): Outcome {
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
   const soldiers = order.lockedSoldiers
   // They go back where they set out from. If that is gone: when the target is the attacker's own, they garrison it; when it
   // is someone else's (a peaceful call-off), they must not be handed to that nation, so they fall back on the attacker's
   // nearest region, and if the attacker has none left they disband.
-  const origin = from && from.ownerId === order.nationId ? from : undefined
+  const origin = from && controls(world, order.nationId, from) ? from : undefined
   const home = origin ?? (peaceful ? nearestOwnRegion(world, order.nationId, target.id) : target)
   if (home) addSoldiers(home, soldiers, order)
   order.lockedSoldiers = 0
@@ -1188,10 +1247,10 @@ function finishAttackRedundant(world: World, order: GameOrder, target: Region, p
       defenderLosses: 0,
       survivors: home ? soldiers : 0,
       loot: 0,
-      ...(peaceful ? { peaceful: 1 } : { redundant: 1 }),
+      ...(peaceful === "vassal" ? { vassal: 1 } : peaceful ? { peaceful: 1 } : { redundant: 1 }),
       ...(home ? {} : { disbanded: soldiers }),
     },
-    names: { target: target.name, from: from?.name ?? "origin", focus: home?.name ?? "nowhere", ...(peaceful ? { ally: nationById(world, target.ownerId ?? "")?.name ?? "its owner" } : {}) },
+    names: { target: target.name, from: from?.name ?? "origin", focus: home?.name ?? "nowhere", ...(peaceful === true ? { ally: nationById(world, target.ownerId ?? "")?.name ?? "its owner" } : {}) },
   })
   record(world, outcome, order.nationId)
   return outcome
@@ -1228,8 +1287,11 @@ function finishDeclare(world: World, order: GameOrder): Outcome {
   const self = nationById(world, order.nationId)
   const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
   if (!self || !other) return failedDeclare(world, order, self, other)
+  // Either side may have become a vassal while the declaration was on its way: then it can no longer be made.
+  if (dealingBlockReason(world, self, other)) return failedDeclare(world, order, self, other)
   if (order.stance === "war") return finishWar(world, order, self, other)
   if (order.stance === "peace") return finishPeace(world, order, self, other)
+  if (order.stance === "surrender") return finishSurrender(world, order, self, other)
   return finishAlliance(world, order, self, other)
 }
 
@@ -1281,6 +1343,28 @@ function finishPeace(world: World, order: GameOrder, self: Nation, other: Nation
     interrupted: false,
     numbers: { pending: 1, peace: 1, expiresTick: request.expiresTick },
     names: { target: other.name, ally: other.name, focus: "peace" },
+  })
+  record(world, outcome, self.id)
+  return outcome
+}
+
+/**
+ * A surrender is put to the nation it is made to, which must accept before anything changes. Bots neither send nor take
+ * one (acceptDeclare refuses it), so the answer always comes from a player.
+ */
+function finishSurrender(world: World, order: GameOrder, self: Nation, other: Nation): Outcome {
+  if (!atWar(world, self.id, other.id)) return failedDeclare(world, order, self, other, "not at war")
+  if (surrenderBlockReason(world, self.id, other.id)) return failedDeclare(world, order, self, other)
+  const request = openRequest(world, self, other, "surrender", 0)
+  order.status = "resolved"
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "declare",
+    success: true,
+    interrupted: false,
+    numbers: { pending: 1, surrender: 1, expiresTick: request.expiresTick },
+    names: { target: other.name, ally: other.name, focus: "surrender" },
   })
   record(world, outcome, self.id)
   return outcome
@@ -1411,12 +1495,27 @@ function settle(request: AllianceRequest, status: "accepted" | "declined" | "exp
 }
 
 /** What a proposal offers: an alliance, or peace. Saves from before peace offers hold only alliances. */
-export function requestKind(request: AllianceRequest): "alliance" | "peace" {
+export function requestKind(request: AllianceRequest): RequestKind {
   return request.kind ?? "alliance"
 }
 
-export function pendingRequest(world: World, fromId: string, toId: string, kind: "alliance" | "peace" = "alliance"): AllianceRequest | undefined {
+export function pendingRequest(world: World, fromId: string, toId: string, kind: RequestKind = "alliance"): AllianceRequest | undefined {
   return world.allianceRequests.find((r) => r.status === "pending" && r.fromNationId === fromId && r.toNationId === toId && requestKind(r) === kind)
+}
+
+/**
+ * Why `self` cannot deal with `other` at all (declare war, peace, alliance or surrender) because of vassalage, or null when
+ * it can. A vassal speaks through its victor, and a vassal is spoken to through its victor.
+ */
+export function dealingBlockReason(world: World, self: Nation, other: Nation): string | null {
+  const own = vassalRefusal(world, self, "declare war, peace, alliance or surrender")
+  if (own) return own
+  if (other.vassalOf === self.id) return `${other.name} is your vassal.`
+  if (isVassal(other)) {
+    const lord = overlordOf(world, other)
+    return `${other.name} is a vassal${lord ? ` of ${lord.name}` : ""} and cannot be dealt with directly.${lord ? ` Declare to ${lord.name} instead.` : ""}`
+  }
+  return null
 }
 
 /** Why `fromId` cannot propose an alliance to `toId` right now, or null when it can. */
@@ -1424,6 +1523,8 @@ export function allianceBlockReason(world: World, fromId: string, toId: string):
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
   const self = nationById(world, fromId)
+  const dealing = self ? dealingBlockReason(world, self, other) : null
+  if (dealing) return dealing
   if (self && areAllied(self, other)) return `You are already allied with ${other.name}.`
   if (pendingRequest(world, fromId, toId)) return `Your proposal to ${other.name} is still waiting for an answer.`
   if (pendingRequest(world, toId, fromId)) return `${other.name} has already proposed an alliance to you. Answer it first.`
@@ -1434,10 +1535,31 @@ export function allianceBlockReason(world: World, fromId: string, toId: string):
 export function peaceBlockReason(world: World, fromId: string, toId: string): string | null {
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
+  const self = nationById(world, fromId)
+  const dealing = self ? dealingBlockReason(world, self, other) : null
+  if (dealing) return dealing
   if (!atWar(world, fromId, toId)) return `You are not at war with ${other.name}.`
   if (pendingRequest(world, fromId, toId, "peace")) return `Your peace offer to ${other.name} is still waiting for an answer.`
   if (pendingRequest(world, toId, fromId, "peace")) return `${other.name} has already offered you peace. Answer it first.`
   return proposalCooldownReason(world, fromId, toId, "peace")
+}
+
+/**
+ * Why `fromId` cannot offer to surrender to `toId` right now, or null when it can. Only a player may surrender, and only
+ * to a player it is at war with that is not itself a vassal.
+ */
+export function surrenderBlockReason(world: World, fromId: string, toId: string): string | null {
+  const other = nationById(world, toId)
+  const self = nationById(world, fromId)
+  if (!other || !self) return "Unknown nation."
+  const dealing = dealingBlockReason(world, self, other)
+  if (dealing) return dealing
+  if (self.isBot) return "Bots never surrender."
+  if (other.isBot) return `${other.name} is run by the game, which never takes a surrender. Offer peace instead.`
+  if (!atWar(world, fromId, toId)) return `You are not at war with ${other.name}.`
+  if (pendingRequest(world, fromId, toId, "surrender")) return `Your surrender to ${other.name} is still waiting for an answer.`
+  if (pendingRequest(world, toId, fromId, "surrender")) return `${other.name} has already offered to surrender to you. Answer it first.`
+  return proposalCooldownReason(world, fromId, toId, "surrender")
 }
 
 export function allianceCooldownReason(world: World, fromId: string, toId: string): string | null {
@@ -1445,7 +1567,7 @@ export function allianceCooldownReason(world: World, fromId: string, toId: strin
 }
 
 /** The waiting period between proposals of one kind. After a decline or a lapse it holds back the proposer alone. */
-export function proposalCooldownReason(world: World, fromId: string, toId: string, kind: "alliance" | "peace"): string | null {
+export function proposalCooldownReason(world: World, fromId: string, toId: string, kind: RequestKind): string | null {
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
   let latest: AllianceRequest | undefined
@@ -1457,11 +1579,11 @@ export function proposalCooldownReason(world: World, fromId: string, toId: strin
   }
   if (!latest) return null
   const when = (latest.resolvedTick ?? 0) + ALLIANCE_COOLDOWN_TICKS
-  const what = kind === "peace" ? "peace offer" : "proposal"
+  const what = kind === "peace" ? "peace offer" : kind === "surrender" ? "surrender" : "proposal"
   return `${other.name} ${latest.status === "declined" ? `declined your last ${what}` : `never answered your last ${what}`}. Try again after tick ${when}.`
 }
 
-function openRequest(world: World, from: Nation, to: Nation, kind: "alliance" | "peace", lengthTicks: number): AllianceRequest {
+function openRequest(world: World, from: Nation, to: Nation, kind: RequestKind, lengthTicks: number): AllianceRequest {
   const request: AllianceRequest = {
     id: `r${world.nextId++}`,
     fromNationId: from.id,
@@ -1479,7 +1601,9 @@ function openRequest(world: World, from: Nation, to: Nation, kind: "alliance" | 
     text:
       kind === "peace"
         ? `${from.name} offers peace, to end your war. Accept or decline before tick ${request.expiresTick}.`
-        : `${from.name} proposes an alliance of ${lengthTicks} ticks. Accept or decline before tick ${request.expiresTick}.`,
+        : kind === "surrender"
+          ? `${from.name} offers to surrender and become your vassal. Accept or decline before tick ${request.expiresTick}.`
+          : `${from.name} proposes an alliance of ${lengthTicks} ticks. Accept or decline before tick ${request.expiresTick}.`,
   })
   return request
 }
@@ -1496,7 +1620,23 @@ export function respondToAllianceRequest(world: World, nationId: string, request
     return { ok: false, message: "That proposal is no longer open." }
   }
 
-  const peace = requestKind(request) === "peace"
+  const kind = requestKind(request)
+  const peace = kind === "peace"
+  const surrender = kind === "surrender"
+  // A nation that became a vassal since the proposal was made can no longer be party to it.
+  if (accept && (isVassal(from) || isVassal(to) || (surrender && sovereignId(world, from.id) === sovereignId(world, to.id)))) {
+    settle(request, "expired", world.tick)
+    return { ok: false, message: "That proposal is no longer open." }
+  }
+  if (accept && surrender) {
+    if (!atWar(world, from.id, to.id)) {
+      settle(request, "expired", world.tick)
+      return { ok: false, message: `You are no longer at war with ${from.name}, so there is nothing to surrender.` }
+    }
+    settle(request, "accepted", world.tick)
+    const taken = makeVassal(world, to, from)
+    return { ok: true, message: `${from.name} is now your vassal. Half of its wealth, ${taken.wealth}, came to you.` }
+  }
   if (accept && peace) {
     settle(request, "accepted", world.tick)
     if (!makePeace(world, from, to)) return { ok: false, message: `You are no longer at war with ${from.name}.` }
@@ -1511,8 +1651,42 @@ export function respondToAllianceRequest(world: World, nationId: string, request
   }
 
   settle(request, "declined", world.tick)
-  pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} declined your ${peace ? "peace offer" : "alliance proposal"}.` })
-  return { ok: true, message: `You declined ${from.name}'s ${peace ? "peace offer" : "proposal"}.` }
+  const noun = peace ? "peace offer" : surrender ? "surrender" : "alliance proposal"
+  pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} declined your ${noun}.` })
+  return { ok: true, message: `You declined ${from.name}'s ${peace ? "peace offer" : surrender ? "surrender" : "proposal"}.` }
+}
+
+/**
+ * `vassal` surrenders to `victor`: it becomes the victor's vassal and half of its wealth (rounded down) goes to the victor
+ * at once. Its own vassals, if it has any, surrender with it, half of their wealth too. Their wars end and their treaties
+ * lapse: from now on they are at war and allied as the victor is. Returns the wealth that changed hands.
+ */
+export function makeVassal(world: World, victor: Nation, vassal: Nation): { wealth: number; subjects: string[] } {
+  const subjects = [vassal, ...vassalsOf(world, vassal.id)]
+  const ids = new Set(subjects.map((item) => item.id))
+  let wealth = 0
+  for (const subject of subjects) {
+    const half = Math.floor(subject.wealth / 2)
+    subject.wealth -= half
+    victor.wealth += half
+    wealth += half
+    subject.vassalOf = victor.id
+    subject.alliances = []
+    pushLog(world, { tick: world.tick, audience: subject.id, text: `${subject.name} is now a vassal of ${victor.name}. Half of your wealth, ${half}, went to ${victor.name}.` })
+  }
+  for (const other of world.nations) other.alliances = other.alliances.filter((item) => !ids.has(item.nationId))
+  for (const request of world.allianceRequests) {
+    if (request.status === "pending" && (ids.has(request.fromNationId) || ids.has(request.toNationId))) settle(request, "expired", world.tick)
+  }
+  world.wars = world.wars.filter((war) => !ids.has(war.a) && !ids.has(war.b))
+  const names = subjects.map((item) => item.name)
+  pushLog(world, {
+    tick: world.tick,
+    audience: "public",
+    text: `${names.join(" and ")} ${names.length === 1 ? "has" : "have"} surrendered to ${victor.name} and ${names.length === 1 ? "is" : "are"} now ${names.length === 1 ? "its vassal" : "its vassals"}.`,
+  })
+  pushLog(world, { tick: world.tick, audience: victor.id, text: `${names.join(" and ")} surrendered to you. ${wealth} wealth came to you, and you may now give orders in ${names.length === 1 ? "its" : "their"} regions.` })
+  return { wealth, subjects: names }
 }
 
 /** Lets unanswered proposals lapse and forgets old ones. Called once per tick. */
@@ -1525,7 +1699,8 @@ export function expireAllianceRequests(world: World): void {
     if (!dead && world.tick < request.expiresTick) continue
     settle(request, "expired", world.tick)
     if (from && to) {
-      const what = requestKind(request) === "peace" ? "peace offer" : "alliance proposal"
+      const kind = requestKind(request)
+      const what = kind === "peace" ? "peace offer" : kind === "surrender" ? "surrender" : "alliance proposal"
       pushLog(world, { tick: world.tick, audience: from.id, text: `${to.name} never answered your ${what}.` })
       pushLog(world, { tick: world.tick, audience: to.id, text: `The ${what} from ${from.name} lapsed unanswered.` })
     }

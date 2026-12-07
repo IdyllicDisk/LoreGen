@@ -1,4 +1,5 @@
 import { pushLog } from "./map.js"
+import { isVassal, sovereignId } from "./vassal.js"
 import type { GameOver, Nation, World } from "./types.js"
 
 /** Nations that still hold at least one region. */
@@ -36,7 +37,7 @@ function alliedWith(nation: Nation, otherId: string): boolean {
   return nation.alliances.some((item) => item.nationId === otherId)
 }
 
-/** True when every pair in the group is allied, as seen from both sides. */
+/** True when every pair in the group is allied, as seen from both sides. (Vassals are not in the group: they stand where their victor stands.) */
 export function fullyAllied(group: Nation[]): boolean {
   for (let i = 0; i < group.length; i++) {
     for (let j = i + 1; j < group.length; j++) {
@@ -56,7 +57,12 @@ export function fullyAllied(group: Nation[]): boolean {
 export function checkEnding(world: World): GameOver | null {
   if (world.gameOver) return world.gameOver
   if (!world.nations.some((nation) => !nation.isBot)) return null
-  const alive = survivors(world)
+  const holding = survivors(world)
+  // A victor and its vassals are one side: only the victors count.
+  const sides = [...new Set(holding.map((nation) => sovereignId(world, nation.id)))]
+    .map((id) => world.nations.find((nation) => nation.id === id))
+    .filter((nation): nation is Nation => nation !== undefined)
+  const alive = sides.filter((nation) => !isVassal(nation))
   if (alive.length === 1) return { tick: world.tick, reason: "last-standing", winnerNationId: alive[0]!.id }
   if (alive.length >= 2 && fullyAllied(alive)) {
     const regions = (nation: Nation): number => world.regions.filter((region) => region.ownerId === nation.id).length

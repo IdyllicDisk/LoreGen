@@ -19,6 +19,7 @@ export const COMMAND_HELP: readonly string[] = [
   "declare war on <nation>",
   "declare peace with <nation>",
   "declare alliance with <nation> for <n> ticks",
+  "declare surrender to <nation>  (they become your victor: you keep your land, but become their vassal)",
   "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; where your boat already lies, this loads it)",
   "fish boat <n> with <n> workers",
   "sail boat <n> to <region>",
@@ -82,22 +83,23 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
     return { ok: true, draft }
   }
 
-  // "declare war on <nation>", "declare peace with <nation>", "declare alliance with <nation> for 100 ticks". An
-  // alliance's length is required; whether it is a sensible number is checked by the simulation.
-  m = /^declare (war|peace|alliance)(?: (?:on|with|against|to))? (.+?)(?: for (\d{1,9}(?:\.\d+)?)(?: ticks?)?)?$/i.exec(input)
+  // "declare war on <nation>", "declare peace with <nation>", "declare surrender to <nation>", "declare alliance with
+  // <nation> for 100 ticks". An alliance's length is required; whether it is a sensible number is checked by the simulation.
+  m = /^declare (war|peace|alliance|surrender)(?: (?:on|with|against|to))? (.+?)(?: for (\d{1,9}(?:\.\d+)?)(?: ticks?)?)?$/i.exec(input)
   if (m) {
-    const stance = m[1]!.toLowerCase() as "war" | "peace" | "alliance"
+    const stance = m[1]!.toLowerCase() as "war" | "peace" | "alliance" | "surrender"
     const other = nationRef(world, m[2]!)
     if (!other.ok) return other
-    if (other.id === nationId) return fail(`You cannot declare ${stance} ${stance === "war" ? "on" : "with"} yourself.`)
+    const towards = stance === "war" ? "on" : stance === "surrender" ? "to" : "with"
+    if (other.id === nationId) return fail(`You cannot declare ${stance} ${towards} yourself.`)
     if (stance !== "alliance") {
-      if (m[3] !== undefined) return fail(`Only an alliance has a length. Write: declare ${stance} ${stance === "war" ? "on" : "with"} <nation>.`)
+      if (m[3] !== undefined) return fail(`Only an alliance has a length. Write: declare ${stance} ${towards} <nation>.`)
       return { ok: true, draft: { type: "declare", stance, targetRegionId: -1, allyNationId: other.id } }
     }
     if (m[3] === undefined) return fail("Say how long the alliance lasts, e.g. declare alliance with <nation> for 100 ticks.")
     return { ok: true, draft: { type: "declare", stance, targetRegionId: -1, allyNationId: other.id, ticks: Number(m[3]) } }
   }
-  if (/^declare\b/i.test(input)) return fail("Declare war, peace or alliance, e.g. declare war on <nation>, declare peace with <nation> or declare alliance with <nation> for 100 ticks.")
+  if (/^declare\b/i.test(input)) return fail("Declare war, peace, alliance or surrender, e.g. declare war on <nation>, declare peace with <nation>, declare surrender to <nation> or declare alliance with <nation> for 100 ticks.")
   if (/^(?:ally|alliance)\b/i.test(input)) return fail("Alliances are declared now: declare alliance with <nation> for 100 ticks.")
 
   // "trade 100 wealth for ore at <region>"; the region is optional. The amount is checked by the simulation.

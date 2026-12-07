@@ -20,7 +20,10 @@ export function isResource(value: unknown): value is Resource {
 export type ConflictKind = "bandits" | "riot"
 
 /** What a declare order declares towards another nation. */
-export type Stance = "war" | "peace" | "alliance"
+export type Stance = "war" | "peace" | "alliance" | "surrender"
+
+/** What a proposal to another nation offers: an alliance, peace, or the sender's surrender (it becomes the other's vassal). */
+export type RequestKind = "alliance" | "peace" | "surrender"
 
 /** Two nations at war. It lasts until they make peace (or ally); attacks on each other's land need one. */
 export interface War {
@@ -92,9 +95,12 @@ export interface AllianceRequest {
   createdTick: number
   /** The proposal lapses at this tick if nobody has answered. */
   expiresTick: number
-  /** What is proposed: an alliance, or peace (the end of a war). Absent in older saves, which only had alliances. */
-  kind?: "alliance" | "peace"
-  /** How many ticks the alliance lasts once it is accepted. Zero for peace. */
+  /**
+   * What is proposed: an alliance, peace (the end of a war), or the sender's surrender, which makes it the vassal of the
+   * nation that is asked. Absent in older saves, which only had alliances.
+   */
+  kind?: RequestKind
+  /** How many ticks the alliance lasts once it is accepted. Zero for peace and surrender. */
   lengthTicks: number
   status: "pending" | "accepted" | "declined" | "expired"
   /** Tick at which it stopped being pending. Declined and lapsed proposals start a cooldown from here. */
@@ -123,6 +129,11 @@ export interface Nation {
   spent?: number
   /** True once the nation has been announced destroyed for holding no region, until it holds one again. */
   destroyed?: boolean
+  /**
+   * Set once the nation has surrendered: the id of the victor, whose vassal it is. A vassal keeps its land but follows its
+   * victor in war, peace and alliance, pays it half of what it earns, and cannot enlist, attack or declare anything.
+   */
+  vassalOf?: string
 }
 
 export interface GameOrder {
@@ -142,7 +153,7 @@ export interface GameOrder {
   morale: number
   /** The boat an assemble, fish, sail or land order concerns. */
   boatId?: number
-  /** What a declare order declares: war, peace or alliance. */
+  /** What a declare order declares: war, peace, alliance or surrender. */
   stance?: Stance
   startedTick: number
   duration: number
@@ -254,7 +265,7 @@ export interface OrderDraft {
   soldiers?: number
   focus?: DevelopFocus
   allyNationId?: string
-  /** A declare order: war, peace or an alliance with `allyNationId`. */
+  /** A declare order: war, peace, an alliance or a surrender with `allyNationId`. */
   stance?: Stance
   unit?: "workers" | "soldiers" | Resource
   /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */

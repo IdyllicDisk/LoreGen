@@ -29,6 +29,7 @@ import { addSoldiers, assaultRegion, atWar, pushOrder, record, reservedHeadcount
 import type { AcceptResult } from "./orders.js"
 import { clamp, hashRandom } from "./rng.js"
 import { quellingSoldiers } from "./quell.js"
+import { controls, isVassal, overlordOf } from "./vassal.js"
 import { RESOURCE_KINDS } from "./types.js"
 import type { Boat, GameOrder, Nation, OrderDraft, Outcome, Region, Resources, World } from "./types.js"
 
@@ -92,7 +93,8 @@ export function boatPeopleByRegion(world: World, boat: Boat): Map<number, number
   if (recorded < crew) kept[0]!.people += crew - recorded
   for (const origin of kept) {
     if (origin.people <= 0) continue
-    if (world.regions.find((region) => region.id === origin.regionId)?.ownerId !== boat.nationId) continue
+    const home = world.regions.find((region) => region.id === origin.regionId)
+    if (!home || !controls(world, boat.nationId, home)) continue
     shares.set(origin.regionId, (shares.get(origin.regionId) ?? 0) + origin.people)
   }
   return shares
@@ -160,7 +162,7 @@ function countOf(value: number | undefined, what: string): { ok: true; n: number
 export function acceptAssemble(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
   const region = findRegion(world, draft.targetRegionId)
   if (!region) return fail("Unknown region.")
-  if (region.ownerId !== nation.id) return fail(`${region.name} is not yours.`)
+  if (!controls(world, nation.id, region)) return fail(`${region.name} is not yours.`)
   if (region.terrain !== "coast") return fail(`Boats are assembled on the coast. ${region.name} is ${region.terrain}.`)
 
   const asked: { workers: number; soldiers: number; farmers: number } & Resources = { workers: 0, soldiers: 0, farmers: 0, food: 0, timber: 0, ore: 0, stone: 0 }
@@ -336,7 +338,11 @@ export function resolveFish(world: World, order: GameOrder): Outcome {
   const unrest = Math.max(boatConflictIntensity(world, boat.id, "riot"), boatConflictIntensity(world, boat.id, "bandits"))
   const yieldAmount = farmYieldAmount(workers, region.farmability, region.temperature, unrestOn(unrest))
   boat.resources.food += yieldAmount
-  if (nation) nation.wealth += yieldAmount
+  // A vassal's earnings are shared: half of them go to its victor.
+  const lord = nation ? overlordOf(world, nation) : undefined
+  const tribute = lord ? Math.floor(yieldAmount / 2) : 0
+  if (nation) nation.wealth += yieldAmount - tribute
+  if (lord) lord.wealth += tribute
   // The sea is not farmland: unlike a farm, fishing leaves the shore's farmability as it was.
   boat.workers += workers
   order.lockedWorkers = 0
@@ -352,12 +358,13 @@ export function resolveFish(world: World, order: GameOrder): Outcome {
       regionId: region.id,
       workers,
       yield: yieldAmount,
-      wealth: yieldAmount,
+      wealth: yieldAmount - tribute,
+      ...(tribute > 0 ? { tribute } : {}),
       temperature: Math.round(region.temperature),
       farmabilityPct: Math.round(region.farmability * 100),
       unrest: unrestOn(unrest),
     },
-    names: { target: region.name },
+    names: { target: region.name, ...(tribute > 0 && lord ? { ally: lord.name } : {}) },
   })
   record(world, outcome, order.nationId)
   return outcome
@@ -513,10 +520,11 @@ export function acceptLand(world: World, nation: Nation, draft: OrderDraft, used
   const boat = found.boat
   const region = regionById(world, boat.regionId)
   if (region.terrain !== "coast") return fail(`${boatName(boat)} is not on the shores of a coast region. ${region.name} is ${region.terrain}.`)
-  if (region.ownerId === nation.id) {
+  if (controls(world, nation.id, region)) {
     const crowded = noRoomAshore(world, region, boat)
     if (crowded) return fail(crowded)
   } else {
+    if (isVassal(nation)) return fail(`${nation.name} is a vassal and cannot attack regions, so ${boatName(boat)} cannot land on ${region.name}'s shore.`)
     if (boat.soldiers < 1) return fail(`${region.name} is not yours, so landing there is an attack, and ${boatName(boat)} has no soldiers.`)
     // Landing on another nation's shore is an attack, so it needs a war declared on that nation.
     const notAtWar = warRequiredReason(world, nation.id, region)
@@ -538,7 +546,7 @@ export function acceptLand(world: World, nation: Nation, draft: OrderDraft, used
     boatId: boat.id,
     duration: LAND_TICKS,
   })
-  const hostile = region.ownerId !== nation.id
+  const hostile = !controls(world, nation.id, region)
   const message = `Order accepted. Land ${boatName(boat)} at ${region.name} (region ${region.id})${hostile ? ` as an attack with ${boat.soldiers} soldiers` : ""}. Duration ${LAND_TICKS} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
   pushLog(world, { tick: world.tick, audience: nation.id, text: message })
   return { ok: true, order, message }
@@ -565,7 +573,7 @@ export function resolveLand(world: World, order: GameOrder): Outcome {
   }
   if (region.terrain !== "coast") return stop("it is not a coast region")
 
-  if (region.ownerId === order.nationId) {
+  if (controls(world, order.nationId, region)) {
     const crowded = noRoomAshore(world, region, boat)
     if (crowded) return stop(crowded)
     const landed = { workers: boat.workers, soldiers: boat.soldiers, farmers: boat.farmers }
@@ -589,6 +597,7 @@ export function resolveLand(world: World, order: GameOrder): Outcome {
   }
 
   // Not the nation's land (it never was, or it was lost while the boat waited): coming ashore is an attack.
+  if (isVassal(nationById(world, order.nationId) ?? { vassalOf: undefined })) return stop("a vassal cannot attack")
   if (boat.soldiers < 1) return stop("it is not yours and no soldiers are aboard")
   if (warRequiredReason(world, order.nationId, region)) return stop("its owner is not at war with you")
   const attackers = boat.soldiers

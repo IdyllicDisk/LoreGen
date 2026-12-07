@@ -209,7 +209,7 @@ test("declarations name a nation that still holds land, never yourself, and say 
   const ask = (draft: Partial<OrderDraft>) => acceptOrder(world, a.id, { type: "declare", targetRegionId: -1, ...draft } as OrderDraft)
   assert.match((ask({ stance: "war", allyNationId: a.id }) as { message: string }).message, /yourself/)
   assert.match((ask({ stance: "war" }) as { message: string }).message, /which nation/)
-  assert.match((ask({ allyNationId: b.id }) as { message: string }).message, /war, peace or alliance/)
+  assert.match((ask({ allyNationId: b.id }) as { message: string }).message, /war, peace, alliance or surrender/)
   assert.match((ask({ stance: "alliance", allyNationId: b.id }) as { message: string }).message, /how long the alliance lasts/)
   for (const region of world.regions) if (region.ownerId === b.id) region.ownerId = null
   assert.match((ask({ stance: "war", allyNationId: b.id }) as { message: string }).message, /wiped out/)

@@ -1,6 +1,7 @@
 import { BROKE_MORALE_LOSS, DEFAULT_TAX, clampTax, taxIncome, taxMoraleLoss, upkeepCost } from "./formulas.js"
 import { boatPeopleByRegion } from "./boats.js"
 import { isWorkOrder } from "./orders.js"
+import { overlordOf } from "./vassal.js"
 import { pushLog } from "./map.js"
 import { clamp } from "./rng.js"
 import type { Nation, World } from "./types.js"
@@ -43,6 +44,8 @@ export interface EconomyReport {
   tax: number
   /** Wealth the nation's regions would pay this tick. */
   income: number
+  /** Half of that income (rounded down), passed to the victor when the nation is a vassal. Zero otherwise. */
+  tribute: number
   upkeep: number
   /** Morale each region loses to taxes each tick (negative: it gains). */
   moraleLoss: number
@@ -58,7 +61,8 @@ export function economyOf(world: World, nation: Nation, away: Map<number, number
     regions += 1
     income += taxIncome(region.workers + region.soldiers + region.farmers + (away.get(region.id) ?? 0), region.morale, tax)
   }
-  return { tax, income, upkeep: upkeepCost(regions, nationSoldiers(world, nation.id)), moraleLoss: taxMoraleLoss(tax) }
+  const tribute = overlordOf(world, nation) ? Math.floor(income / 2) : 0
+  return { tax, income, tribute, upkeep: upkeepCost(regions, nationSoldiers(world, nation.id)), moraleLoss: taxMoraleLoss(tax) }
 }
 
 /**
@@ -79,7 +83,10 @@ export function applyEconomy(world: World): void {
       pushLog(world, { tick: world.tick, audience: nation.id, text: `The treasury of ${nation.name} is empty: every region loses ${BROKE_MORALE_LOSS} morale.`, numbers: { morale: BROKE_MORALE_LOSS } })
     }
     for (const region of owned) region.morale = clamp(region.morale - report.moraleLoss, 0, 100)
-    nation.wealth = Math.max(0, nation.wealth + report.income - report.upkeep)
+    nation.wealth = Math.max(0, nation.wealth + report.income - report.tribute - report.upkeep)
+    // A vassal's victor takes half of what the regions pay.
+    const lord = overlordOf(world, nation)
+    if (lord && report.tribute > 0) lord.wealth += report.tribute
   }
 }
 
@@ -94,6 +101,6 @@ export function setTax(world: World, nationId: string, percent: unknown): { ok: 
   const report = economyOf(world, nation)
   return {
     ok: true,
-    message: `Taxation set to ${percent}%. Next tick: +${report.income} wealth from taxes, -${report.upkeep} upkeep, ${report.moraleLoss > 0 ? `-${report.moraleLoss} morale in every region` : report.moraleLoss < 0 ? `+${-report.moraleLoss} morale in every region` : "no morale change"}.`,
+    message: `Taxation set to ${percent}%. Next tick: +${report.income} wealth from taxes${report.tribute > 0 ? ` (${report.tribute} of it goes to your victor)` : ""}, -${report.upkeep} upkeep, ${report.moraleLoss > 0 ? `-${report.moraleLoss} morale in every region` : report.moraleLoss < 0 ? `+${-report.moraleLoss} morale in every region` : "no morale change"}.`,
   }
 }

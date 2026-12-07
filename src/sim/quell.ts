@@ -3,6 +3,7 @@ import { QUELL_INTENSITY_MAX, QUELL_INTENSITY_MIN, QUELL_MORALE_MAX, QUELL_MORAL
 import { boatById, boatName, finishBoatOrderLost, ownBoat } from "./boats.js"
 import { findRegion, pushLog, regionById } from "./map.js"
 import { pushOrder, record, whole } from "./orders.js"
+import { controls } from "./vassal.js"
 import type { AcceptResult } from "./orders.js"
 import { clamp, hashRandom } from "./rng.js"
 import type { Conflict, GameOrder, Nation, OrderDraft, Outcome, World } from "./types.js"
@@ -65,7 +66,7 @@ export function acceptQuell(world: World, nation: Nation, draft: OrderDraft, use
 
   const region = findRegion(world, draft.targetRegionId)
   if (!region) return fail("Unknown region.")
-  if (region.ownerId !== nation.id) return fail(`${region.name} is not yours.`)
+  if (!controls(world, nation.id, region)) return fail(`${region.name} is not yours.`)
   if (region.soldiers < count) return fail(`${region.name} has ${region.soldiers} idle soldiers, not ${count}.`)
   if (unrestIn(world, { regionId: region.id }).length === 0) return fail(`There are no bandits or riot in ${region.name} to quell.`)
   region.soldiers -= count
@@ -97,7 +98,7 @@ export function resolveQuell(world: World, order: GameOrder): Outcome {
   const boat = order.boatId != null ? boatById(world, order.boatId) : undefined
   if (order.boatId != null && (!boat || order.lockedSoldiers <= 0)) return finishBoatOrderLost(world, order)
   const region = findRegion(world, order.targetRegionId)
-  if (order.boatId == null && (!region || region.ownerId !== order.nationId || order.lockedSoldiers <= 0)) return finishQuellLost(world, order)
+  if (order.boatId == null && (!region || !controls(world, order.nationId, region) || order.lockedSoldiers <= 0)) return finishQuellLost(world, order)
 
   const soldiers = order.lockedSoldiers
   const place = boat ?? region!

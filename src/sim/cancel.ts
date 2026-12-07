@@ -8,6 +8,7 @@ import { boatById } from "./boats.js"
 import { findRegion, nationById } from "./map.js"
 import { TRADE_WEALTH_PER_UNIT } from "./formulas.js"
 import { isResource } from "./types.js"
+import { controls } from "./vassal.js"
 import type { GameOrder, Outcome, World } from "./types.js"
 
 /** Ticks an order has left, counting the one on which it finishes. */
@@ -59,9 +60,9 @@ function plural(count: number, noun: string): string {
 function callOff(world: World, order: GameOrder): Outcome {
   const target = findRegion(world, order.targetRegionId)
   const targetName = target?.name ?? "its destination"
-  const ownTarget = target && target.ownerId === order.nationId ? target : undefined
+  const ownTarget = target && controls(world, order.nationId, target) ? target : undefined
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
-  const ownFrom = from && from.ownerId === order.nationId ? from : undefined
+  const ownFrom = from && controls(world, order.nationId, from) ? from : undefined
   const boat = order.boatId != null ? boatById(world, order.boatId) : undefined
   const numbers: Record<string, number> = { cancelled: 1, regionId: order.targetRegionId }
   let result = ""

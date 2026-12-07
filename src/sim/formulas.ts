@@ -120,7 +120,8 @@ export function travelDuration(
 }
 
 /**
- * Shortest path through regions you own, and through those of the nations in `alliedIds`, which are friendly ground too.
+ * Shortest path through regions you own (and those of the nations in `vassalIds`, which you command), and through those of the
+ * nations in `alliedIds`, which are friendly ground too.
  * Unclaimed and hostile regions are never crossed. Without `allowForeignTarget` the destination must be friendly;
  * with it, the destination may belong to anyone, but every region before it must be friendly.
  * Each step costs the terrain cost of the region entered, scaled by the length of the path taken to it
@@ -133,14 +134,17 @@ export function movementCost(
   ownerId: string,
   allowForeignTarget: boolean,
   alliedIds: ReadonlySet<string> = new Set(),
+  vassalIds: ReadonlySet<string> = new Set(),
 ): number | null {
   if (fromId === toId) return null
   const byId = new Map(regions.map((region) => [region.id, region]))
   const from = byId.get(fromId)
   const to = byId.get(toId)
   if (!from || !to) return null
-  if (from.ownerId !== ownerId) return null
-  const friendly = (region: Region): boolean => region.ownerId === ownerId || (region.ownerId !== null && alliedIds.has(region.ownerId))
+  // A vassal's land is commanded like one's own: soldiers may set out from it and cross it.
+  const commanded = (region: Region): boolean => region.ownerId === ownerId || (region.ownerId !== null && vassalIds.has(region.ownerId))
+  if (!commanded(from)) return null
+  const friendly = (region: Region): boolean => commanded(region) || (region.ownerId !== null && alliedIds.has(region.ownerId))
   if (!allowForeignTarget && !friendly(to)) return null
 
   const canEnter = (id: number): boolean => {

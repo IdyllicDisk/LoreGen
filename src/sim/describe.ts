@@ -15,7 +15,7 @@ export function describeOutcome(input: {
       return `Develop at ${target} (region ${n.regionId}) interrupted. Workers returned ${n.returned}. Workers lost ${n.lost}.`
     }
     const focus = input.names.focus ?? "goods"
-    return `Developed ${target} (region ${n.regionId}) with ${n.workers} workers for ${focus}. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.`
+    return `Developed ${target} (region ${n.regionId}) with ${n.workers} workers for ${focus}. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.${tribute(n, input.names.ally)}`
   }
   if (input.type === "enlist" || input.type === "settle" || input.type === "mine" || input.type === "train" || input.type === "expand" || input.type === "bolster") {
     const label = { enlist: "Enlist", settle: "Settle", mine: "Mine", train: "Train", expand: "Expand", bolster: "Bolster" }[input.type]
@@ -43,7 +43,7 @@ export function describeOutcome(input: {
   }
   if (input.type === "fish") {
     if (input.interrupted) return `Fishing from Boat ${n.boatId} off ${target} (region ${n.regionId}) interrupted. Workers lost ${n.lost}.`
-    return `Boat ${n.boatId} fished off ${target} (region ${n.regionId}) with ${n.workers} workers. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.`
+    return `Boat ${n.boatId} fished off ${target} (region ${n.regionId}) with ${n.workers} workers. Yield ${n.yield}. Wealth +${n.wealth}. Temperature ${n.temperature}. Farmability index ${n.farmabilityPct}. Unrest ${n.unrest}.${tribute(n, input.names.ally)}`
   }
   if (input.type === "sail") {
     const from = input.names.from ?? "origin"
@@ -93,6 +93,9 @@ export function describeOutcome(input: {
     return `Moved ${n.count} ${input.names.focus ?? "people"} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
   }
   if (input.type === "attack") {
+    if (n.vassal) {
+      return `Attack on ${target} (region ${n.regionId}) called off: you are a vassal now and cannot attack. ${n.disbanded ? `With no region of yours left to go back to, ${n.disbanded} soldiers disbanded.` : `${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`}`
+    }
     if (n.redundant) {
       return `Attack on ${target} (region ${n.regionId}) called off: it is already yours. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
     }
@@ -106,6 +109,9 @@ export function describeOutcome(input: {
     return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
   }
   const other = input.names.ally ?? "that nation"
+  if (n.surrender && n.pending) {
+    return `Your surrender was delivered to ${other}. They can answer until tick ${n.expiresTick}. If they accept, you become their vassal and half of your wealth goes to them.`
+  }
   if (n.war) {
     if (n.already) return `You were already at war with ${other}.`
     return n.morale ? `You declared war on ${other}, your ally. The alliance is over, and every region of yours lost ${n.morale} morale.` : `You declared war on ${other}.`
@@ -118,6 +124,7 @@ export function describeOutcome(input: {
   if (input.interrupted || !input.success) {
     if (input.names.focus === "peace") return `Peace with ${other} failed.`
     if (input.names.focus === "war") return `The declaration of war on ${other} failed.`
+    if (input.names.focus === "surrender") return `Surrender to ${other} failed.`
     return `Alliance with ${other} failed.`
   }
   if (n.pending) {
@@ -125,6 +132,11 @@ export function describeOutcome(input: {
   }
   if (n.already) return `You and ${input.names.ally ?? "that nation"} are already allied.`
   return `Alliance formed with ${input.names.ally ?? "that nation"} for ${n.ticks} ticks, until tick ${n.endsTick}.`
+}
+
+/** The sentence that says what a vassal's earnings sent on to its victor, or nothing. */
+function tribute(n: Record<string, number>, lord: string | undefined): string {
+  return n.tribute ? ` ${n.tribute} more went to ${lord ?? "your victor"} as tribute.` : ""
 }
 
 export function withSummary(input: Omit<Outcome, "summary"> & { names: { target: string; from?: string; ally?: string; focus?: string; stop?: string } }): Outcome {

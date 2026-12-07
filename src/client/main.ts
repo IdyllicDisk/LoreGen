@@ -22,6 +22,8 @@ interface RegionPublic {
   code?: string
   short?: string
   sea?: number[]
+  /** Set when the owner is a vassal: the victor its regions are striped with. */
+  overlord?: { id: string; name: string; color: string }
 }
 interface BoatPublic {
   id: number
@@ -65,7 +67,7 @@ interface StatusView {
   name: string
   color: string
   wealth: number
-  economy: { tax: number; income: number; upkeep: number; moraleLoss: number }
+  economy: { tax: number; income: number; tribute: number; upkeep: number; moraleLoss: number }
   skill: number
   maxActions: number
   slotsUsed: number
@@ -75,7 +77,9 @@ interface StatusView {
   alliances: { name: string; endsTick: number }[]
   wars: { name: string; declaredByUs: boolean; sinceTick: number }[]
   allianceRequests: AllianceRequestView[]
-  proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" }[]
+  proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" | "surrender" }[]
+  overlord: string | null
+  vassals: string[]
 }
 interface AllianceRequestView {
   id: string
@@ -83,7 +87,7 @@ interface AllianceRequestView {
   fromRegions: number
   fromWealth: number
   expiresTick: number
-  kind: "alliance" | "peace"
+  kind: "alliance" | "peace" | "surrender"
   lengthTicks: number
 }
 interface RegionSheet {
@@ -118,6 +122,7 @@ interface InfoReport {
   tick: number
   status: StatusView
   ownRegions: RegionSheet[]
+  vassalRegions: RegionSheet[]
   borderRegions: RegionSheet[]
   conflicts: { kind: string; regionId: number; regionName: string; intensity: number; boatId?: number }[]
   ownBoats: BoatSheet[]
@@ -223,6 +228,7 @@ const HELP: { title: string; lines: string[] }[] = [
       "declare war on <nation>",
       "declare peace with <nation>",
       "declare alliance with <nation> for <n> ticks",
+      "declare surrender to <nation>",
     ],
   },
   {
@@ -265,6 +271,28 @@ function s<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, s
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value))
   node.append(...kids)
   return node
+}
+
+/**
+ * What a region is filled with: its owner's colour, or, when the owner is a vassal, that colour with diagonal stripes in the
+ * victor's colour. The stripe pattern is added to `defs` once for each pair of colours.
+ */
+function regionFill(defs: SVGElement, region: RegionPublic, fallback: string): string {
+  const base = region.color ?? fallback
+  const lord = region.overlord
+  if (!lord || !region.color) return base
+  const id = `stripes-${base.replace(/[^0-9a-z]/gi, "")}-${lord.color.replace(/[^0-9a-z]/gi, "")}`
+  if (!defs.querySelector(`#${id}`)) {
+    defs.append(
+      s(
+        "pattern",
+        { id, width: 16, height: 16, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" },
+        s("rect", { width: 16, height: 16, fill: base }),
+        s("rect", { width: 7, height: 16, fill: lord.color }),
+      ),
+    )
+  }
+  return `url(#${id})`
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
@@ -382,6 +410,8 @@ const els = {
   cmdMsg: $("cmd-msg"),
   help: $("help"),
   own: $("own"),
+  vassal: $("vassal"),
+  vassalTitle: $("vassal-title"),
   border: $("border"),
   log: $("log"),
   lobby: $("lobby"),
@@ -750,6 +780,8 @@ function renderWorldMap(current: StateMsg): void {
   }
   sizeMap()
   els.map.replaceChildren()
+  const defs = s("defs")
+  els.map.append(defs)
   const spots = layoutPictures(current, true)
 
   const choose = (region: RegionPublic): void => {
@@ -777,7 +809,7 @@ function renderWorldMap(current: StateMsg): void {
       const classes = ["wland"]
       if (region.id === selectedId) classes.push("sel")
       if (mine.has(region.id)) classes.push("own")
-      const fill = region.color ?? TERRAIN_FILL[region.terrain] ?? "#888888"
+      const fill = regionFill(defs, region, TERRAIN_FILL[region.terrain] ?? "#888888")
       const path = s("path", { class: classes.join(" "), d: outline.path, fill, "fill-rule": "evenodd", ...tipAttrs("region", region.id) })
       clickable(path, region)
       lands.append(path)
@@ -819,7 +851,7 @@ function renderWorldMap(current: StateMsg): void {
       { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}`, ...tipAttrs("region", region.id) },
       ...sprites,
       ...ring,
-      s("circle", { cx: region.x, cy: region.y, r: PIN_R, fill: region.color ?? "#d9ceb2" }),
+      s("circle", { cx: region.x, cy: region.y, r: PIN_R, fill: regionFill(defs, region, "#d9ceb2") }),
       s("text", { class: "wname", x: region.x, y: region.y + PIN_R + 15, "text-anchor": "middle" }, region.short ?? region.name),
     )
     clickable(group, region)
@@ -894,6 +926,8 @@ function renderMap(current: StateMsg): void {
   }
   sizeMap()
   els.map.replaceChildren()
+  const defs = s("defs")
+  els.map.append(defs)
   const spots = layoutPictures(current, false)
 
   // Land: every area closed in by paths, coloured by the terrain of the regions around it. Each piece's own stroke
@@ -949,7 +983,7 @@ function renderMap(current: StateMsg): void {
       { class: classes.join(" "), tabindex: 0, role: "button", "aria-label": `${region.name}, ${region.terrain}, ${region.ownerName ?? "unclaimed"}`, ...tipAttrs("region", region.id) },
       ...sprites,
       ...ring,
-      s("rect", { x: region.x - NODE_W / 2, y: region.y - NODE_H / 2, width: NODE_W, height: NODE_H, rx: 9, fill: region.color ?? "#d9ceb2" }),
+      s("rect", { x: region.x - NODE_W / 2, y: region.y - NODE_H / 2, width: NODE_W, height: NODE_H, rx: 9, fill: regionFill(defs, region, "#d9ceb2") }),
       s("text", { class: "rname", x: region.x, y: region.y - 8, "text-anchor": "middle", fill: ink }, region.name),
       s("text", { class: "rsub", x: region.x, y: region.y + 7, "text-anchor": "middle", fill: ink }, `${region.terrain} · #${region.id}`),
       s("text", { class: "rsub", x: region.x, y: region.y + 21, "text-anchor": "middle", fill: ink }, region.ownerName ?? "unclaimed"),
@@ -1239,13 +1273,13 @@ function renderSelected(current: StateMsg): void {
 
 /** What can be seen of a region, the boats lying off it, and the commands that can be started from it. */
 function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][number]): void {
-  const sheet = [...(current.info?.ownRegions ?? []), ...(current.info?.borderRegions ?? [])].find((item) => item.id === region.id)
+  const sheet = [...(current.info?.ownRegions ?? []), ...(current.info?.vassalRegions ?? []), ...(current.info?.borderRegions ?? [])].find((item) => item.id === region.id)
   els.selected.append(h("h2", {}, `${region.name} (region ${region.id})`))
   // Each figure's name carries its hover text.
   const word = (key: string, label: string): HTMLElement => h("span", { class: "term", ...tipAttrs("region-var", key) }, label)
   const facts: (Node | string)[][] = [
     [word("terrain", "Terrain"), `: ${region.terrain}`],
-    [word("owner", "Owner"), `: ${region.ownerName ?? "unclaimed"}`],
+    [word("owner", "Owner"), `: ${region.ownerName ?? "unclaimed"}${region.overlord ? ` (vassal of ${region.overlord.name})` : ""}`],
   ]
   if (sheet) {
     const harvest = sheet.harvestEvery ? ` (${sheet.harvestFood} food every ${sheet.harvestEvery} ticks, next in ${sheet.harvestIn})` : ""
@@ -1293,11 +1327,14 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     button.addEventListener("click", () => fill(text))
     els.selected.append(button)
   }
-  if (region.ownerId === me) {
+  const myStatus = current.info?.status
+  // A victor commands its vassals' regions as its own.
+  const commanded = region.ownerId === me || (current.info?.vassalRegions.some((item) => item.id === region.id) ?? false)
+  if (commanded) {
     quick("Develop", `develop farm at ${region.name} with 5 workers`)
     quick("Mine", `mine ore at ${region.name} with 5 workers`)
-    quick("Enlist", `enlist 5 workers at ${region.name}`)
-    const mine = current.info?.ownRegions.find((item) => item.id === region.id)
+    if (!myStatus?.overlord) quick("Enlist", `enlist 5 workers at ${region.name}`)
+    const mine = [...(current.info?.ownRegions ?? []), ...(current.info?.vassalRegions ?? [])].find((item) => item.id === region.id)
     if (mine && mine.soldiers > 0) quick("Quell", `quell ${Math.min(10, mine.soldiers)} soldiers at ${region.name}`)
     quick("Settle", `settle 5 workers at ${region.name}`)
     quick("Train", `train ${region.name} with 10 ore and 5 workers`)
@@ -1313,18 +1350,24 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     }
   } else {
     const status = current.info?.status
-    const atWarWith = region.ownerName !== null && (status?.wars.some((item) => item.name === region.ownerName) ?? false)
-    const alliedWith = region.ownerName !== null && (status?.alliances.some((item) => item.name === region.ownerName) ?? false)
-    // Unclaimed land can be attacked at any time; another nation's only once war is declared on it.
-    if (region.ownerName === null || atWarWith) quick("Attack", `attack ${region.name} with 10 soldiers`)
-    if (region.ownerName && status) {
-      if (atWarWith) quick("Declare peace", `declare peace with ${region.ownerName}`)
-      else quick("Declare war", `declare war on ${region.ownerName}`)
-      if (!alliedWith) quick("Declare alliance", `declare alliance with ${region.ownerName} for 100 ticks`)
+    // A vassal's land stands with its victor: war, peace and alliances are with the victor.
+    const stands = region.overlord?.name ?? region.ownerName
+    const atWarWith = stands !== null && (status?.wars.some((item) => item.name === stands) ?? false)
+    const alliedWith = stands !== null && (status?.alliances.some((item) => item.name === stands) ?? false)
+    const isVassal = status?.overlord != null
+    // Unclaimed land can be attacked at any time; another nation's only once war is declared on it. A vassal cannot attack at all.
+    if (!isVassal && (region.ownerName === null || atWarWith)) quick("Attack", `attack ${region.name} with 10 soldiers`)
+    if (stands && status && !isVassal) {
+      const lordIsBot = current.map.nations.find((item) => item.id === (region.overlord?.id ?? region.ownerId))?.isBot ?? false
+      if (atWarWith) {
+        quick("Declare peace", `declare peace with ${stands}`)
+        if (!lordIsBot) quick("Declare surrender", `declare surrender to ${stands}`)
+      } else quick("Declare war", `declare war on ${stands}`)
+      if (!alliedWith) quick("Declare alliance", `declare alliance with ${stands} for 100 ticks`)
     }
     // An ally's land can be sent goods, from any region of yours with a route through friendly land.
     const source = current.info?.ownRegions[0]
-    if (source && region.ownerName && current.info?.status.alliances.some((item) => item.name === region.ownerName)) {
+    if (source && region.ownerName && current.info?.status.alliances.some((item) => item.name === stands)) {
       quick("Send food here", `move 10 food from ${source.name} to ${region.name}`)
     }
   }
@@ -1364,6 +1407,15 @@ function renderRequests(current: StateMsg): void {
       accept.addEventListener("click", () => reply(true))
       decline.addEventListener("click", () => reply(false))
       const holds = `They hold ${request.fromRegions} region${request.fromRegions === 1 ? "" : "s"} and ${request.fromWealth} wealth.`
+      if (request.kind === "surrender") {
+        return h(
+          "div",
+          { class: "request" },
+          h("p", {}, h("strong", {}, request.fromName), ` offers to surrender to you. ${holds}`),
+          h("p", { class: "effects" }, `Accepting ends your war and makes them your vassal: half of their wealth comes to you at once, they keep their land, and they stand where you stand in war, peace and alliance. They can no longer enlist, attack or declare anything, half of what they earn is yours, and you may give orders in their regions. Their land does not count towards your skill or your regions. Declining keeps the war on, and they cannot offer again for a while. Answer by tick ${request.expiresTick}.`),
+          h("div", { class: "actions" }, accept, decline),
+        )
+      }
       if (request.kind === "peace") {
         return h(
           "div",
@@ -1438,9 +1490,11 @@ function renderPanel(current: StateMsg): void {
         ["Actions in progress", `${status.slotsUsed} / ${status.maxActions}`],
         ["Regions", String(status.regions)],
         ["Population", String(status.population)],
+        ...(status.overlord ? ([["Vassal of", `${status.overlord} (half of your earnings go to them)`]] as [string, string][]) : []),
+        ...(status.vassals.length ? ([["Vassals", status.vassals.join(", ")]] as [string, string][]) : []),
         ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (until tick ${item.endsTick})`).join(", ") : "none"],
         ["Wars", status.wars.length ? status.wars.map((item) => `${item.name} (since tick ${item.sinceTick}${item.declaredByUs ? ", declared by you" : ""})`).join(", ") : "none"],
-        ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.kind === "peace" ? "peace to" : "alliance to"} ${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
+        ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.kind === "peace" ? "peace to" : item.kind === "surrender" ? "surrender to" : "alliance to"} ${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),
         ["Conflicts", info.conflicts.length ? info.conflicts.map((item) => `${item.kind} in ${item.regionName} (${item.intensity})`).join("; ") : "none"],
       ]),
     ),
@@ -1455,12 +1509,16 @@ function renderPanel(current: StateMsg): void {
         h("ul", {}, ...group.lines.map((line) => {
           const key = orderTipKey(line)
           // The order's name in bold: "declare war", "sail boat", or the first word.
-          const name = /^(?:declare (?:war|peace|alliance)|(?:quell|assemble|fish|sail|land) boat|\S+)/.exec(line)?.[0] ?? ""
+          const name = /^(?:declare (?:war|peace|alliance|surrender)|(?:quell|assemble|fish|sail|land) boat|\S+)/.exec(line)?.[0] ?? ""
           return h("li", key ? tipAttrs("order", key) : {}, h("strong", {}, name), line.slice(name.length))
         })),
       )),
     )
   els.own.replaceChildren(table(info.ownRegions, false))
+  // A victor sees its vassals' regions too, since it may give orders in them.
+  els.vassalTitle.hidden = info.vassalRegions.length === 0
+  els.vassal.hidden = info.vassalRegions.length === 0
+  els.vassal.replaceChildren(...(info.vassalRegions.length ? [table(info.vassalRegions, true)] : []))
   els.border.replaceChildren(info.borderRegions.length ? table(info.borderRegions, true) : h("p", { class: "hint" }, "None."))
 }
 
@@ -1508,7 +1566,8 @@ function disarmCancel(): void {
 
 function taxSummary(economy: StatusView["economy"]): string {
   const morale = economy.moraleLoss > 0 ? `-${economy.moraleLoss} morale per region` : economy.moraleLoss < 0 ? `+${-economy.moraleLoss} morale per region` : "no morale change"
-  return `Each tick: +${economy.income} from taxes, -${economy.upkeep} upkeep, ${morale}.`
+  const tribute = economy.tribute > 0 ? `, ${economy.tribute} of it to your victor` : ""
+  return `Each tick: +${economy.income} from taxes${tribute}, -${economy.upkeep} upkeep, ${morale}.`
 }
 
 function pairs(rows: [string, string][]): HTMLElement[] {
@@ -1818,7 +1877,7 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "region" && state) {
     const region = state.map.regions.find((item) => String(item.id) === key)
     if (!region) return null
-    const sheet = [...(state.info?.ownRegions ?? []), ...(state.info?.borderRegions ?? [])].find((item) => item.id === region.id)
+    const sheet = [...(state.info?.ownRegions ?? []), ...(state.info?.vassalRegions ?? []), ...(state.info?.borderRegions ?? [])].find((item) => item.id === region.id)
     const hover = regionHover(region, sheet)
     return [h("strong", { class: "tip-title" }, hover.title), ...hover.lines.map((text) => h("p", {}, text))]
   }

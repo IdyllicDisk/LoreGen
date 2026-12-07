@@ -559,7 +559,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (typeof d.focus === "string" && (FOCI as readonly string[]).includes(d.focus)) draft.focus = d.focus as (typeof FOCI)[number]
     if (d.unit === "workers" || d.unit === "soldiers" || isResource(d.unit)) draft.unit = d.unit
     if (typeof d.allyNationId === "string" && d.allyNationId.length <= 64) draft.allyNationId = d.allyNationId
-    if (d.stance === "war" || d.stance === "peace" || d.stance === "alliance") draft.stance = d.stance
+    if (d.stance === "war" || d.stance === "peace" || d.stance === "alliance" || d.stance === "surrender") draft.stance = d.stance
     return draft
   }
 
