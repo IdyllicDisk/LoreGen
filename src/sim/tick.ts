@@ -6,7 +6,7 @@ import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./envi
 import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { reapBoats } from "./boats.js"
 import { checkEnding, declareEnding } from "./ending.js"
-import { applyPopulationGrowth } from "./population.js"
+import { applyPopulationGrowth, hungerAtStart } from "./population.js"
 import type { Outcome, World } from "./types.js"
 
 export interface TickReport {
@@ -18,6 +18,8 @@ export function advanceTick(world: World): TickReport {
   // A finished game stays exactly as it ended.
   if (world.gameOver) return { tick: world.tick, outcomes: [] }
   world.tick += 1
+  // Which regions and boats begin the tick with no food. Health goes by this, whatever the tick does to the stores.
+  const hungry = hungerAtStart(world)
   // Bots note every invasion under way before anything resolves, so failed ones are remembered too.
   if (world.botsEnabled) {
     ensureBotMemory(world)
@@ -28,9 +30,9 @@ export function advanceTick(world: World): TickReport {
   regrowFarmability(world)
   if (world.randomEvents) {
     applyEnvironment(world)
-    recoverQuietRegions(world)
+    recoverQuietRegions(world, hungry)
   }
-  if (world.populationGrowth !== false) applyPopulationGrowth(world)
+  if (world.populationGrowth !== false) applyPopulationGrowth(world, hungry)
   const outcomes = [...applyCancellations(world), ...interruptBrokenOrders(world), ...resolveDueOrders(world)]
   reapBoats(world)
   endWarsOfFallen(world)

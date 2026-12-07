@@ -2,6 +2,7 @@ import {
   BANDIT_STEAL_MAX,
   FARMABILITY_REGROW_TICKS,
   FARMABILITY_REGROWTH,
+  HARSH_WEATHER_HEALTH_LOSS,
   RAIN_FARMABILITY_GAIN,
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
@@ -16,10 +17,13 @@ import {
   SOLDIER_DEATH_MORALE_LOSS,
   UNREST_MIN_PEOPLE,
   banditChance,
+  harshWeather,
   wornFarmability,
 } from "./formulas.js"
 import { pressureBoatConflict, recoverBoats, spawnBoatThreats } from "./boats.js"
 import { committedPeople, injureCommitted } from "./orders.js"
+import { hungerAtStart } from "./population.js"
+import type { HungerAtStart } from "./population.js"
 import { pushLog } from "./map.js"
 import { clamp, hashRandom } from "./rng.js"
 import { RESOURCE_KINDS } from "./types.js"
@@ -35,6 +39,8 @@ export function applyEnvironment(world: World): void {
   for (const region of world.regions) {
     driftWeather(world, region)
     driftCondition(world, region)
+    // Snow, heat and storms wear down the people of a region somebody holds.
+    if (region.ownerId && harshWeather(region.condition)) region.health = clamp(region.health - HARSH_WEATHER_HEALTH_LOSS, 0, 100)
     if (region.condition === "rain") region.farmability = Math.min(1, region.farmability + RAIN_FARMABILITY_GAIN)
     if (region.condition === "storm") region.farmability = wornFarmability(region.farmability, STORM_FARMABILITY_LOSS)
     if (region.condition === "snow") region.farmability = wornFarmability(region.farmability, SNOW_FARMABILITY_LOSS)
@@ -212,14 +218,15 @@ function pressureRiot(world: World, regionId: number, conflict: { intensity: num
   conflict.intensity += region.morale >= 50 ? -6 : 2
 }
 
-export function recoverQuietRegions(world: World): void {
+/** Calm mends morale and health. Health also needs food: a region (or boat) that began the tick with none (`hungry`) mends no health. */
+export function recoverQuietRegions(world: World, hungry: HungerAtStart = hungerAtStart(world)): void {
   for (const region of world.regions) {
     if (!region.ownerId) continue
     const has = (kind: "riot" | "bandits") => world.conflicts.some((conflict) => conflict.regionId === region.id && conflict.kind === kind)
     const bandits = has("bandits")
     // A riot costs health and soldiers but no longer morale, so morale may mend during one: that is how a riot is ended.
     if (!bandits && region.morale < 70 && region.resources.food > 0) region.morale = Math.min(70, region.morale + 1)
-    if (!bandits && !has("riot") && region.health < 80) region.health = Math.min(80, region.health + 1)
+    if (!hungry.regions.has(region.id) && !bandits && !has("riot") && region.health < 80) region.health = Math.min(80, region.health + 1)
   }
-  recoverBoats(world)
+  recoverBoats(world, hungry)
 }

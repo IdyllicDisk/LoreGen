@@ -76,12 +76,14 @@ import { applyEnvironment, maybeSpawnThreats, maybeWildlife, recoverQuietRegions
 import {
   BANDIT_MAX_SOLDIERS,
   BANDIT_STEAL_MAX,
+  HARSH_WEATHER_HEALTH_LOSS,
   RIOT_HEALTH_LOSS_MAX,
   RIOT_MORALE_BELOW,
   RIOT_SOLDIER_KILL_CHANCE,
   SOLDIER_DEATH_MORALE_LOSS,
   UNREST_MIN_PEOPLE,
   banditChance,
+  harshWeather,
 } from "./formulas.js"
 import { MAX_REGIONS, MIN_REGIONS, regionCountFor } from "./mapgen.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
@@ -390,7 +392,7 @@ test("each birth costs one food, and a region with no food left stops growing", 
   }
   assert.equal(region.workers, before, "no food, no births")
 
-  Object.assign(region, { workers: 12, soldiers: 8, popMax: 100, morale: 100 }) // room to grow again
+  Object.assign(region, { workers: 12, soldiers: 8, popMax: 100, morale: 100, health: 100 }) // room to grow again, and the hunger above has worn the health down
   const people = region.workers + region.soldiers
   let allowed = 0
   for (let i = 0; i < 600; i++) {
@@ -2479,7 +2481,8 @@ test("a riot needs 20 workers and farmers and morale under 28, and costs health 
     region.morale = 20
     const soldiers = region.soldiers
     applyEnvironment(world)
-    lossSeen.add(100 - region.health)
+    // Weather may take a point of its own; only the riot's share is counted here.
+    lossSeen.add(100 - region.health - (harshWeather(region.condition) ? HARSH_WEATHER_HEALTH_LOSS : 0))
     const died = soldiers - region.soldiers
     assert.ok(died === 0 || died === 1)
     kills += died

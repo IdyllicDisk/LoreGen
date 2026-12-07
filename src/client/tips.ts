@@ -145,7 +145,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   weather: {
     title: "Temperature and weather",
-    text: "Farming suits 8 to 26 degrees best and falls off in cold and heat. Rain refills farmability. Storms and snow slow travel by 40% and weaken attackers, and rain or heat slow it by 15%.",
+    text: "Farming suits 8 to 26 degrees best and falls off in cold and heat. Rain refills farmability. Storms and snow slow travel by 40% and weaken attackers, and rain or heat slow it by 15%. Snow, heat and storms also cost every region a nation holds 1 health a tick.",
   },
   workers: {
     title: "Workers",
@@ -173,7 +173,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   health: {
     title: "Health",
-    text: "0 to 100. Scales both fighting strength and population growth. It recovers slowly, up to 80, while the region is calm, and falls during riots.",
+    text: "0 to 100. Scales both fighting strength and population growth. It recovers 1 a tick, up to 80, while the region is calm and began the tick with food, and every worker born adds 1 (up to 100). It falls 3 to 6 a tick in a region or boat that began the tick with no food, 1 a tick under snow, heat or a storm, and 1 to 3 a tick during riots.",
   },
   morale: {
     title: "Morale",
@@ -181,11 +181,11 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   boat: {
     title: "Boat",
-    text: "A boat floats off the shores of a region and carries workers, soldiers, farmers and goods. Its people eat 1 food per 20 each tick, and it suffers hunger, bandits and riots like a region, but nobody is born aboard. Click it to give it orders: Fish, Sail or Land. A boat with nobody left aboard drifts away. You can see what is aboard another nation's boat when it lies off a region next to one of your boats.",
+    text: "A boat floats off the shores of a region and carries workers, soldiers, farmers and goods. Its people eat 1 food per 20 each tick, and it suffers hunger, bandits and riots like a region (a boat that begins a tick with no food loses 3 to 6 health), but nobody is born aboard. Click it to give it orders: Fish, Sail or Land. A boat with nobody left aboard drifts away. You can see what is aboard another nation's boat when it lies off a region next to one of your boats.",
   },
   food: {
     title: "Food",
-    text: "The region's store. Births need it and grow in proportion to it, and people eat 1 per 20 of them each tick. At zero, morale falls. Made by farmers and farm Develop, or bought with Trade.",
+    text: "The region's store. Births need it and grow in proportion to it, and people eat 1 per 20 of them each tick. At zero, morale falls by 1 a tick, and a region that began the tick with none loses 3 to 6 health. Made by farmers and farm Develop, or bought with Trade.",
   },
   timber: { title: "Timber", text: "The region's stock. Expand spends 1 per point of population max. Develop sells it for 2 wealth each. Mine adds to it." },
   ore: { title: "Ore", text: "The region's stock. Train spends 1 per point of training. Develop sells it for 3 wealth each. Mine adds to it." },

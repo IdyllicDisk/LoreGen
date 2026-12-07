@@ -481,6 +481,26 @@ export function workerGrowth(population: number, popMax: number, morale: number,
 /** Morale a region loses each tick while it has no food. */
 export const STARVATION_MORALE_LOSS = 1
 
+/** A region or boat that begins a tick with no food loses this much health at the least, and this much at the most. */
+export const HUNGER_HEALTH_LOSS_MIN = 3
+export const HUNGER_HEALTH_LOSS_MAX = 6
+
+/** Health lost to hunger for a `roll` between 0 and 1: a whole number from HUNGER_HEALTH_LOSS_MIN to HUNGER_HEALTH_LOSS_MAX. */
+export function hungerHealthLoss(roll: number): number {
+  const span = HUNGER_HEALTH_LOSS_MAX - HUNGER_HEALTH_LOSS_MIN + 1
+  return HUNGER_HEALTH_LOSS_MIN + Math.min(span - 1, Math.floor(clamp(roll, 0, 1) * span))
+}
+
+/** Health an owned region loses each tick while snow, heat or a storm lies over it. */
+export const HARSH_WEATHER_HEALTH_LOSS = 1
+
+export function harshWeather(condition: WeatherCondition): boolean {
+  return condition === "snow" || condition === "heat" || condition === "storm"
+}
+
+/** Health a region gains for each worker born in it. Health tops out at 100. */
+export const HEALTH_PER_BIRTH = 1
+
 /** Food each newborn worker costs. */
 export const FOOD_PER_BIRTH = 1
 

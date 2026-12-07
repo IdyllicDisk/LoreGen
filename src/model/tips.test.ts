@@ -35,6 +35,10 @@ import {
   BASE_SKILL,
   SKILL_REGIONS,
   STARVATION_MORALE_LOSS,
+  HARSH_WEATHER_HEALTH_LOSS,
+  HEALTH_PER_BIRTH,
+  HUNGER_HEALTH_LOSS_MAX,
+  HUNGER_HEALTH_LOSS_MIN,
   ASSEMBLE_TICKS,
   LAND_TICKS,
   SAIL_LENGTH_PER_TICK,
@@ -188,6 +192,11 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(conflicts.includes(`steal 1 to ${BANDIT_STEAL_MAX} of one resource`))
   assert.ok(conflicts.includes(`${BANDIT_MAX_SOLDIERS + 1} soldiers drive them out`))
   assert.ok(conflicts.includes(`below ${RIOT_MORALE_BELOW} morale`) && conflicts.includes(`cost 1 to ${RIOT_HEALTH_LOSS_MAX} health`))
+  const health = REGION_TIPS.health!.text
+  assert.ok(health.includes(`falls ${HUNGER_HEALTH_LOSS_MIN} to ${HUNGER_HEALTH_LOSS_MAX} a tick in a region or boat that began the tick with no food`))
+  assert.ok(health.includes(`${HARSH_WEATHER_HEALTH_LOSS} a tick under snow, heat or a storm`))
+  assert.ok(health.includes(`every worker born adds ${HEALTH_PER_BIRTH}`))
+  assert.ok(REGION_TIPS.food!.text.includes(`loses ${HUNGER_HEALTH_LOSS_MIN} to ${HUNGER_HEALTH_LOSS_MAX} health`))
   const morale = REGION_TIPS.morale!.text
   assert.ok(morale.includes(`Below ${RIOT_MORALE_BELOW} a riot can start`))
   assert.ok(morale.includes(`${SOLDIER_DEATH_MORALE_LOSS} when wildlife strikes or a rioter kills a soldier`))

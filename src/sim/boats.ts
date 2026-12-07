@@ -8,6 +8,7 @@ import {
   RIOT_SOLDIER_KILL_CHANCE,
   SOLDIER_DEATH_MORALE_LOSS,
   STARVATION_MORALE_LOSS,
+  hungerHealthLoss,
   UNREST_MIN_PEOPLE,
   banditChance,
   battleOutcome,
@@ -22,6 +23,7 @@ import {
   unrestOn,
 } from "./formulas.js"
 import type { BattleCalc } from "./formulas.js"
+import type { HungerAtStart } from "./population.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { addSoldiers, assaultRegion, atWar, pushOrder, record, reservedHeadcount, warRequiredReason, whole } from "./orders.js"
 import type { AcceptResult } from "./orders.js"
@@ -643,8 +645,12 @@ export function finishBoatOrderLost(world: World, order: GameOrder): Outcome {
 // ---- life aboard ------------------------------------------------------------------------------------------------
 
 /** Everyone aboard eats (the boat's people never multiply), and a boat with no food left loses morale. */
-export function feedBoats(world: World): void {
+export function feedBoats(world: World, hungry?: HungerAtStart): void {
   for (const boat of afloatBoats(world)) {
+    // A boat that began the tick with no food loses 3 to 6 health, the same as a region.
+    if (hungry ? hungry.boats.has(boat.id) : boat.resources.food <= 0) {
+      boat.health = clamp(boat.health - hungerHealthLoss(hashRandom(world.seed, world.tick, `hunger:b${boat.id}`)), 0, 100)
+    }
     const people = boatPeopleOf(boat) + crewAway(world, boat.id)
     boat.resources.food -= Math.min(boat.resources.food, foodUpkeep(people))
     if (boat.resources.food <= 0) boat.morale = Math.max(0, boat.morale - STARVATION_MORALE_LOSS)
@@ -716,13 +722,14 @@ export function pressureBoatConflict(world: World, conflict: { kind: "bandits" |
   conflict.intensity += boat.morale >= 50 ? -6 : 2
 }
 
-/** Calm mends morale and health aboard, on the rules of a region: bandits stop both, a riot stops only health, and no food stops morale. */
-export function recoverBoats(world: World): void {
+/** Calm mends morale and health aboard, on the rules of a region: bandits stop both, a riot stops only health, and no food stops both. */
+export function recoverBoats(world: World, hungry?: HungerAtStart): void {
   for (const boat of afloatBoats(world)) {
+    const fed = hungry ? !hungry.boats.has(boat.id) : boat.resources.food > 0
     const bandits = world.conflicts.some((conflict) => conflict.boatId === boat.id && conflict.kind === "bandits")
     const riot = world.conflicts.some((conflict) => conflict.boatId === boat.id && conflict.kind === "riot")
     if (!bandits && boat.morale < 70 && boat.resources.food > 0) boat.morale = Math.min(70, boat.morale + 1)
-    if (!bandits && !riot && boat.health < 80) boat.health = Math.min(80, boat.health + 1)
+    if (fed && !bandits && !riot && boat.health < 80) boat.health = Math.min(80, boat.health + 1)
   }
 }
 

@@ -13,13 +13,20 @@ export { checkEnding, declareEnding, fullyAllied, isEliminated, survivors } from
 export { buildInfo, endingFor, formatInfo, publicMap, statusFor, visibleLog } from "./view.js"
 export type { AllianceRequestView, BoatPublic, BoatSheet, EndingView, InfoReport, StatusView, RegionPublic } from "./view.js"
 export { generateRegions } from "./mapgen.js"
-export { applyPopulationGrowth } from "./population.js"
+export { applyPopulationGrowth, hungerAtStart } from "./population.js"
+export type { HungerAtStart } from "./population.js"
 export {
   workerGrowth,
   foodUpkeep,
   FOOD_UPKEEP_DIVISOR,
   FOOD_PER_BIRTH,
   STARVATION_MORALE_LOSS,
+  HUNGER_HEALTH_LOSS_MIN,
+  HUNGER_HEALTH_LOSS_MAX,
+  hungerHealthLoss,
+  HARSH_WEATHER_HEALTH_LOSS,
+  harshWeather,
+  HEALTH_PER_BIRTH,
   mineYieldAmount,
   workDurationTicks,
   enlistDurationTicks,
