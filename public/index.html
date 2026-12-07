@@ -128,7 +128,13 @@
           <label>Admin key
             <input id="admin-key" type="password" maxlength="128" autocomplete="off">
           </label>
-          <button type="submit" id="admin-submit">Restart the world</button>
+          <label>Tick length, in whole seconds (1 to 86400)
+            <input id="admin-seconds" type="number" min="1" max="86400" step="1" inputmode="numeric">
+          </label>
+          <div class="row">
+            <button type="submit" id="admin-speed">Set tick length</button>
+            <button type="submit" id="admin-submit">Restart the world</button>
+          </div>
         </form>
         <p id="admin-msg" class="msg" role="status"></p>
       </section>

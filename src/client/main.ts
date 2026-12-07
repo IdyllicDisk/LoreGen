@@ -433,6 +433,7 @@ const els = {
   adminForm: $<HTMLFormElement>("admin-form"),
   adminKey: $<HTMLInputElement>("admin-key"),
   adminSubmit: $<HTMLButtonElement>("admin-submit"),
+  adminSeconds: $<HTMLInputElement>("admin-seconds"),
   adminMsg: $("admin-msg"),
   tabGlobal: $<HTMLButtonElement>("tab-global"),
   tabPrivate: $<HTMLButtonElement>("tab-private"),
@@ -1756,12 +1757,30 @@ function disarmAdmin(): void {
 }
 els.adminToggle.addEventListener("click", () => {
   els.admin.hidden = !els.admin.hidden
-  if (!els.admin.hidden) els.adminKey.focus()
+  if (!els.admin.hidden) {
+    // Show the pace now in force, as a starting point to edit.
+    if (!els.adminSeconds.value && state) els.adminSeconds.placeholder = String(Math.round(state.tickMs / 1000))
+    els.adminKey.focus()
+  }
 })
 els.adminForm.addEventListener("submit", (event) => {
   event.preventDefault()
   if (!els.adminKey.value) {
     say(els.adminMsg, "Enter the admin key.", false)
+    return
+  }
+  // The first button, which Enter presses, sets the tick length. The second restarts the world.
+  const restart = (event as SubmitEvent).submitter === els.adminSubmit
+  if (!restart) {
+    disarmAdmin()
+    const text = els.adminSeconds.value.trim()
+    const seconds = /^\d+$/.test(text) ? Number(text) : Number.NaN
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+      say(els.adminMsg, "A tick must last a whole number of seconds, from 1 to 86400.", false)
+      return
+    }
+    els.adminMsg.textContent = ""
+    send({ type: "admin", action: "speed", seconds, key: els.adminKey.value })
     return
   }
   if (adminArmed === null) {

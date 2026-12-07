@@ -83,6 +83,9 @@ function worldGeometryJson(): string {
 
 const RATE_WINDOW_MS = 10_000
 const RATE_MAX_MESSAGES = 40
+/** The tick lengths an admin may set, in whole seconds. */
+export const ADMIN_MIN_TICK_SECONDS = 1
+export const ADMIN_MAX_TICK_SECONDS = 86_400
 const ADMIN_FAIL_LIMIT = 5
 const ADMIN_FAIL_WINDOW_MS = 10 * 60_000
 const MAX_TIMER_MS = 2_147_000_000
@@ -219,7 +222,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
    * It never speeds back up. The new pace applies from the next tick on.
    */
   function adjustCampaignSpeed(): void {
-    if (flow.phase !== "playing" || flow.mode !== "campaign") return
+    if (flow.phase !== "playing" || flow.mode !== "campaign" || flow.tickPinned) return
     // Bots do not count, nor does a player who has been wiped out (no region, boat or order left), nor a vassal: its
     // skill neither helps a stage along nor counts among the players who have to reach it.
     const skills = world.nations.filter((nation) => !nation.isBot && !isVassal(nation) && !isEliminated(world, nation.id)).map((nation) => nation.skill)
@@ -239,6 +242,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     const mode = modeById(winningMode(flow))!
     flow.phase = "playing"
     flow.mode = mode.id
+    delete flow.tickPinned
     flow.tickMs = mode.tickSeconds * 1000
     tickMs = flow.tickMs
     lastTickAt = now()
@@ -503,6 +507,29 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     return `${reason} with a new map (${world.regions.length} regions). ${discarded} player(s) must claim nations again.`
   }
 
+  /**
+   * Admin: sets the length of a tick, in whole seconds. The countdown to the next tick starts again from now, so a shorter
+   * tick never makes the server race through the time that has already passed. In a campaign this also stops the pace
+   * from slowing itself as nations grow (see adjustCampaignSpeed): the admin's number stays until the game ends.
+   */
+  function setTickSeconds(raw: unknown): [boolean, string] {
+    if (typeof raw !== "number" || !Number.isInteger(raw) || raw < ADMIN_MIN_TICK_SECONDS || raw > ADMIN_MAX_TICK_SECONDS) {
+      return [false, `A tick must last a whole number of seconds, from ${ADMIN_MIN_TICK_SECONDS} to ${ADMIN_MAX_TICK_SECONDS}.`]
+    }
+    if (flow.phase !== "playing") return [false, "The game has not begun: the speed is set by the vote until it does."]
+    flow.tickMs = raw * 1000
+    flow.tickPinned = true
+    tickMs = flow.tickMs
+    lastTickAt = now()
+    log(`Admin: one tick every ${raw}s.`)
+    pushLog(world, { tick: world.tick, audience: "public", text: `An admin changed the pace: from now on there is one tick every ${paceWords(raw)}.` })
+    saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
+    broadcast()
+    schedule()
+    const note = flow.mode === "campaign" ? " The campaign no longer slows itself as nations grow." : ""
+    return [true, `One tick every ${paceWords(raw)} from now on.${note}`]
+  }
+
   async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
     const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
     if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
@@ -515,6 +542,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       return reply(false, "That key is not valid.")
     }
     adminFailures = []
+    if (message.action === "speed") return reply(...setTickSeconds(message.seconds))
     if (message.action !== "reset") return reply(false, "Unknown admin action.")
     try {
       reply(true, await resetWorld())

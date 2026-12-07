@@ -1364,6 +1364,108 @@ test("a campaign is not pushed on by the skill of a vassal", async () => {
   }
 })
 
+test("an admin can set the tick length to any whole number of seconds from 1 to 86400, and it is saved and announced", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123", now: clk.now })
+    const { client } = await join(server)
+    assert.equal(server.tickMsNow, 60_000)
+    const ask = async (extra: Record<string, unknown>) => {
+      client.send({ type: "admin", action: "speed", key: "open-sesame-123", ...extra })
+      return client.next("admin")
+    }
+
+    // Anything but a whole number from 1 to 86400 is refused, and nothing changes.
+    for (const seconds of [0, -5, 86_401, 1.5, Number.NaN, "30", null, undefined, [30], 1e9]) {
+      const reply = await ask({ seconds })
+      assert.equal(reply.ok, false, `refused: ${String(seconds)}`)
+      assert.match(reply.message, /whole number of seconds, from 1 to 86400/)
+      assert.equal(server.tickMsNow, 60_000)
+    }
+    // A wrong key is refused first, whatever the number.
+    client.send({ type: "admin", action: "speed", key: "nope", seconds: 30 })
+    assert.match((await client.next("admin")).message, /not valid/)
+    assert.equal(server.tickMsNow, 60_000)
+
+    clk.advance(45_000)
+    const slow = await ask({ seconds: 86_400 })
+    assert.equal(slow.ok, true, slow.message)
+    assert.equal(server.tickMsNow, 86_400_000)
+    const state = await client.next("state", (m) => m.tickMs === 86_400_000)
+    assert.equal(state.nextTickAt, clk.now() + 86_400_000, "the countdown starts again from now")
+    assert.ok((state.log as { text: string }[]).some((entry) => /changed the pace.*one tick every 24 hours/.test(entry.text)))
+
+    const fast = await ask({ seconds: 1 })
+    assert.equal(fast.ok, true, fast.message)
+    assert.equal(server.tickMsNow, 1000)
+    assert.match(fast.message, /1 second from now on/)
+    const quick = await ask({ seconds: 37 })
+    assert.equal(quick.ok, true)
+    assert.equal(server.tickMsNow, 37_000)
+
+    // Shortening the tick does not make the server race through the time already passed.
+    clk.advance(36_000)
+    assert.equal(server.tickMsNow, 37_000)
+
+    // The pace is saved.
+    await client.close()
+    await server.close()
+    const again = await t.start({ adminKey: "open-sesame-123", now: clk.now })
+    assert.equal(again.tickMsNow, 37_000)
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the admin's tick length waits for the game to begin, and stops a campaign slowing itself", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now, adminKey: "open-sesame-123" })
+    await passMapVote(server, clk)
+    const alpha = await join(server, "Alpha Realm")
+    const beta = await join(server, "Beta Realm")
+
+    // Still in the lobby the vote sets the speed, so the admin has nothing to change yet.
+    alpha.client.send({ type: "admin", action: "speed", key: "open-sesame-123", seconds: 30 })
+    const early = await alpha.client.next("admin")
+    assert.equal(early.ok, false)
+    assert.match(early.message, /not begun/)
+
+    alpha.client.send({ type: "vote", mode: "campaign" })
+    await alpha.client.next("result")
+    clk.advance(LOBBY)
+    await server.checkFlow()
+    await alpha.client.next("state", (m) => flowOf(m).phase === "playing")
+    assert.equal(server.tickMsNow, 60_000)
+
+    alpha.client.send({ type: "admin", action: "speed", key: "open-sesame-123", seconds: 30 })
+    const set = await alpha.client.next("admin")
+    assert.equal(set.ok, true, set.message)
+    assert.match(set.message, /campaign no longer slows itself/)
+    assert.equal(server.tickMsNow, 30_000)
+
+    // Skills that would slow an ordinary campaign to hours change nothing now.
+    const nations = (name: string) => server.world.nations.find((nation) => nation.name === name)!
+    nations("Alpha Realm").max_regions = 15
+    nations("Beta Realm").max_regions = 15
+    await server.tickNow()
+    assert.equal(server.tickMsNow, 30_000, "the admin's number stands")
+
+    // And it stands across a restart.
+    await alpha.client.close()
+    await beta.client.close()
+    await server.close()
+    const again = await t.start({ lobbyMs: LOBBY, now: clk.now, adminKey: "open-sesame-123" })
+    assert.equal(again.tickMsNow, 30_000)
+    await again.tickNow()
+    assert.equal(again.tickMsNow, 30_000, "still pinned after the restart")
+  } finally {
+    await t.cleanup()
+  }
+})
+
 test("a tie goes to the mode that got there first, and no votes at all means classic", async () => {
   const t = await rig()
   const clk = clock()

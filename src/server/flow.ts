@@ -93,6 +93,8 @@ export interface Flow {
   mode: ModeId | null
   /** Wall-clock milliseconds per tick while playing. */
   tickMs: number
+  /** True once an admin has set the tick length by hand: a campaign then stops slowing itself by skill. Cleared when a game starts. */
+  tickPinned?: boolean
   /** When the game was found to be over, for the countdown to the next lobby. */
   endedAt: number | null
 }
@@ -257,5 +259,5 @@ export function restoreFlow(raw: unknown): Flow | null {
     }
   }
   const mapVoteSeq = typeof r.mapVoteSeq === "number" && Number.isFinite(r.mapVoteSeq) ? r.mapVoteSeq : 0
-  return { phase: r.phase, stage, lobbyEndsAt, mapVotes, mapVoteSeq, votes, voteSeq: r.voteSeq, mode, tickMs: Math.floor(r.tickMs), endedAt }
+  return { phase: r.phase, stage, lobbyEndsAt, mapVotes, mapVoteSeq, votes, voteSeq: r.voteSeq, mode, tickMs: Math.floor(r.tickMs), endedAt, ...(r.tickPinned === true ? { tickPinned: true } : {}) }
 }
