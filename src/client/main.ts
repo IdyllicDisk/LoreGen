@@ -74,6 +74,8 @@ interface StatusView {
   regions: number
   population: number
   orders: { id: string; text: string; resolvesAtTick: number; cancelAtTick: number | null; cancellable: boolean }[]
+  /** Commands that are no longer in progress, the most recent first. */
+  history: { id: string; text: string; startedTick: number; endedTick: number; outcome: "finished" | "cancelled" | "interrupted" }[]
   alliances: { name: string; endsTick: number }[]
   wars: { name: string; declaredByUs: boolean; sinceTick: number }[]
   allianceRequests: AllianceRequestView[]
@@ -370,6 +372,8 @@ let drawnKind: "random" | "world" | null = null
 let centred = false
 let chatMessages: ChatMsg[] = []
 let chatTab: "global" | "private" = "global"
+/** What the Chronicle card shows: the world's events, or the player's own finished commands. */
+let chronicleTab: "events" | "past" = "events"
 let chatPartner: string | null = null
 /** Highest message id the player has seen in each conversation ("global" or the other nation's id). */
 let chatRead: Record<string, number> = loadChatRead()
@@ -435,6 +439,8 @@ const els = {
   adminSubmit: $<HTMLButtonElement>("admin-submit"),
   adminSeconds: $<HTMLInputElement>("admin-seconds"),
   adminMsg: $("admin-msg"),
+  tabEvents: $<HTMLButtonElement>("tab-events"),
+  tabPast: $<HTMLButtonElement>("tab-past"),
   tabGlobal: $<HTMLButtonElement>("tab-global"),
   tabPrivate: $<HTMLButtonElement>("tab-private"),
   badgeGlobal: $("badge-global"),
@@ -1602,7 +1608,30 @@ function table(rows: RegionSheet[], showOwner: boolean): HTMLElement {
   )
 }
 
+const PAST_WORDS = { finished: "finished", cancelled: "cancelled", interrupted: "stopped" } as const
+
+/** One finished command, laid out like the "In progress" line of the nation card. */
+function pastItem(past: StatusView["history"][number]): HTMLElement {
+  const key = orderTipKey(past.text)
+  const text = h("span", key ? tipAttrs("order", key) : {}, past.text)
+  const body = past.outcome === "finished" ? text : h("s", key ? tipAttrs("order", key) : {}, past.text)
+  const how = h("span", { class: "how" }, `${PAST_WORDS[past.outcome]} on tick ${past.endedTick}, begun on tick ${past.startedTick}`)
+  return h("li", { class: "past" }, h("span", { class: "tick" }, `t${past.endedTick}`), body, how)
+}
+
 function renderLog(current: StateMsg): void {
+  const status = current.info?.status ?? null
+  // Spectators and players who have not founded a nation have no commands to look back on.
+  if (!status) chronicleTab = "events"
+  const past = chronicleTab === "past"
+  els.tabEvents.setAttribute("aria-selected", String(!past))
+  els.tabPast.setAttribute("aria-selected", String(past))
+  els.tabPast.disabled = status === null
+  if (past && status) {
+    // The newest is at the top and the oldest at the bottom.
+    els.log.replaceChildren(...(status.history.length ? status.history.map(pastItem) : [h("li", { class: "empty" }, "No command has finished yet.")]))
+    return
+  }
   const items = [...current.log].reverse().map((entry) => {
     const li = h("li", { class: entry.audience === "public" ? "" : "private" }, h("span", { class: "tick" }, `t${entry.tick}`), entry.text)
     if (entry.narration) li.append(h("em", {}, entry.narration))
@@ -1610,6 +1639,14 @@ function renderLog(current: StateMsg): void {
   })
   els.log.replaceChildren(...items)
 }
+
+function chooseChronicleTab(tab: "events" | "past"): void {
+  chronicleTab = tab
+  els.log.scrollTop = 0
+  if (state) renderLog(state)
+}
+els.tabEvents.addEventListener("click", () => chooseChronicleTab("events"))
+els.tabPast.addEventListener("click", () => chooseChronicleTab("past"))
 
 /** "5m 03s", or "2h 05m" for longer. */
 function leftText(ms: number): string {

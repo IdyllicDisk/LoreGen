@@ -3,7 +3,7 @@
 // materials and soldiers, attack, seek allies), scores each by its personality and its situation, and places the best
 // order the rules accept. Bots play by the same rules as players: everything goes through acceptOrder.
 
-import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, WAR_MORALE_PENALTY, QUELL_SURE_SOLDIERS, battleOutcome, farmQuality, foodUpkeep, mineYieldAmount, movementCost, populationOf, slotLimit } from "../formulas.js"
+import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, WAR_MORALE_PENALTY, QUELL_SURE_SOLDIERS, battleOutcome, farmQuality, foodUpkeep, mineYieldRaw, movementCost, populationOf, slotLimit } from "../formulas.js"
 import { acceptOrder, allianceBlockReason, atWar, peaceBlockReason, reservedHeadcount, slotsUsed } from "../orders.js"
 import { hashRandom } from "../rng.js"
 import type { Material, Nation, OrderDraft, Region, World } from "../types.js"
@@ -108,7 +108,7 @@ export function candidatesFor(world: World, nation: Nation): Candidate[] {
         for (const m of MATERIALS) {
           const special = m === "timber" ? p.forestry : m === "ore" ? p.metallurgy : p.masonry
           const desired = 12 + Math.round(22 * special + 12 * p.mining)
-          if (!busy(r, "mine", m) && r.resources[m] < desired && mineYieldAmount(workers, r.terrain, m, 0) > 0) {
+          if (!busy(r, "mine", m) && r.resources[m] < desired && mineYieldRaw(workers, r.terrain, m, 0) > 0) {
             add({ type: "mine", targetRegionId: r.id, focus: m, workers }, 12 + 25 * p.mining + 20 * special + (desired - r.resources[m]) * 0.9 - 15 * p.commerce, "build material reserves")
           }
           if (!busy(r, "develop", m) && r.resources[m] > 8 && nation.wealth < 60 + 70 * p.commerce) {

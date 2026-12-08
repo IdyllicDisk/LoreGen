@@ -33,6 +33,7 @@ import {
   enlistDurationTicks,
   foodUpkeep,
   mineYieldAmount,
+  mineYieldRaw,
   nationSize,
   normalizeWorld,
   playerSlotsFor,
@@ -957,6 +958,27 @@ test("mine adds materials to the region, with richer yields on suitable terrain"
   assert.equal(region.resources.ore, startOre + mineYieldAmount(10, "hills", "ore", 0))
   assert.equal(region.workers, startWorkers, "miners come home")
   assert.ok(world.log.some((entry) => entry.text.startsWith("Mined") && entry.audience === nation.id))
+})
+
+test("a mine order always brings in at least 1, even from poor terrain, a lone worker or total unrest", () => {
+  assert.equal(mineYieldRaw(1, "plains", "ore", 0), 0, "the unrounded yield of one worker on plains is nothing")
+  assert.equal(mineYieldAmount(1, "plains", "ore", 0), 1)
+  assert.equal(mineYieldAmount(3, "desert", "timber", 0), 1)
+  assert.equal(mineYieldAmount(10, "mountains", "stone", 100), 1, "total unrest still leaves 1")
+  assert.equal(mineYieldAmount(0, "mountains", "ore", 0), 0, "no workers, no yield")
+  assert.equal(mineYieldAmount(10, "mountains", "ore", 0), 20, "good yields are untouched")
+  assert.equal(mineYieldAmount(10, "plains", "ore", 0), 1, "10 workers at 0.15 each is 1.5, which rounds down to 1")
+
+  const world = quietWorld()
+  const { nation, region } = claim(world)
+  region.terrain = "plains"
+  const startOre = region.resources.ore
+  const accepted = acceptOrder(world, nation.id, { type: "mine", targetRegionId: region.id, workers: 1, focus: "ore" })
+  assert.ok(accepted.ok, accepted.ok ? "" : accepted.message)
+  assert.match(accepted.message, /Yield up to 1 ore/)
+  while (world.tick < accepted.order.resolvesAtTick) advanceTick(world)
+  assert.equal(region.resources.ore, startOre + 1)
+  assert.ok(world.log.some((entry) => entry.audience === nation.id && /Mined 1 /.test(entry.text)), "the nation is told")
 })
 
 test("train spends ore one-for-one on training, capped at 100", () => {

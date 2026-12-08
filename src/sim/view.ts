@@ -6,8 +6,9 @@ import { economyOf } from "./economy.js"
 import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
+import { boatOrderLine, orderText } from "./orderline.js"
 import { commandedIds, overlordOf, sovereignId, vassalsOf } from "./vassal.js"
-import type { Boat, GameOrder, LogEntry, Region, RequestKind, World } from "./types.js"
+import type { Boat, GameOrder, LogEntry, PastCommand, Region, RequestKind, World } from "./types.js"
 
 export interface RegionPublic {
   id: number
@@ -91,6 +92,8 @@ export interface StatusView {
   regions: number
   population: number
   orders: OrderView[]
+  /** Commands that are no longer in progress, the most recent first. */
+  history: PastCommand[]
   /** The nations this nation is allied with, and the tick at which each alliance ends. A vassal shows its victor's. */
   alliances: { name: string; endsTick: number }[]
   /** The nations this nation is at war with: who declared it, and since when. A vassal shows its victor's wars. */
@@ -238,11 +241,9 @@ export function statusFor(world: World, nationId: string): StatusView | null {
         resolvesAtTick: order.resolvesAtTick,
         cancelAtTick: order.cancelAtTick ?? null,
         cancellable: canCancel(world, order),
-        text:
-          order.boatId != null
-            ? boatOrderLine(world, order)
-            : orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount, order.stance),
+        text: orderText(world, order),
       })),
+    history: [...(nation.pastCommands ?? [])].reverse(),
     overlord: lord?.name ?? null,
     vassals: vassalsOf(world, nationId).map((item) => item.name),
     alliances: stands.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
@@ -355,16 +356,6 @@ function boatSheet(world: World, boat: Boat, own: boolean): BoatSheet {
   }
 }
 
-function boatOrderLine(world: World, order: GameOrder): string {
-  const target = world.regions.find((region) => region.id === order.targetRegionId)?.name ?? `region ${order.targetRegionId}`
-  const name = `Boat ${order.boatId}`
-  if (order.type === "assemble") return world.boats.some((boat) => boat.id === order.boatId && boat.readyTick === undefined) ? `load ${name} at ${target}` : `assemble ${name} at ${target}`
-  if (order.type === "fish") return `fish with ${name} off ${target} with ${order.lockedWorkers} workers`
-  if (order.type === "quell") return `quell unrest aboard ${name} off ${target} with ${order.lockedSoldiers} soldiers`
-  if (order.type === "sail") return `sail ${name} to ${target}`
-  return `land ${name} at ${target}`
-}
-
 export function formatInfo(info: InfoReport): string {
   const s = info.status
   const lines = [
@@ -444,39 +435,6 @@ function formatBoat(boat: BoatSheet, showState = true): string {
 
 function formatSheet(region: RegionSheet): string {
   return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling || region.aboard ? ` (including ${[region.onJobs || region.quelling ? `${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders` : "", region.aboard ? `${region.aboard} aboard boats` : ""].filter(Boolean).join(" and ")})` : ""}.`
-}
-
-function orderLine(
-  world: World,
-  type: string,
-  targetRegionId: number,
-  fromRegionId: number | null,
-  focus: string | null,
-  unit: string | null,
-  workers: number,
-  soldiers: number,
-  allyNationId: string | null,
-  amount?: number,
-  stance?: string,
-): string {
-  if (type === "declare") {
-    const other = allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"
-    if (stance === "war") return `declare war on ${other}`
-    if (stance === "peace") return `declare peace with ${other}`
-    if (stance === "surrender") return `declare surrender to ${other}`
-    return `declare alliance with ${other} for ${amount ?? 0} ticks`
-  }
-  const target = world.regions.find((region) => region.id === targetRegionId)?.name ?? `region ${targetRegionId}`
-  if (type === "develop") return `develop ${focus} at ${target} with ${workers} workers`
-  if (type === "enlist") return `enlist ${workers} workers at ${target}`
-  if (type === "quell") return `quell unrest at ${target} with ${soldiers} soldiers`
-  if (type === "settle") return `settle ${workers} workers as farmers at ${target}`
-  if (type === "trade") return `trade ${(amount ?? 0) * TRADE_WEALTH_PER_UNIT} wealth for ${amount ?? 0} ${unit} at ${target}`
-  if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
-  if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`
-  if (type === "move") return `move ${isResource(unit) ? amount ?? 0 : unit === "workers" ? workers : soldiers} ${unit} to ${target}`
-  const from = fromRegionId == null ? "" : ` from region ${fromRegionId}`
-  return `attack ${target}${from} with ${soldiers} soldiers`
 }
 
 export interface EndingView {

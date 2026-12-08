@@ -538,9 +538,19 @@ export const MINE_RATE: Record<Material, Record<Terrain, number>> = {
   stone: { mountains: 1.85, hills: 1.1, desert: 0.75, plains: 0.35, forest: 0.35, coast: 0.35 },
 }
 
-export function mineYieldAmount(workers: number, terrain: Terrain, material: Material, unrest: number): number {
+/** A mine order always brings in at least this much, however poor the terrain or great the unrest. */
+export const MINE_MIN_YIELD = 1
+
+/** What the workers dig before the minimum applies: poor terrain and unrest can round it down to nothing. */
+export function mineYieldRaw(workers: number, terrain: Terrain, material: Material, unrest: number): number {
   const calm = Math.max(0, 100 - unrest) / 100
   return Math.floor(Math.max(0, Math.floor(workers)) * MINE_RATE[material][terrain] * calm)
+}
+
+/** What a mine order yields: at least MINE_MIN_YIELD for any order with a worker on it. */
+export function mineYieldAmount(workers: number, terrain: Terrain, material: Material, unrest: number): number {
+  if (Math.floor(workers) < 1) return 0
+  return Math.max(MINE_MIN_YIELD, mineYieldRaw(workers, terrain, material, unrest))
 }
 
 /** Ticks for train, expand and bolster: two worker-ticks per unit of material, never under 2. More workers finish sooner. */

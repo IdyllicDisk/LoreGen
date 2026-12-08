@@ -176,8 +176,8 @@ footer { padding: 8px 16px 16px; text-align: right; }
 .card.ending { border-color: var(--accent); background: rgba(232, 185, 35, 0.1); }
 .card.ending.won h2 { color: var(--accent); font-size: 22px; }
 
-.chat .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
-.chat .tab {
+.chat .tabs, #chronicle .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.chat .tab, #chronicle .tab {
   border: 1px solid transparent;
   border-bottom: 0;
   border-radius: 6px 6px 0 0;
@@ -185,8 +185,11 @@ footer { padding: 8px 16px 16px; text-align: right; }
   padding: 6px 14px;
   margin-bottom: -1px;
 }
-.chat .tab[aria-selected="true"] { color: var(--accent); background: var(--panel-2); border-color: var(--line); }
-.chat .tab:disabled { opacity: 0.45; }
+.chat .tab[aria-selected="true"], #chronicle .tab[aria-selected="true"] { color: var(--accent); background: var(--panel-2); border-color: var(--line); }
+.chat .tab:disabled, #chronicle .tab:disabled { opacity: 0.45; }
+#log li.past s { color: var(--muted); }
+#log li.past .how { color: var(--muted); font-size: 12px; margin-left: 6px; }
+#log li.empty { color: var(--muted); font-style: italic; }
 .chat .badge {
   display: inline-block;
   min-width: 18px;

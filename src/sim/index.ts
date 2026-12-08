@@ -28,6 +28,8 @@ export {
   harshWeather,
   HEALTH_PER_BIRTH,
   mineYieldAmount,
+  mineYieldRaw,
+  MINE_MIN_YIELD,
   workDurationTicks,
   enlistDurationTicks,
   quellDurationTicks,
@@ -75,6 +77,8 @@ export { hashRandom } from "./rng.js"
 export { SLOT_CAP, MAX_PLAYERS, REGIONS_PER_PLAYER, PLAYER_STARTS, RESOURCE_KINDS, isResource } from "./types.js"
 export type { AllianceRequest, RequestKind, Stance, GameOver, World, OrderDraft, OrderType, Outcome, Region, Nation, GameOrder, DevelopFocus, Material, Resource } from "./types.js"
 export { pushLog } from "./map.js"
+export { archiveFinishedOrders, PAST_COMMAND_LIMIT } from "./history.js"
+export type { PastCommand, PastOutcome } from "./types.js"
 export { commandedIds, controls, isVassal, overlordOf, releaseVassalsOfFallen, sovereignId, vassalsOf } from "./vassal.js"
 export { applyEconomy, economyOf, nationSoldiers, peopleOnOrders, taxOf } from "./economy.js"
 export { BROKE_MORALE_LOSS, DEFAULT_TAX, clampTax, taxIncome, taxMoraleLoss, upkeepCost } from "./formulas.js"

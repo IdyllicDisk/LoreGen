@@ -134,6 +134,22 @@ export interface Nation {
    * victor in war, peace and alliance, pays it half of what it earns, and cannot enlist, attack or declare anything.
    */
   vassalOf?: string
+  /** The commands this nation has finished, oldest first: what the nation card showed while they were in progress. */
+  pastCommands?: PastCommand[]
+}
+
+/** How a command left the "in progress" list. */
+export type PastOutcome = "finished" | "cancelled" | "interrupted"
+
+/** A command that is no longer in progress, kept for the nation's history. */
+export interface PastCommand {
+  /** The order's id. */
+  id: string
+  /** The line the nation card showed while it was in progress, e.g. "develop farming at Fenmoor with 4 workers". */
+  text: string
+  startedTick: number
+  endedTick: number
+  outcome: PastOutcome
 }
 
 export interface GameOrder {
@@ -162,6 +178,10 @@ export interface GameOrder {
   cancelAtTick?: number
   /** True on an order that was called off (its status is then "interrupted"). */
   cancelled?: boolean
+  /** The words that describe the order, written when it was given (see orderText). Orders from older saves have none. */
+  line?: string
+  /** Set once the order has been copied into its nation's pastCommands, so that it is only ever copied once. */
+  archived?: boolean
   /** Materials committed up front by train, expand and bolster, the load of a move that carries a resource, the units a trade buys, or the length in ticks of the alliance an alliance order proposes. */
   amount?: number
 }

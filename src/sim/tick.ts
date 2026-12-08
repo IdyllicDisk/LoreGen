@@ -6,6 +6,7 @@ import { applyEnvironment, recoverQuietRegions, regrowFarmability } from "./envi
 import { endWarsOfFallen, expireAllianceRequests, expireAlliances, interruptBrokenOrders, refreshSkill, resolveDueOrders } from "./orders.js"
 import { reapBoats } from "./boats.js"
 import { announceDestroyed, checkEnding, declareEnding } from "./ending.js"
+import { archiveFinishedOrders } from "./history.js"
 import { releaseVassalsOfFallen } from "./vassal.js"
 import { applyPopulationGrowth, hungerAtStart } from "./population.js"
 import type { Outcome, World } from "./types.js"
@@ -42,6 +43,7 @@ export function advanceTick(world: World): TickReport {
   expireAllianceRequests(world)
   expireAlliances(world)
   for (const nation of world.nations) refreshSkill(world, nation)
+  archiveFinishedOrders(world)
   const ending = checkEnding(world)
   if (ending) {
     declareEnding(world, ending)

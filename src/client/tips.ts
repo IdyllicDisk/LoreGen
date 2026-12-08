@@ -23,7 +23,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
     title: "Mine",
     text: "Send idle workers to dig timber, ore or stone into the region's stock. It always takes 4 ticks, however many workers. Ore comes best from mountains and hills, timber from forest, stone from mountains and hills.",
     pros: "Stock feeds Train, Expand and Bolster, and can be sold later with Develop.",
-    cons: "It earns no wealth by itself, and poor terrain yields less than 1 per worker.",
+    cons: "It earns no wealth by itself, and poor terrain yields less than 1 per worker, though every Mine brings in at least 1.",
   },
   enlist: {
     title: "Enlist",

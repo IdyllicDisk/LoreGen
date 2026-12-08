@@ -1,4 +1,5 @@
 import { withSummary } from "./describe.js"
+import { orderText } from "./orderline.js"
 import {
   ALLIANCE_COOLDOWN_TICKS,
   ALLIANCE_MAX_TICKS,
@@ -648,6 +649,9 @@ export function pushOrder(world: World, fields: Omit<GameOrder, "id" | "status" 
     startedTick: world.tick,
     resolvesAtTick: world.tick + fields.duration,
   }
+  // What the nation card says about the order while it is in progress; the history keeps this line, because the workers
+  // and soldiers it names are home again by the time the order is over.
+  order.line = orderText(world, order)
   world.orders.push(order)
   return order
 }
