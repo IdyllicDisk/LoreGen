@@ -1806,18 +1806,22 @@ els.adminForm.addEventListener("submit", (event) => {
     say(els.adminMsg, "Enter the admin key.", false)
     return
   }
-  // The first button, which Enter presses, sets the tick length. The second restarts the world.
-  const restart = (event as SubmitEvent).submitter === els.adminSubmit
-  if (!restart) {
-    disarmAdmin()
-    const text = els.adminSeconds.value.trim()
-    const seconds = /^\d+$/.test(text) ? Number(text) : Number.NaN
-    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
-      say(els.adminMsg, "A tick must last a whole number of seconds, from 1 to 86400.", false)
-      return
-    }
-    els.adminMsg.textContent = ""
-    send({ type: "admin", action: "speed", seconds, key: els.adminKey.value })
+  // Submitting the form, which is what Enter does, only ever sets the tick length. Restarting is a separate button that is
+  // not a submit button, so no keypress can reach it.
+  disarmAdmin()
+  const text = els.adminSeconds.value.trim()
+  const seconds = /^\d+$/.test(text) ? Number(text) : Number.NaN
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) {
+    say(els.adminMsg, "A tick must last a whole number of seconds, from 1 to 86400.", false)
+    return
+  }
+  els.adminMsg.textContent = ""
+  send({ type: "admin", action: "speed", seconds, key: els.adminKey.value })
+})
+// The restart button must be clicked twice, because restarting cannot be undone.
+els.adminSubmit.addEventListener("click", () => {
+  if (!els.adminKey.value) {
+    say(els.adminMsg, "Enter the admin key.", false)
     return
   }
   if (adminArmed === null) {
