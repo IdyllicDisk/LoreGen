@@ -226,7 +226,7 @@ export const MODE_TIPS: Record<string, Tip> = {
   },
   "map-world": {
     title: "World map",
-    text: "The real world in 55 regions, joined by land borders and sea lanes. Each region starts with its real people (one per 20 million) and real stores, so India begins with 85 and Greenland with 1; your homeland keeps them, and its economy adds to your treasury.",
+    text: "The real world in 55 regions, joined by land borders only: an army cannot cross water, so the seas are crossed by boat. Each region starts with its real people (one per 20 million) and real stores, so India begins with 85 and Greenland with 1; your homeland keeps them, and its economy adds to your treasury.",
     pros: "Familiar geography, and a real choice of where to start: crowded and rich, or empty and remote.",
     cons: "Starts are not equal: a small homeland is easy prey.",
   },

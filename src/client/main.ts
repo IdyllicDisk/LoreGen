@@ -770,7 +770,7 @@ const PIN_R = 10
 
 /**
  * The real-world map: each region's outline filled with its owner's colour (or its terrain while unclaimed), routes as thin
- * lines (sea lanes dashed, and drawn off the edges where they cross the date line), and a small pin per region carrying
+ * lines (land routes only, drawn off the edges where they cross the date line), and a small pin per region carrying
  * its name and the same pictures as the random map. Clicking an outline or a pin selects the region.
  */
 function renderWorldMap(current: StateMsg): void {
@@ -831,8 +831,7 @@ function renderWorldMap(current: StateMsg): void {
     for (const other of region.neighbors) {
       const to = byId.get(other)
       if (!to || other < region.id) continue
-      const sea = (region.sea ?? []).includes(other)
-      const cls = sea ? "wlink sea" : "wlink"
+      const cls = "wlink"
       const dx = to.x - region.x
       if (wrap && Math.abs(dx) > wrap / 2) {
         const shift = dx > 0 ? -wrap : wrap

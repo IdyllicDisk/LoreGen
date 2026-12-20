@@ -25,7 +25,7 @@ export interface RegionPublic {
   /** World map only: the region's outline code, and a short label that fits on the map. */
   code?: string
   short?: string
-  /** World map only: neighbours reached over water, drawn as sea lanes. */
+  /** Regions reached by boat only, never by an army: the island of a random map, and the sea links of the world map. */
   sea?: number[]
   /** Set when the owner is a vassal: the victor it surrendered to, whose colour the map stripes the region with. */
   overlord?: { id: string; name: string; color: string }
@@ -290,6 +290,12 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
       const neighbor = world.regions.find((item) => item.id === id)
       if (neighbor && (neighbor.ownerId === null || !commanded.has(neighbor.ownerId))) borderIds.add(id)
     }
+  }
+  // A boat afloat sees the shore it lies off as if it were a neighbouring region.
+  for (const boat of world.boats) {
+    if (boat.nationId !== nationId || boat.readyTick !== undefined) continue
+    const shore = world.regions.find((region) => region.id === boat.regionId)
+    if (shore && (shore.ownerId === null || !commanded.has(shore.ownerId))) borderIds.add(shore.id)
   }
   const visibleConflicts = world.conflicts.filter(
     (conflict) => conflict.boatId === undefined && (held.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)),

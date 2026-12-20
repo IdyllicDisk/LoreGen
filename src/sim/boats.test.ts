@@ -96,6 +96,33 @@ test("assemble boat moves every listed number off the region and onto the boat",
   assert.deepEqual(home.resources, { food: 400, timber: 60, ore: 33, stone: 27 })
 })
 
+test("a boat afloat sees the region it lies off as a neighbouring region, and loses it when it leaves", () => {
+  const { world, nation, home } = seaside()
+  const boat = floatBoat(world, nation, home)
+  const info = () => buildInfo(world, nation.id)!
+  // Out at sea, off a region far from anything the realm holds and no neighbour of it.
+  const shore = world.regions.find((region) => region.ownerId === null && !home.neighbors.includes(region.id) && region.id !== home.id)!
+  boat.regionId = shore.id
+  assert.ok(info().borderRegions.some((sheet) => sheet.id === shore.id), "the shore is on the border list, with its card")
+  assert.ok(!info().ownRegions.some((sheet) => sheet.id === shore.id), "it is not made yours")
+  assert.ok(!buildInfo(world, claim(world, "Strangers").id)!.borderRegions.some((sheet) => sheet.id === shore.id), "another realm's view is unchanged")
+
+  // Listed once, even when it is also a neighbour of the realm's land.
+  const near = world.regions.find((region) => region.id === home.neighbors[0])!
+  boat.regionId = near.id
+  assert.equal(info().borderRegions.filter((sheet) => sheet.id === near.id).length, 1)
+
+  // A boat off the realm's own shore adds nothing, and the sheet is not duplicated among its own regions.
+  boat.regionId = home.id
+  assert.ok(!info().borderRegions.some((sheet) => sheet.id === home.id))
+  assert.equal(info().ownRegions.filter((sheet) => sheet.id === home.id).length, 1)
+
+  // Once the boat is gone, so is the view.
+  boat.regionId = shore.id
+  world.boats = world.boats.filter((item) => item.id !== boat.id)
+  assert.ok(!info().borderRegions.some((sheet) => sheet.id === shore.id))
+})
+
 test("assemble boat is refused without a worker, soldier or farmer, even with cargo", () => {
   const { world, nation, home } = seaside()
   for (const draft of [{}, { cargo: { food: 50 } }, { workers: 0, soldiers: 0, farmers: 0 }]) {

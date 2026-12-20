@@ -91,7 +91,6 @@ main {
 #map .wland.own { stroke: var(--accent); stroke-width: 3; }
 #map .wland.sel { stroke: #fff; stroke-width: 4; }
 #map .wlink { stroke: #e3d6a8; stroke-width: 2.5; opacity: 0.8; stroke-linecap: round; pointer-events: none; }
-#map .wlink.sea { stroke-dasharray: 9 7; opacity: 0.6; }
 #map .wpin circle { stroke: #0c0b09; stroke-width: 2; }
 #map .wpin circle.fortified { stroke: #000; stroke-width: 4; }
 #map .wpin.own circle { stroke: var(--accent); stroke-width: 4; }

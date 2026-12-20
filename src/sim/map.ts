@@ -79,7 +79,9 @@ function hopsFrom(world: World, from: number): number[] {
   const queue = [from]
   while (queue.length) {
     const current = queue.shift()!
-    for (const next of regionById(world, current).neighbors) {
+    // Distance counts the water too: islands are far from the mainland, not unreachable.
+    const here = regionById(world, current)
+    for (const next of new Set([...here.neighbors, ...(here.seaNeighbors ?? [])])) {
       if (dist[next] === Infinity) {
         dist[next] = dist[current]! + 1
         queue.push(next)
@@ -286,6 +288,8 @@ function fillPopMax(region: Region): void {
 /** Fills in fields added after a world was saved, so older saves keep working. Safe to call on any world. */
 export function normalizeWorld(world: World): World {
   for (const region of world.regions) {
+    // A save made while the world map's sea links also counted as land neighbours: only boats cross water.
+    if (region.seaNeighbors?.length) region.neighbors = region.neighbors.filter((id) => !region.seaNeighbors!.includes(id))
     if (typeof region.defense !== "number") region.defense = 0
     // Older saves had no farmers: give each region a steady 1 to 5, the way a new world does.
     if (typeof region.farmers !== "number") region.farmers = 1 + Math.floor(hashRandom(world.seed, 0, `farmers:${region.id}`) * 5)
