@@ -38,8 +38,9 @@ export function describeOutcome(input: {
     return `Bolstered ${target} (region ${n.regionId}) with ${n.amount} stone. Defense ${n.before} to ${n.after}.`
   }
   if (input.type === "assemble") {
-    if (n.loaded) return `Boat ${n.boatId} finished loading at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers aboard.`
-    return `Boat ${n.boatId} is afloat off ${target} (region ${n.regionId}) with ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers.`
+    if (n.gone) return `Work on Boat ${n.boatId} off ${target} (region ${n.regionId}) ended: the boat was lost.`
+    if (n.loaded) return `Boat ${n.boatId} finished loading at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers aboard${n.hero ? ", with your hero" : ""}.`
+    return `Boat ${n.boatId} is afloat off ${target} (region ${n.regionId}) with ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers${n.hero ? ", and your hero" : ""}.`
   }
   if (input.type === "fish") {
     if (input.interrupted) return `Fishing from Boat ${n.boatId} off ${target} (region ${n.regionId}) interrupted. Workers lost ${n.lost}.`
@@ -52,7 +53,7 @@ export function describeOutcome(input: {
     if (input.interrupted) return `Boat ${n.boatId} could not take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}): a boat of yours, or of a nation you are not at war with, lies there, and no shore on its route was free.`
     if (n.fought) {
       return input.success
-        ? `Boat ${n.boatId} sank the boat off ${target} (region ${n.regionId}) and now lies off its shores. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
+        ? `Boat ${n.boatId} ${n.escaped ? "drove away" : "sank"} the boat off ${target} (region ${n.regionId}) and now lies off its shores. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
         : `Boat ${n.boatId} failed to take the shores of ${target} (region ${n.regionId}) and stays off ${from} (region ${n.fromRegionId}). Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
     }
     return `Boat ${n.boatId} sailed from ${from} (region ${n.fromRegionId}) to the shores of ${target} (region ${n.regionId}).`
@@ -61,11 +62,11 @@ export function describeOutcome(input: {
     if (n.gone) return `The landing of Boat ${n.boatId} at ${target} (region ${n.regionId}) ended: the boat was lost. Lost ${n.lost}.`
     if (input.interrupted) return `Boat ${n.boatId} could not land at ${target} (region ${n.regionId}): ${input.names.focus ?? "something stopped it"}.`
     if (!n.attack) {
-      return `Boat ${n.boatId} landed at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers came ashore with the cargo.`
+      return `Boat ${n.boatId} landed at ${target} (region ${n.regionId}): ${n.workers} workers, ${n.soldiers} soldiers and ${n.farmers} farmers came ashore with the cargo${n.hero ? ", and your hero" : ""}.`
     }
     return input.success
-      ? `Boat ${n.boatId} stormed ${target} (region ${n.regionId}) and took it. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}. ${n.workers} workers and ${n.farmers} farmers came ashore.`
-      : `Boat ${n.boatId} failed to land at ${target} (region ${n.regionId}) and stays off the shore. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
+      ? `Boat ${n.boatId}${n.hero ? ", led by a hero," : ""} stormed ${target} (region ${n.regionId}) and took it. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}. ${n.workers} workers and ${n.farmers} farmers came ashore.`
+      : `Boat ${n.boatId}${n.hero ? ", led by a hero," : ""} failed to land at ${target} (region ${n.regionId}) and stays off the shore. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}.`
   }
   if (input.type === "quell") {
     const where = n.boatId != null ? `aboard Boat ${n.boatId} off ${target} (region ${n.regionId})` : `at ${target} (region ${n.regionId})`
@@ -87,14 +88,20 @@ export function describeOutcome(input: {
   if (input.type === "move") {
     const from = input.names.from ?? "origin"
     if (input.interrupted) {
-      return `Move from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}) interrupted. Returned ${n.returned}. Lost ${n.lost}.`
+      const people = n.hero && !n.count ? "" : ` Returned ${n.returned}. Lost ${n.lost}.`
+      return `Move from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}) interrupted.${people}${n.hero ? ` Your hero went back to ${input.names.stop ?? from}.` : ""}`
     }
+    if (n.hero) return `Moved ${withHero(n.count)} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
     if (input.names.ally) return `Sent ${n.count} ${input.names.focus} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}), a region of ${input.names.ally}. It now belongs to them.`
     return `Moved ${n.count} ${input.names.focus ?? "people"} from ${from} (region ${n.fromRegionId}) to ${target} (region ${n.regionId}).`
   }
   if (input.type === "attack") {
     if (n.vassal) {
       return `Attack on ${target} (region ${n.regionId}) called off: you are a vassal now and cannot attack. ${n.disbanded ? `With no region of yours left to go back to, ${n.disbanded} soldiers disbanded.` : `${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`}`
+    }
+    if (n.hero && (n.redundant || n.peaceful)) {
+      const party = withHero(n.survivors)
+      return `Attack on ${target} (region ${n.regionId}) called off: ${n.redundant ? "it is already yours" : `you are not at war with ${input.names.ally ?? "its owner"}`}. ${party.charAt(0).toUpperCase()}${party.slice(1)} returned to ${input.names.focus ?? "their origin"}.`
     }
     if (n.redundant) {
       return `Attack on ${target} (region ${n.regionId}) called off: it is already yours. ${n.survivors} soldiers returned to ${input.names.focus ?? "their origin"}.`
@@ -106,7 +113,7 @@ export function describeOutcome(input: {
       return `Attack on ${target} (region ${n.regionId}) interrupted. Survivors ${n.survivors}. Losses ${n.attackerLosses}.`
     }
     const verdict = input.success ? "won" : "failed"
-    return `Attack from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
+    return `Attack${n.hero ? " led by a hero" : ""} from region ${n.fromRegionId} on ${target} (region ${n.regionId}) ${verdict}. Attacker losses ${n.attackerLosses}. Defender losses ${n.defenderLosses}. Survivors ${n.survivors}. Loot ${n.loot}.`
   }
   const other = input.names.ally ?? "that nation"
   if (n.surrender && n.pending) {
@@ -132,6 +139,11 @@ export function describeOutcome(input: {
   }
   if (n.already) return `You and ${input.names.ally ?? "that nation"} are already allied.`
   return `Alliance formed with ${input.names.ally ?? "that nation"} for ${n.ticks} ticks, until tick ${n.endsTick}.`
+}
+
+/** "10 soldiers and your hero", or "your hero" when it goes alone. */
+function withHero(soldiers: number | undefined): string {
+  return soldiers ? `${soldiers} soldiers and your hero` : "your hero"
 }
 
 /** The sentence that says what a vassal's earnings sent on to its victor, or nothing. */

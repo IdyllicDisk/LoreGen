@@ -14,13 +14,17 @@ export const COMMAND_HELP: readonly string[] = [
   "expand <region> with <n> timber and <n> workers",
   "bolster <region> with <n> stone and <n> workers",
   "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
+  "move hero [from <region>] to <region>",
+  "move <n> soldiers and hero [from <region>] to <region>",
   "attack <region> [from <region>] with <n> soldiers",
+  "attack <region> [from <region>] with hero",
+  "attack <region> [from <region>] with <n> soldiers and hero",
   "trade <n> wealth for <workers|food|timber|ore|stone> [at <region>]  (10 wealth buys 1)",
   "declare war on <nation>",
   "declare peace with <nation>",
   "declare alliance with <nation> for <n> ticks",
   "declare surrender to <nation>  (they become your victor: you keep your land, but become their vassal)",
-  "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone  (leave out what you do not send; where your boat already lies, this loads it)",
+  "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone, hero  (leave out what you do not send; where your boat already lies, this loads it)",
   "fish boat <n> with <n> workers",
   "sail boat <n> to <region>",
   "land boat <n>",
@@ -44,6 +48,9 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
 
   const boatOrder = parseBoatCommand(input, world)
   if (boatOrder) return boatOrder
+
+  const heroOrder = parseHeroCommand(input, world)
+  if (heroOrder) return heroOrder
 
   let m = /^develop (farm|timber|ore|stone)(?: (?:at|in))? (.+?) with (\d{1,6})(?: workers?)?$/i.exec(input)
   if (m) {
@@ -177,6 +184,48 @@ export function parseCommand(text: string, world: World, nationId: string): Pars
   return fail(`I did not understand that. Try: ${COMMAND_HELP.join(" | ")}`)
 }
 
+/**
+ * A move or attack the hero goes on, alone or with soldiers. There is only one hero, so where it sets out from can be left
+ * out. Returns null when the text is not one of these.
+ */
+function parseHeroCommand(input: string, world: World): ParseResult | null {
+  // "hero", "10 soldiers and hero" or "hero and 10 soldiers".
+  const group = "(?:(?:(?:my|your|the) )?hero(?: and (\\d{1,6})(?: ([a-z]+))?)?|(\\d{1,6})(?: ([a-z]+))? and (?:(?:my|your|the) )?hero)"
+  const company = (count: string | undefined, word: string | undefined): { ok: true; soldiers?: number } | { ok: false; message: string } => {
+    if (count === undefined) return { ok: true }
+    if (word && !/^soldiers?$/i.test(word)) return fail("A hero travels alone or with soldiers.")
+    return { ok: true, soldiers: Number(count) }
+  }
+  const finish = (draft: OrderDraft, target: string, from: string | undefined, soldiers: number | undefined): ParseResult => {
+    const to = regionRef(world, target)
+    if (!to.ok) return to
+    draft.targetRegionId = to.id
+    if (from) {
+      const origin = regionRef(world, from)
+      if (!origin.ok) return origin
+      draft.fromRegionId = origin.id
+    }
+    if (soldiers !== undefined) {
+      draft.soldiers = soldiers
+      if (draft.type === "move") draft.unit = "soldiers"
+    }
+    return { ok: true, draft }
+  }
+
+  let m = new RegExp(`^move ${group}(?: from (.+?))? to (.+)$`, "i").exec(input)
+  if (m) {
+    const party = company(m[1] ?? m[3], m[2] ?? m[4])
+    return party.ok ? finish({ type: "move", targetRegionId: -1, hero: true }, m[6]!, m[5], party.soldiers) : party
+  }
+  m = new RegExp(`^attack (.+?)(?: from (.+?))? with ${group}$`, "i").exec(input)
+  if (m) {
+    const party = company(m[3] ?? m[5], m[4] ?? m[6])
+    return party.ok ? finish({ type: "attack", targetRegionId: -1, hero: true }, m[1]!, m[2], party.soldiers) : party
+  }
+  if (/^move (?:.* )?hero\b/i.test(input)) return fail("Say where your hero goes, e.g. move hero to <region>, or move 10 soldiers and hero to <region>.")
+  return null
+}
+
 /** The four boat orders. Returns null when the text is not one of them. */
 function parseBoatCommand(input: string, world: World): ParseResult | null {
   let m = /^assemble (?:a )?boat(?: (?:at|in|on))? (.+?)(?: with (.+))?$/i.exec(input)
@@ -189,8 +238,12 @@ function parseBoatCommand(input: string, world: World): ParseResult | null {
     const rest = (m[2] ?? "").trim()
     if (rest) {
       for (const part of rest.split(/\s*(?:,|\band\b)\s*/i).filter(Boolean)) {
+        if (/^(?:my |your |the )?hero$/i.test(part.trim())) {
+          draft.hero = true
+          continue
+        }
         const item = /^(\d{1,6}) (workers?|soldiers?|farmers?|food|timber|ore|stone)$/i.exec(part.trim())
-        if (!item) return fail(`I did not understand "${part.trim()}". Name counts of workers, soldiers, farmers, food, timber, ore or stone, e.g. 5 workers, 2 soldiers and 10 food.`)
+        if (!item) return fail(`I did not understand "${part.trim()}". Name counts of workers, soldiers, farmers, food, timber, ore or stone, or hero, e.g. 5 workers, 2 soldiers and 10 food.`)
         const word = item[2]!.toLowerCase()
         const key = word.startsWith("worker") ? "workers" : word.startsWith("soldier") ? "soldiers" : word.startsWith("farmer") ? "farmers" : word
         if (seen.has(key)) return fail(`You named ${key} twice.`)

@@ -1,6 +1,7 @@
 import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, populationOf, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
 import { WORLD_REGIONS, generateWorldRegions } from "./worldmap.js"
+import { newHero, normalizeHeroes } from "./hero.js"
 import { hashRandom } from "./rng.js"
 import type { Conflict, MapKind, Nation, Region, World } from "./types.js"
 import { MAX_PLAYERS, PLAYER_STARTS, REGIONS_PER_PLAYER } from "./types.js"
@@ -236,6 +237,7 @@ export function claimNation(
   region.condition = "clear"
   fillPopMax(region)
   nation.max_regions = 1
+  nation.hero = newHero(region.id)
   nation.skill = skillForRegions(nation.max_regions)
   pushLog(world, {
     tick: world.tick,
@@ -343,6 +345,7 @@ export function normalizeWorld(world: World): World {
     const lord = world.nations.find((item) => item.id === nation.vassalOf)
     if (!lord || lord.id === nation.id || lord.vassalOf !== undefined) delete nation.vassalOf
   }
+  normalizeHeroes(world)
   for (const request of world.allianceRequests) {
     if (typeof request.lengthTicks !== "number") request.lengthTicks = BOT_ALLIANCE_TICKS
   }

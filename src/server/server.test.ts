@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { test } from "node:test"
 import WebSocket from "ws"
+import { offerAbility } from "../sim/index.js"
 import { createGameServer } from "./server.js"
 import type { GameServer, ServerOptions } from "./server.js"
 
@@ -187,6 +188,59 @@ test("a player can claim a nation, give orders and see them resolve over ticks",
 
     await client.close()
     await spectator.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a hero is ordered about by command and by draft, and its owner is shown where it is", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const { client } = await join(server)
+    const first = await client.next("state", (m) => m.info !== null)
+    const home = first.info.ownRegions[0] as { id: number; name: string; hero: string | null }
+    assert.deepEqual(first.info.status.hero, { power: 1, regionId: home.id, regionName: home.name, order: null, boat: null, abilities: [], offers: [] })
+    assert.equal(home.hero, "Test Realm")
+    const target = server.world.regions.find((region) => region.id === server.world.regions[home.id]!.neighbors[0])!
+    target.ownerId = null
+    client.send({ type: "command", text: `attack ${target.name} with hero` })
+    assert.equal((await client.next("result")).ok, true)
+    const away = await client.next("state", (m) => m.info?.status.hero?.order)
+    assert.equal(away.info.status.hero.order, `attack ${target.name} from region ${home.id} with hero`)
+    client.send({ type: "order", draft: { type: "attack", targetRegionId: target.id, hero: true } })
+    const again = await client.next("result")
+    assert.deepEqual([again.ok, /already on its way/.test(again.message)], [false, true], "the draft's hero reached the simulation")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a player picks one of the abilities on offer over the wire", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start()
+    const { client } = await join(server)
+    const { client: other } = await join(server, "Other Realm")
+    const [me, them] = server.world.nations.filter((nation) => !nation.isBot)
+    offerAbility(server.world, me!, them!)
+    await server.tickNow()
+    const state = await client.next("state", (m) => m.info?.status.hero?.offers.length === 1)
+    const [offer] = state.info.status.hero.offers as { nationId: string; nationName: string; options: { id: string; name: string }[] }[]
+    assert.deepEqual([offer!.nationName, offer!.options.length], ["Other Realm", 2])
+    for (const bad of [{}, { nationId: 5, ability: "medic" }, { nationId: offer!.nationId }, { nationId: offer!.nationId, ability: "nonsense" }]) {
+      client.send({ type: "ability", ...bad })
+      assert.equal((await client.next("result")).ok, false)
+    }
+    other.send({ type: "ability", nationId: offer!.nationId, ability: offer!.options[0]!.id })
+    assert.equal((await other.next("result")).ok, false, "nobody chooses for another")
+    client.send({ type: "ability", nationId: offer!.nationId, ability: offer!.options[1]!.id })
+    assert.equal((await client.next("result")).ok, true)
+    const after = await client.next("state", (m) => m.info?.status.hero?.abilities.length === 1)
+    assert.deepEqual([after.info.status.hero.abilities[0].id, after.info.status.hero.offers], [offer!.options[1]!.id, []])
+    await client.close()
+    await other.close()
   } finally {
     await t.cleanup()
   }

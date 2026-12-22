@@ -7,6 +7,7 @@ import {
   ALLIANCE_REQUEST_TTL_TICKS,
   BOT_ALLIANCE_TICKS,
   DEFENSE_CAP,
+  HERO_TRAVEL_TRAINING,
   MINE_TICKS,
   POP_MAX_CAP,
   RECRUIT_TRAINING,
@@ -24,6 +25,7 @@ import {
   DEVELOP_FARMABILITY_WEAR,
   wornFarmability,
   settleDurationTicks,
+  shortenedTicks,
   populationOf,
   mineYieldAmount,
   trainingAfterEnlist,
@@ -53,11 +55,13 @@ import {
   resolveSail,
 } from "./boats.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
+import { ARMORED_DEFENSE, SIEGE_WEAPONS_DEFENSE, battlePowers, enterRegion, hasAbility, heroOnDuty, heroStandingIn, infiltrationCost, offerAbility } from "./abilities.js"
+import { displaceHero, idleHero, loseHero, returnHero, riskWound, settleHero } from "./hero.js"
 import { acceptQuell, finishQuellLost, resolveQuell } from "./quell.js"
 import { isResource } from "./types.js"
 import { controls, isVassal, overlordOf, sovereignId, vassalIdSet, vassalRefusal, vassalsOf } from "./vassal.js"
 import type { BattleCalc } from "./formulas.js"
-import type { AllianceRequest, DevelopFocus, GameOrder, Material, Nation, OrderDraft, OrderType, Outcome, Region, RequestKind, World } from "./types.js"
+import type { AllianceRequest, DevelopFocus, GameOrder, Hero, Material, Nation, OrderDraft, OrderType, Outcome, Region, RequestKind, World } from "./types.js"
 
 export type AcceptResult =
   | { ok: true; order: GameOrder; message: string }
@@ -171,6 +175,7 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
     const refusal = vassalRefusal(world, nation, barred)
     if (refusal) return { ok: false, message: refusal }
   }
+  if (draft.hero && draft.type !== "move" && draft.type !== "attack" && draft.type !== "assemble") return { ok: false, message: "A hero can only move, attack and board a boat." }
   refreshSkill(world, nation)
   const limit = slotLimit(nation.skill)
   const used = slotsUsed(world, nationId)
@@ -212,7 +217,8 @@ function acceptDevelop(world: World, nation: Nation, draft: OrderDraft, used: nu
     return { ok: false, message: `${region.name} has no ${focus} left to extract.` }
   }
   const quality = focus === "farm" ? farmQuality(region.farmability, region.temperature) : Math.max(1, Math.round(region.resources[focus]))
-  const duration = developDurationTicks(workers, quality)
+  const usual = developDurationTicks(workers, quality)
+  const duration = hasAbility(heroOnDuty(world, region), "industrial-technology") ? shortenedTicks(usual, 1, 2) : usual
   region.workers -= workers
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -234,16 +240,76 @@ function acceptDevelop(world: World, nation: Nation, draft: OrderDraft, used: nu
   return { ok: true, order, message }
 }
 
+/** "10 soldiers", "10 soldiers and your hero" or "your hero". */
+function party(soldiers: number, hero: boolean): string {
+  if (!hero) return `${soldiers} soldiers`
+  return soldiers > 0 ? `${soldiers} soldiers and your hero` : "your hero"
+}
+
+/** The hero an order asks for, if it can set out now from where the order says. */
+function heroSettingOut(world: World, nation: Nation, fromRegionId: number | undefined): { ok: true; hero: Hero } | { ok: false; message: string } {
+  const idle = idleHero(world, nation)
+  if (!idle.ok) return idle
+  if (fromRegionId === undefined || fromRegionId === idle.hero.regionId) return idle
+  return { ok: false, message: `Your hero is in ${regionById(world, idle.hero.regionId).name}, not ${findRegion(world, fromRegionId)?.name ?? "there"}.` }
+}
+
+/** The share of the usual time a hero's march takes: a scout halves a move, and cavalry and archers each take a quarter off an attack. */
+function marchShare(hero: Hero, type: "move" | "attack"): { num: number; den: number } {
+  if (type === "move") return { num: 1, den: hasAbility(hero, "scout") ? 2 : 1 }
+  const quick = Number(hasAbility(hero, "cavalry")) + Number(hasAbility(hero, "archer"))
+  return { num: 3 ** quick, den: 4 ** quick }
+}
+
+/** The hero goes on its own, with no soldiers. */
+function acceptHeroMove(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  const leaving = heroSettingOut(world, nation, draft.fromRegionId)
+  if (!leaving.ok) return leaving
+  const from = regionById(world, leaving.hero.regionId)
+  const to = findRegion(world, draft.targetRegionId)
+  if (!to) return { ok: false, message: "Unknown region." }
+  if (to.id === from.id) return { ok: false, message: `Your hero is already in ${to.name}.` }
+  if (!controls(world, nation.id, to)) return { ok: false, message: `A hero only moves between regions of yours, and ${to.name} is not one. Use attack to enter foreign land.` }
+  const cost = movementCost(world.regions, from.id, to.id, nation.id, false, alliesOf(world, nation), vassalIdSet(world, nation.id))
+  if (cost == null) return { ok: false, message: `No route from ${from.name} to ${to.name} through your land and your allies' land.` }
+  const duration = travelDuration(cost, HERO_TRAVEL_TRAINING, harshest(from.condition, to.condition), "soldiers", marchShare(leaving.hero, "move"))
+  const order = pushOrder(world, {
+    nationId: nation.id,
+    type: "move",
+    targetRegionId: to.id,
+    fromRegionId: from.id,
+    allyNationId: null,
+    focus: null,
+    unit: null,
+    lockedWorkers: 0,
+    lockedSoldiers: 0,
+    hero: true,
+    training: from.training,
+    health: from.health,
+    morale: from.morale,
+    duration,
+  })
+  leaving.hero.orderId = order.id
+  const message = `Order accepted. Move your hero from ${from.name} (region ${from.id}) to ${to.name} (region ${to.id}). Path cost ${cost}. Weather pace ${weatherPacePercent(harshest(from.condition, to.condition))}%. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: message })
+  return { ok: true, order, message }
+}
+
 function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
+  if (draft.hero && draft.unit === undefined) return acceptHeroMove(world, nation, draft, used, limit)
   const unit = draft.unit
   const carrying = isResource(unit)
+  if (draft.hero && unit !== "soldiers") return { ok: false, message: "A hero travels alone or with soldiers." }
   if (unit !== "workers" && unit !== "soldiers" && !carrying) {
     return { ok: false, message: "Move requires workers, soldiers, food, timber, ore or stone." }
   }
   const count = whole(carrying ? draft.amount : unit === "workers" ? draft.workers : draft.soldiers)
   if (count == null || count < 1) return { ok: false, message: "Move requires a count of at least 1." }
-  if (draft.fromRegionId == null) return { ok: false, message: "Move requires an origin region." }
-  const from = findRegion(world, draft.fromRegionId)
+  const leaving = draft.hero ? heroSettingOut(world, nation, draft.fromRegionId) : undefined
+  if (leaving && !leaving.ok) return leaving
+  const fromId = draft.fromRegionId ?? leaving?.hero.regionId
+  if (fromId == null) return { ok: false, message: "Move requires an origin region." }
+  const from = findRegion(world, fromId)
   const to = findRegion(world, draft.targetRegionId)
   if (!from || !to) return { ok: false, message: "Unknown region." }
   const allies = alliesOf(world, nation)
@@ -251,6 +317,7 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
   if (!controls(world, nation.id, from) || (!controls(world, nation.id, to) && !toAllied)) {
     return { ok: false, message: "Move only travels between regions you own, or from yours to an ally's. Use attack to enter foreign land." }
   }
+  if (leaving && toAllied) return { ok: false, message: `Your hero cannot be sent to ${to.name}: it is an ally's, not yours. Send the soldiers alone.` }
   const available = carrying ? from.resources[unit] : unit === "workers" ? from.workers : from.soldiers
   if (available < count) {
     return { ok: false, message: carrying ? `${from.name} has ${available} ${unit}, not ${count}.` : `${from.name} has ${available} idle ${unit}, not ${count}.` }
@@ -265,7 +332,10 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
     }
   }
   // Carried goods travel at a worker's pace.
-  const duration = travelDuration(cost, from.training, harshest(from.condition, to.condition), carrying ? "workers" : unit)
+  const alone = travelDuration(cost, from.training, harshest(from.condition, to.condition), carrying ? "workers" : unit)
+  // A group goes at the pace of its slowest, unless a scout leads it: then all go at the hero's pace.
+  const led = leaving ? travelDuration(cost, HERO_TRAVEL_TRAINING, harshest(from.condition, to.condition), "soldiers", marchShare(leaving.hero, "move")) : 0
+  const duration = leaving && hasAbility(leaving.hero, "scout") ? led : Math.max(alone, led)
   if (carrying) from.resources[unit] -= count
   else if (unit === "workers") from.workers -= count
   else from.soldiers -= count
@@ -280,35 +350,48 @@ function acceptMove(world: World, nation: Nation, draft: OrderDraft, used: numbe
     lockedWorkers: unit === "workers" ? count : 0,
     lockedSoldiers: unit === "soldiers" ? count : 0,
     ...(carrying ? { amount: count } : {}),
+    ...(leaving ? { hero: true } : {}),
     training: from.training,
     health: from.health,
     morale: from.morale,
     duration,
   })
-  const message = `Order accepted. Move ${count} ${unit} from ${from.name} (region ${from.id}) to ${to.name} (region ${to.id}). Path cost ${cost}. Weather pace ${weatherPacePercent(harshest(from.condition, to.condition))}%. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  if (leaving) leaving.hero.orderId = order.id
+  const message = `Order accepted. Move ${leaving ? party(count, true) : `${count} ${unit}`} from ${from.name} (region ${from.id}) to ${to.name} (region ${to.id}). Path cost ${cost}. Weather pace ${weatherPacePercent(harshest(from.condition, to.condition))}%. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
   pushLog(world, { tick: world.tick, audience: nation.id, text: message })
   return { ok: true, order, message }
 }
 
 function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: number, limit: number): AcceptResult {
-  const soldiers = whole(draft.soldiers)
-  if (soldiers == null || soldiers < 1) return { ok: false, message: "Attack requires at least 1 soldier." }
+  // With a hero, an attack needs no soldiers.
+  const soldiers = whole(draft.hero ? draft.soldiers ?? 0 : draft.soldiers)
+  if (soldiers == null || soldiers < (draft.hero ? 0 : 1)) return { ok: false, message: "Attack requires at least 1 soldier." }
   const target = findRegion(world, draft.targetRegionId)
   if (!target) return { ok: false, message: "Unknown region." }
   if (controls(world, nation.id, target)) return { ok: false, message: `${target.name} is already yours.` }
   // Unclaimed land may be taken at any time; another nation's land only in a war declared on it.
   const notAtWar = warRequiredReason(world, nation.id, target)
   if (notAtWar) return { ok: false, message: notAtWar }
-  const fromId = draft.fromRegionId ?? chooseFromRegion(world, nation.id, target.id, soldiers)
+  // A hero sets out from where it stands, and any soldiers with it do too.
+  const leaving = draft.hero ? heroSettingOut(world, nation, draft.fromRegionId) : undefined
+  if (leaving && !leaving.ok) return leaving
+  const fromId = leaving?.hero.regionId ?? draft.fromRegionId ?? chooseFromRegion(world, nation.id, target.id, soldiers)
   if (fromId == null) {
     return { ok: false, message: `No owned region has ${soldiers} soldiers and a route into ${target.name}.` }
   }
   const from = findRegion(world, fromId)
   if (!from || !controls(world, nation.id, from)) return { ok: false, message: "The attack must start from a region you own." }
   if (from.soldiers < soldiers) return { ok: false, message: `${from.name} has ${from.soldiers} idle soldiers, not ${soldiers}.` }
-  const cost = movementCost(world.regions, from.id, target.id, nation.id, true, undefined, vassalIdSet(world, nation.id))
+  const byLand = movementCost(world.regions, from.id, target.id, nation.id, true, undefined, vassalIdSet(world, nation.id))
+  // An infiltrator slips through where no army can go.
+  const slipped = byLand == null && leaving && hasAbility(leaving.hero, "infiltrator") ? infiltrationCost(world, from, target) : null
+  const cost = byLand ?? slipped
   if (cost == null) return { ok: false, message: `No route from ${from.name} to ${target.name} through your land.` }
-  const duration = travelDuration(cost, from.training, harshest(from.condition, target.condition), "soldiers")
+  if (slipped !== null && soldiers > 0) return { ok: false, message: `Only your hero can reach ${target.name}: soldiers cannot follow it past land that is not yours. Attack with the hero alone.` }
+  const share = leaving ? marchShare(leaving.hero, "attack") : undefined
+  const march = (training: number): number => travelDuration(cost, training, harshest(from.condition, target.condition), "soldiers", share)
+  // A group goes at the pace of its slowest.
+  const duration = Math.max(soldiers > 0 ? march(from.training) : 0, leaving ? march(HERO_TRAVEL_TRAINING) : 0)
   from.soldiers -= soldiers
   const order = pushOrder(world, {
     nationId: nation.id,
@@ -320,12 +403,14 @@ function acceptAttack(world: World, nation: Nation, draft: OrderDraft, used: num
     unit: "soldiers",
     lockedWorkers: 0,
     lockedSoldiers: soldiers,
+    ...(leaving ? { hero: true } : {}),
     training: from.training,
     health: from.health,
     morale: from.morale,
     duration,
   })
-  const message = `Order accepted. Attack ${target.name} (region ${target.id}) from ${from.name} (region ${from.id}) with ${soldiers} soldiers. Path cost ${cost}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
+  if (leaving) leaving.hero.orderId = order.id
+  const message = `Order accepted. Attack ${target.name} (region ${target.id}) from ${from.name} (region ${from.id}) with ${party(soldiers, !!leaving)}. Path cost ${cost}. Duration ${duration} ticks. Finishes on tick ${order.resolvesAtTick}. Slots ${used + 1}/${limit}.`
   pushLog(world, { tick: world.tick, audience: nation.id, text: message })
   return { ok: true, order, message }
 }
@@ -594,7 +679,10 @@ function acceptImprove(world: World, nation: Nation, draft: OrderDraft, used: nu
   if (amount > room) {
     return { ok: false, message: `${region.name}'s ${spec.noun} can rise by only ${room} more (maximum ${spec.cap}). Use at most ${room} ${spec.material}.` }
   }
-  const duration = workDurationTicks(amount, workers)
+  // A builder or drill sergeant standing here has it done in a quarter of the time.
+  const quick = (kind === "expand" && hasAbility(heroOnDuty(world, region), "builder")) || (kind === "train" && hasAbility(heroOnDuty(world, region), "drill-sergeant"))
+  const usual = workDurationTicks(amount, workers)
+  const duration = quick ? shortenedTicks(usual, 1, 4) : usual
   region.workers -= workers
   region.resources[spec.material] -= amount
   const order = pushOrder(world, {
@@ -689,7 +777,7 @@ export function interruptBrokenOrders(world: World): Outcome[] {
     } else if (order.type === "move") {
       const dest = findRegion(world, order.targetRegionId)
       if (!deliverable(world, order, dest)) outcomes.push(finishMoveInterrupt(world, order))
-    } else if (order.type === "attack" && order.lockedSoldiers <= 0) {
+    } else if (order.type === "attack" && order.lockedSoldiers <= 0 && !order.hero) {
       outcomes.push(finishAttackInterrupt(world, order))
     } else if (order.type === "declare") {
       const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
@@ -991,6 +1079,8 @@ export function alliesOf(world: World, nation: Nation): Set<string> {
 function deliverable(world: World, order: GameOrder, dest: Region | undefined): boolean {
   if (!dest) return false
   if (controls(world, order.nationId, dest)) return true
+  // Soldiers can be handed to an ally; a hero cannot.
+  if (order.hero) return false
   const sender = nationById(world, order.nationId)
   return !!sender && dest.ownerId !== null && alliesOf(world, sender).has(dest.ownerId)
 }
@@ -1004,6 +1094,8 @@ function resolveMove(world: World, order: GameOrder): Outcome {
   if (isResource(order.unit)) dest.resources[order.unit] += count
   else if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
   else dest.workers += order.lockedWorkers
+  const hero = order.hero ? nationById(world, order.nationId)?.hero : undefined
+  if (hero) settleHero(hero, dest)
   order.lockedWorkers = 0
   order.lockedSoldiers = 0
   order.status = "resolved"
@@ -1019,10 +1111,13 @@ function resolveMove(world: World, order: GameOrder): Outcome {
       regionId: dest.id,
       returned: count,
       lost: 0,
+      ...(hero ? { hero: 1 } : {}),
     },
     names: { target: dest.name, from: from?.name ?? "origin", focus: order.unit ?? "people", ...(gift ? { ally: nationById(world, dest.ownerId ?? "")?.name ?? "an ally" } : {}) },
   })
   record(world, outcome, order.nationId)
+  const mover = nationById(world, order.nationId)
+  if (mover && hero) enterRegion(world, mover, hero, dest)
   if (gift && dest.ownerId) {
     // The ally is told what arrived on their land.
     pushLog(world, {
@@ -1040,11 +1135,14 @@ function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
   const dest = findRegion(world, order.targetRegionId)
   const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   let returned = 0
-  if (from && controls(world, order.nationId, from)) {
+  // Soldiers led by a hero go wherever it goes back to, even when their starting region has fallen.
+  const haven = returnHero(world, order)
+  const home = haven ?? (from && controls(world, order.nationId, from) ? from : undefined)
+  if (home) {
     returned = count
-    if (isResource(order.unit)) from.resources[order.unit] += count
-    else if (order.unit === "soldiers") addSoldiers(from, order.lockedSoldiers, order)
-    else from.workers += order.lockedWorkers
+    if (isResource(order.unit)) home.resources[order.unit] += count
+    else if (order.unit === "soldiers") addSoldiers(home, order.lockedSoldiers, order)
+    else home.workers += order.lockedWorkers
   }
   order.lockedWorkers = 0
   order.lockedSoldiers = 0
@@ -1061,8 +1159,9 @@ function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
       regionId: order.targetRegionId,
       returned,
       lost: count - returned,
+      ...(haven ? { hero: 1 } : {}),
     },
-    names: { target: dest?.name ?? "destination", from: from?.name ?? "origin", focus: order.unit ?? "people" },
+    names: { target: dest?.name ?? "destination", from: from?.name ?? "origin", focus: order.unit ?? "people", ...(haven ? { stop: haven.name } : {}) },
   })
   record(world, outcome, order.nationId)
   return outcome
@@ -1074,14 +1173,27 @@ export interface Assault {
   training: number
   health: number
   morale: number
+  /** The hero that attacks with them, if one does. */
+  hero?: Hero
 }
 
 /**
- * Soldiers strike a region: the battle, the defenders' losses, and on a win the loot and the change of owner. The
- * survivors of a win become the garrison; what happens to the survivors of a defeat is up to the caller.
+ * Soldiers, a hero or both strike a region: the battle, the defenders' losses, and on a win the loot and the change of
+ * owner. The survivors of a win become the garrison, and a hero that belonged to the region is driven out (see
+ * displaceHero). What happens to the survivors of a defeat, and to the attacking hero, is up to the caller.
  */
 export function assaultRegion(world: World, assault: Assault, target: Region): { calc: BattleCalc; loot: number } {
   const defender = target.ownerId ? nationById(world, target.ownerId) : undefined
+  const striker = assault.hero
+  const guard = heroStandingIn(world, target.id)?.hero
+  const power = battlePowers(striker, guard)
+  // What the defending hero does for its region it does only on its own nation's land.
+  const onDuty = heroOnDuty(world, target)
+  let defense = Math.min(DEFENSE_CAP, (target.defense ?? 0) + (hasAbility(onDuty, "armored") ? ARMORED_DEFENSE : 0))
+  if (hasAbility(striker, "siege-weapons")) {
+    defense = Math.max(0, defense - SIEGE_WEAPONS_DEFENSE)
+    target.defense = Math.max(0, (target.defense ?? 0) - SIEGE_WEAPONS_DEFENSE)
+  }
   const calc = battleOutcome({
     attackers: assault.soldiers,
     attackerTraining: assault.training,
@@ -1090,10 +1202,12 @@ export function assaultRegion(world: World, assault: Assault, target: Region): {
     defenders: target.soldiers,
     defenderTraining: target.training,
     defenderHealth: target.health,
-    defenderMorale: target.morale,
+    defenderMorale: hasAbility(striker, "cavalry") ? target.morale / 2 : target.morale,
     terrain: target.terrain,
     weather: target.condition,
-    defense: target.defense ?? 0,
+    defense,
+    attackerHero: power.attacker,
+    defenderHero: power.defender,
   })
   target.soldiers = Math.max(0, target.soldiers - calc.defenderLosses)
   let loot = 0
@@ -1111,7 +1225,10 @@ export function assaultRegion(world: World, assault: Assault, target: Region): {
     target.soldiers = calc.survivors
     target.training = assault.training
     target.health = assault.health
-    target.morale = Math.max(8, assault.morale - 15)
+    // A knight's victories cost the troops no heart.
+    target.morale = hasAbility(striker, "knight") ? assault.morale : Math.max(8, assault.morale - 15)
+    if (hasAbility(onDuty, "guerrilla-tactics")) target.health = Math.round(target.health / 2)
+    displaceHero(world, target)
   } else {
     target.morale = Math.min(100, target.morale + 4)
   }
@@ -1176,17 +1293,23 @@ export function makePeace(world: World, a: Nation, b: Nation, how = "make peace"
 function resolveAttack(world: World, order: GameOrder): Outcome {
   const target = findRegion(world, order.targetRegionId)
   const from = order.fromRegionId == null ? undefined : findRegion(world, order.fromRegionId)
-  if (!target || order.lockedSoldiers <= 0) return finishAttackInterrupt(world, order)
+  const nation = nationById(world, order.nationId)
+  const hero = (order.hero && nation?.hero) || undefined
+  if (!target || (order.lockedSoldiers <= 0 && !hero)) return finishAttackInterrupt(world, order)
   // An earlier attack may already have taken the region: soldiers do not fight their own side.
   if (controls(world, order.nationId, target)) return finishAttackRedundant(world, order, target)
   // Peace was made while the soldiers marched, or the region changed hands to a nation not at war with the attacker.
   if (warRequiredReason(world, order.nationId, target)) return finishAttackRedundant(world, order, target, true)
   const { calc, loot } = assaultRegion(
     world,
-    { nationId: order.nationId, soldiers: order.lockedSoldiers, training: order.training, health: order.health, morale: order.morale },
+    { nationId: order.nationId, soldiers: order.lockedSoldiers, training: order.training, health: order.health, morale: order.morale, ...(hero ? { hero } : {}) },
     target,
   )
-  if (!calc.success && from && controls(world, order.nationId, from)) addSoldiers(from, calc.survivors, order)
+  if (!calc.success) {
+    // Survivors led by a hero go wherever it goes back to, even when their starting region has fallen.
+    const home = returnHero(world, order) ?? (from && controls(world, order.nationId, from) ? from : undefined)
+    if (home) addSoldiers(home, calc.survivors, order)
+  }
   order.lockedSoldiers = 0
   order.status = "resolved"
   const outcome = withSummary({
@@ -1203,11 +1326,35 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
       survivors: calc.survivors,
       loot,
       attackers: calc.survivors + calc.attackerLosses,
+      ...(hero ? { hero: 1 } : {}),
     },
     names: { target: target.name, from: from?.name ?? "origin" },
   })
   record(world, outcome, "public")
+  if (nation && hero) finishHeroAttack(world, order, nation, hero, target, calc.success)
   return outcome
+}
+
+/** After a battle its nation began, a hero enters the region that was won, or goes back, perhaps wounded, from a defeat. */
+function finishHeroAttack(world: World, order: GameOrder, nation: Nation, hero: Hero, target: Region, won: boolean): void {
+  if (won && hasAbility(hero, "archer")) {
+    // An archer strikes from afar and does not enter what it takes.
+    const home = returnHero(world, order)
+    if (home) pushLog(world, { tick: world.tick, audience: nation.id, text: `Your hero took ${target.name} from afar and is back in ${home.name}.` })
+    return
+  }
+  if (won) {
+    settleHero(hero, target)
+    pushLog(world, { tick: world.tick, audience: nation.id, text: `Your hero took ${target.name} and now stands there.` })
+    enterRegion(world, nation, hero, target)
+    return
+  }
+  // It went back with the survivors, unless no region was left to go back to.
+  if (nation.hero !== hero) return
+  const home = regionById(world, hero.regionId)
+  const { before, after } = riskWound(world, hero, order.id)
+  const how = after < before ? `was wounded in the failed attack on ${target.name} (power ${before} to ${after})` : `came through the failed attack on ${target.name} unhurt`
+  pushLog(world, { tick: world.tick, audience: nation.id, text: `Your hero ${how} and is back in ${home.name}.` })
 }
 
 /**
@@ -1236,6 +1383,12 @@ function finishAttackRedundant(world: World, order: GameOrder, target: Region, p
   const origin = from && controls(world, order.nationId, from) ? from : undefined
   const home = origin ?? (peaceful ? nearestOwnRegion(world, order.nationId, target.id) : target)
   if (home) addSoldiers(home, soldiers, order)
+  const nation = nationById(world, order.nationId)
+  const hero = (order.hero && nation?.hero) || undefined
+  if (nation && hero) {
+    if (home) settleHero(hero, home)
+    else loseHero(world, nation, "Your hero had no region of yours left to go back to, and is lost.")
+  }
   order.lockedSoldiers = 0
   order.status = "interrupted"
   const outcome = withSummary({
@@ -1253,6 +1406,7 @@ function finishAttackRedundant(world: World, order: GameOrder, target: Region, p
       loot: 0,
       ...(peaceful === "vassal" ? { vassal: 1 } : peaceful ? { peaceful: 1 } : { redundant: 1 }),
       ...(home ? {} : { disbanded: soldiers }),
+      ...(hero && home ? { hero: 1 } : {}),
     },
     names: { target: target.name, from: from?.name ?? "origin", focus: home?.name ?? "nowhere", ...(peaceful === true ? { ally: nationById(world, target.ownerId ?? "")?.name ?? "its owner" } : {}) },
   })
@@ -1303,6 +1457,7 @@ function finishWar(world: World, order: GameOrder, self: Nation, other: Nation):
   // Both may have declared at once: the second declaration finds the war already on.
   const lost = declareWar(world, self, other)
   order.status = "resolved"
+  if (lost !== null) offerAbility(world, self, other)
   const outcome = withSummary({
     orderId: order.id,
     nationId: order.nationId,
@@ -1323,6 +1478,7 @@ function finishPeace(world: World, order: GameOrder, self: Nation, other: Nation
   if (other.isBot || reciprocal) {
     if (reciprocal) settle(reciprocal, "accepted", world.tick)
     makePeace(world, self, other)
+    offerAbility(world, self, other)
     order.status = "resolved"
     const outcome = withSummary({
       orderId: order.id,
@@ -1400,6 +1556,7 @@ function finishAlliance(world: World, order: GameOrder, self: Nation, other: Nat
     const agreed = reciprocal ? Math.min(length, reciprocal.lengthTicks) : length
     if (reciprocal) settle(reciprocal, "accepted", world.tick)
     const outcome = formAlliance(world, order.id, self, other, agreed)
+    offerAbility(world, self, other)
     record(world, outcome, self.id)
     pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} and ${other.name} are now allied for ${agreed} ticks, until tick ${world.tick + agreed}.` })
     return outcome
@@ -1599,6 +1756,7 @@ function openRequest(world: World, from: Nation, to: Nation, kind: RequestKind, 
     status: "pending",
   }
   world.allianceRequests.push(request)
+  offerAbility(world, from, to)
   pushLog(world, {
     tick: world.tick,
     audience: to.id,
@@ -1639,15 +1797,18 @@ export function respondToAllianceRequest(world: World, nationId: string, request
     }
     settle(request, "accepted", world.tick)
     const taken = makeVassal(world, to, from)
+    offerAbility(world, to, from)
     return { ok: true, message: `${from.name} is now your vassal. Half of its wealth, ${taken.wealth}, came to you.` }
   }
   if (accept && peace) {
     settle(request, "accepted", world.tick)
     if (!makePeace(world, from, to)) return { ok: false, message: `You are no longer at war with ${from.name}.` }
+    offerAbility(world, to, from)
     return { ok: true, message: `You made peace with ${from.name}. Your war is over.` }
   }
   if (accept) {
     formAlliance(world, request.id, from, to, request.lengthTicks)
+    offerAbility(world, to, from)
     settle(request, "accepted", world.tick)
     const until = world.tick + request.lengthTicks
     pushLog(world, { tick: world.tick, audience: "public", text: `${from.name} and ${to.name} are now allied for ${request.lengthTicks} ticks, until tick ${until}.` })
@@ -1675,6 +1836,7 @@ export function makeVassal(world: World, victor: Nation, vassal: Nation): { weal
     victor.wealth += half
     wealth += half
     subject.vassalOf = victor.id
+    loseHero(world, subject, "Your hero fell with your surrender.")
     subject.alliances = []
     pushLog(world, { tick: world.tick, audience: subject.id, text: `${subject.name} is now a vassal of ${victor.name}. Half of your wealth, ${half}, went to ${victor.name}.` })
   }

@@ -112,11 +112,23 @@ export function travelDuration(
   training: number,
   condition: WeatherCondition,
   unit: "workers" | "soldiers",
+  /** A share of the time the journey takes, applied before the ticks are rounded up. */
+  share: { num: number; den: number } = { num: 1, den: 1 },
 ): number {
   const pace = unit === "soldiers" ? 60 + clamp(Math.round(training), 0, 100) : 75
   // Cost is worked in hundredths so that the sum stays exact.
   const scaled = Math.max(0, Math.round(cost * 100)) * weatherPacePercent(condition)
-  return Math.max(1, ceilDiv(scaled, pace * 100))
+  return Math.max(1, ceilDiv(scaled * share.num, pace * 100 * share.den))
+}
+
+/** A share of a number of ticks, rounded up and never under 1. */
+export function shortenedTicks(ticks: number, num: number, den: number): number {
+  return Math.max(1, ceilDiv(ticks * num, den))
+}
+
+/** What one step of a march costs: the terrain cost of the region entered, scaled by the length of the path to it. */
+export function movementStep(from: Region, to: Region): number {
+  return (terrainCost(to.terrain) * pathLength(from, to)) / PATH_LENGTH_UNIT
 }
 
 /**
@@ -173,7 +185,7 @@ export function movementCost(
     if (!node) continue
     for (const next of node.neighbors) {
       if (!canEnter(next)) continue
-      const step = (terrainCost(byId.get(next)!.terrain) * pathLength(node, byId.get(next)!)) / PATH_LENGTH_UNIT
+      const step = movementStep(node, byId.get(next)!)
       const nd = bestD + step
       if (nd < (dist.get(next) ?? Infinity)) dist.set(next, nd)
     }
@@ -253,6 +265,15 @@ export function powerMilli(count: number, training: number, health: number, mora
   return count * (50 + train) * hp * (40 + spirit)
 }
 
+/** The power every hero starts with. */
+export const HERO_START_POWER = 1
+/** Each point of a hero's power counts in battle as this many soldiers of its side, with its side's training, health and morale. */
+export const HERO_SOLDIERS_PER_POWER = 5
+/** The chance that a hero loses 1 power when an attack it is on fails. */
+export const HERO_WOUND_CHANCE = 0.5
+/** A hero covers ground like a soldier of this training. */
+export const HERO_TRAVEL_TRAINING = 50
+
 export interface BattleCalc {
   success: boolean
   attackerPower: number
@@ -275,18 +296,25 @@ export function battleOutcome(input: {
   weather: WeatherCondition
   /** The defending region's fortification, 0 to 100. Each point adds 1% to defender strength. */
   defense?: number
+  /** The power of the hero on each side, or 0 (the default) with none. A hero adds strength but is never one of the losses. */
+  attackerHero?: number
+  defenderHero?: number
 }): BattleCalc {
   const attackers = Math.max(0, Math.floor(input.attackers))
   const defenders = Math.max(0, Math.floor(input.defenders))
-  let att = powerMilli(attackers, input.attackerTraining, input.attackerHealth, input.attackerMorale)
-  const defBase = powerMilli(defenders, input.defenderTraining, input.defenderHealth, input.defenderMorale)
+  const attHero = Math.max(0, input.attackerHero ?? 0) * HERO_SOLDIERS_PER_POWER
+  const defHero = Math.max(0, input.defenderHero ?? 0) * HERO_SOLDIERS_PER_POWER
+  // A region without soldiers keeps the training of those it last had: a hero fighting alone is at least as good as a recruit.
+  const drilled = (soldiers: number, hero: number, training: number): number => (soldiers === 0 && hero > 0 ? Math.max(RECRUIT_TRAINING, training) : training)
+  let att = powerMilli(attackers + attHero, drilled(attackers, attHero, input.attackerTraining), input.attackerHealth, input.attackerMorale)
+  const defBase = powerMilli(defenders + defHero, drilled(defenders, defHero, input.defenderTraining), input.defenderHealth, input.defenderMorale)
   const defense = TERRAIN_DEFENSE[input.terrain]
   const fort = clamp(Math.round(input.defense ?? 0), 0, DEFENSE_CAP)
   let def = Math.floor((defBase * defense.num * (100 + fort)) / 100)
   att *= defense.den
   if (input.weather === "storm" || input.weather === "snow") att = Math.floor((att * 85) / 100)
 
-  const success = attackers > 0 && att > def
+  const success = attackers + attHero > 0 && att > def
   if (success) {
     const raw = def === 0 || att === 0 ? 0 : Math.floor((attackers * def * 55) / (att * 100))
     const cap = Math.floor((attackers * 85) / 100)

@@ -136,6 +136,56 @@ export interface Nation {
   vassalOf?: string
   /** The commands this nation has finished, oldest first: what the nation card showed while they were in progress. */
   pastCommands?: PastCommand[]
+  /** The nation's hero. Null once it is lost, which is for good. Bots have none, and older saves get one on load. */
+  hero?: Hero | null
+}
+
+/** The abilities a hero can gain (see ABILITIES in abilities.ts). Not to be confused with a nation's skill, which sets its action slots. */
+export type AbilityId =
+  | "siege-weapons"
+  | "powerful"
+  | "armored"
+  | "knight"
+  | "duelist"
+  | "wizard"
+  | "merchant"
+  | "scout"
+  | "folk-hero"
+  | "infiltrator"
+  | "cavalry"
+  | "archer"
+  | "builder"
+  | "drill-sergeant"
+  | "industrial-technology"
+  | "captain"
+  | "military-intelligence"
+  | "guerrilla-tactics"
+  | "siege-tactics"
+  | "medic"
+
+/** A nation's hero (see hero.ts). */
+export interface Hero {
+  /** The region it stands in, or, while it is away, the one it last stood in. */
+  regionId: number
+  /** The move or attack order it is away on. */
+  orderId?: string
+  /** The boat it is aboard. */
+  boatId?: number
+  /** Power lost for good, one point at a time. */
+  wounds: number
+  abilities: AbilityId[]
+  /** What dealings with other players' nations have offered it, one entry for each nation. */
+  offers: AbilityOffer[]
+  /** The regions it has entered, whose first visit is over. */
+  visited: number[]
+}
+
+/** The two abilities another nation holds for a hero. They never change. */
+export interface AbilityOffer {
+  nationId: string
+  options: AbilityId[]
+  /** How many of them the player may still take now. */
+  picks: number
 }
 
 /** How a command left the "in progress" list. */
@@ -167,6 +217,8 @@ export interface GameOrder {
   training: number
   health: number
   morale: number
+  /** True on a move or attack order the nation's hero is on, alone (then `lockedSoldiers` is 0) or with soldiers. */
+  hero?: boolean
   /** The boat an assemble, fish, sail or land order concerns. */
   boatId?: number
   /** What a declare order declares: war, peace, alliance or surrender. */
@@ -288,6 +340,8 @@ export interface OrderDraft {
   /** A declare order: war, peace, an alliance or a surrender with `allyNationId`. */
   stance?: Stance
   unit?: "workers" | "soldiers" | Resource
+  /** A move or attack order: the nation's hero goes too, with the soldiers named or, with none named, alone. An assemble order: it goes aboard. */
+  hero?: boolean
   /** Materials to spend (ore for train, timber for expand, stone for bolster) or to carry when a move's unit is a resource. */
   amount?: number
   /** How many ticks an alliance lasts (a whole number, ALLIANCE_MIN_TICKS to ALLIANCE_MAX_TICKS). */

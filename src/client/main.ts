@@ -53,6 +53,8 @@ interface BoatSheet {
   busy: boolean
   assembling: boolean
   ownerName: string
+  hero: boolean
+  heroAbilities?: AbilityView[]
   unrest: "riot" | "bandits" | null
 }
 interface MapView {
@@ -82,6 +84,22 @@ interface StatusView {
   proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" | "surrender" }[]
   overlord: string | null
   vassals: string[]
+  /** Null once the hero is lost. */
+  hero: HeroView | null
+}
+interface HeroView {
+  power: number
+  regionId: number
+  regionName: string
+  order: string | null
+  boat: string | null
+  abilities: AbilityView[]
+  offers: { nationId: string; nationName: string; options: AbilityView[]; picks: number }[]
+}
+interface AbilityView {
+  id: string
+  name: string
+  text: string
 }
 interface AllianceRequestView {
   id: string
@@ -115,6 +133,11 @@ interface RegionSheet {
   morale: number
   defense: number
   popMax: number
+  /** The name of the nation whose hero stands here, or null. */
+  hero: string | null
+  /** The abilities of another nation's hero here, when yours has Military intelligence and is near enough. */
+  heroAbilities?: AbilityView[]
+  heroDefense?: number
   onJobs: number
   aboard: number
   quelling: number
@@ -222,6 +245,8 @@ const HELP: { title: string; lines: string[] }[] = [
     title: "Military",
     lines: [
       "attack <region> [from <region>] with <n> soldiers",
+      "attack <region> [from <region>] with hero",
+      "attack <region> [from <region>] with <n> soldiers and hero",
       "quell <n> soldiers at <region>",
       "quell boat <n> with <n> soldiers",
       "enlist <n> workers at <region>",
@@ -248,7 +273,9 @@ const HELP: { title: string; lines: string[] }[] = [
     title: "Logistics",
     lines: [
       "move <n> <workers|soldiers|food|timber|ore|stone> from <region> to <region>",
-      "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone",
+      "move hero [from <region>] to <region>",
+      "move <n> soldiers and hero [from <region>] to <region>",
+      "assemble boat at <coast region> with <n> workers, <n> soldiers, <n> farmers, <n> food, <n> timber, <n> ore, <n> stone, hero",
       "sail boat <n> to <region>",
       "land boat <n>",
     ],
@@ -298,7 +325,7 @@ function regionFill(defs: SVGElement, region: RegionPublic, fallback: string): s
 }
 
 /** Attributes that give an element hover text. The text itself is looked up when the pointer arrives (see the tooltip section). */
-function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat" | "mark" | "cancel", key: string | number): Record<string, string> {
+function tipAttrs(kind: "order" | "region-var" | "nation" | "region" | "mode" | "boat" | "mark" | "cancel" | "ability", key: string | number): Record<string, string> {
   return { "data-tip-kind": kind, "data-tip-key": String(key) }
 }
 
@@ -432,6 +459,8 @@ const els = {
   endingNext: $("ending-next"),
   requests: $("requests"),
   requestList: $("request-list"),
+  offers: $("offers"),
+  offerList: $("offer-list"),
   admin: $("admin"),
   adminToggle: $("admin-toggle"),
   adminForm: $<HTMLFormElement>("admin-form"),
@@ -859,6 +888,7 @@ function renderWorldMap(current: StateMsg): void {
       ...ring,
       s("circle", { cx: region.x, cy: region.y, r: PIN_R, fill: regionFill(defs, region, "#d9ceb2") }),
       s("text", { class: "wname", x: region.x, y: region.y + PIN_R + 15, "text-anchor": "middle" }, region.short ?? region.name),
+      ...heroMark(current, region, region.x + PIN_R + 3, region.y - PIN_R - 3, 10),
     )
     clickable(group, region)
     els.map.append(group)
@@ -879,6 +909,7 @@ function renderWorldMap(current: StateMsg): void {
       { class: boat.id === selectedBoatId ? "boat sel" : "boat", tabindex: 0, role: "button", "aria-label": `${boat.name}, ${boat.ownerName}, off ${region.name}`, ...tipAttrs("boat", boat.id) },
       s("ellipse", { class: "boat-halo", cx: x, cy: y + hgt / 2 - 3, rx: w / 2 + 4, ry: 6, fill: boat.color }),
       s("image", { class: "boat-sprite", href: "img/boat.png", x: x - w / 2, y: y - hgt / 2, width: w, height: hgt }),
+      ...boatHeroMark(current, boat, x + w / 2, y - hgt / 2, 8),
     )
     const chooseBoat = (): void => {
       selectedBoatId = boat.id
@@ -993,6 +1024,7 @@ function renderMap(current: StateMsg): void {
       s("text", { class: "rname", x: region.x, y: region.y - 8, "text-anchor": "middle", fill: ink }, region.name),
       s("text", { class: "rsub", x: region.x, y: region.y + 7, "text-anchor": "middle", fill: ink }, `${region.terrain} · #${region.id}`),
       s("text", { class: "rsub", x: region.x, y: region.y + 21, "text-anchor": "middle", fill: ink }, region.ownerName ?? "unclaimed"),
+      ...heroMark(current, region, right - 4, top + 4, 15),
     )
     const choose = (): void => {
       selectedId = region.id
@@ -1031,6 +1063,7 @@ function renderMap(current: StateMsg): void {
       },
       halo,
       picture,
+      ...boatHeroMark(current, boat, cx + SPRITE.boat.w / 2, top + 4, 11),
     )
     const chooseBoat = (): void => {
       selectedBoatId = boat.id
@@ -1183,6 +1216,31 @@ function layoutPictures(current: StateMsg, world: boolean): Map<string, Rect> {
   return rects
 }
 
+/**
+ * A star where a hero stands, in its nation's colour: your own, or one in a region you can see into. A hero away on an order
+ * has no star.
+ */
+function heroMark(current: StateMsg, region: RegionPublic, cx: number, cy: number, r: number): SVGElement[] {
+  const sheet = [...(current.info?.ownRegions ?? []), ...(current.info?.vassalRegions ?? []), ...(current.info?.borderRegions ?? [])].find((item) => item.id === region.id)
+  if (!sheet?.hero) return []
+  return [star(current.map.nations.find((nation) => nation.name === sheet.hero)?.color ?? "#888888", cx, cy, r)]
+}
+
+/** The star of a hero aboard a boat you can see into: your own, or one beside it. */
+function boatHeroMark(current: StateMsg, boat: BoatPublic, cx: number, cy: number, r: number): SVGElement[] {
+  const sheet = [...(current.info?.ownBoats ?? []), ...(current.info?.borderBoats ?? [])].find((item) => item.id === boat.id)
+  return sheet?.hero ? [star(boat.color, cx, cy, r)] : []
+}
+
+function star(color: string, cx: number, cy: number, r: number): SVGElement {
+  const points = Array.from({ length: 10 }, (_, i) => {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5
+    const reach = i % 2 === 0 ? r : r * 0.45
+    return `${(cx + Math.cos(angle) * reach).toFixed(1)},${(cy + Math.sin(angle) * reach).toFixed(1)}`
+  }).join(" ")
+  return s("polygon", { class: "hero-mark", points, fill: color, ...tipAttrs("region-var", "hero") })
+}
+
 /** The town, castle and farmhouse pictures of a region, each with its own hover text. */
 function markSprites(region: RegionPublic, spots: Map<string, Rect>): SVGElement[] {
   const out: SVGElement[] = []
@@ -1234,6 +1292,7 @@ function appendBoatCard(current: StateMsg, boat: BoatPublic): void {
         word("workers", "Workers"), ` ${sheet.workers}${sheet.fishing ? ` (+${sheet.fishing} fishing)` : ""}, `, word("soldiers", "soldiers"), ` ${sheet.soldiers}, `,
         word("farmers", "farmers"), ` ${sheet.farmers}`,
       ],
+      ...(sheet.hero ? [[word("hero", "Hero"), own ? ": yours is aboard" : `: the hero of ${sheet.ownerName} is aboard`, ...knownAbilities(sheet.heroAbilities)]] : []),
       [word("training", "Training"), ` ${sheet.training}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
       [word("food", "Food"), ` ${sheet.food}, `, word("timber", "timber"), ` ${sheet.timber}, `, word("ore", "ore"), ` ${sheet.ore}, `, word("stone", "stone"), ` ${sheet.stone}`],
     )
@@ -1296,7 +1355,10 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
         word("workers", "Workers"), ` ${sheet.workers}, `, word("soldiers", "soldiers"), ` ${sheet.soldiers}, `, word("farmers", "farmers"), ` ${sheet.farmers}${harvest} (`,
         word("population", "population"), ` ${sheet.population} of ${sheet.popMax})`,
       ],
-      [word("training", "Training"), ` ${sheet.training}, `, word("defense", "defense"), ` ${sheet.defense}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
+      ...(sheet.hero
+        ? [[word("hero", "Hero"), sheet.hero === current.info?.status.name ? ": yours is here" : `: the hero of ${sheet.hero} is here`, ...knownAbilities(sheet.heroAbilities)]]
+        : []),
+      [word("training", "Training"), ` ${sheet.training}, `, word("defense", "defense"), ` ${sheet.defense}${sheet.heroDefense ? ` (+${sheet.heroDefense} from your hero)` : ""}, `, word("health", "health"), ` ${sheet.health}, `, word("morale", "morale"), ` ${sheet.morale}`],
       [word("food", "Food"), ` ${sheet.food}, `, word("timber", "timber"), ` ${sheet.timber}, `, word("ore", "ore"), ` ${sheet.ore}, `, word("stone", "stone"), ` ${sheet.stone}`],
     )
   }
@@ -1334,6 +1396,8 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     els.selected.append(button)
   }
   const myStatus = current.info?.status
+  // The hero, while it is free to take an order.
+  const myHero = myStatus?.hero && !myStatus.hero.order && !myStatus.hero.boat ? myStatus.hero : null
   // A victor commands its vassals' regions as its own.
   const commanded = region.ownerId === me || (current.info?.vassalRegions.some((item) => item.id === region.id) ?? false)
   if (commanded) {
@@ -1347,12 +1411,15 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     quick("Expand", `expand ${region.name} with 10 timber and 5 workers`)
     quick("Bolster", `bolster ${region.name} with 10 stone and 5 workers`)
     quick("Move from here", `move 5 workers from ${region.name} to `)
+    if (myHero && myHero.regionId === region.id) quick("Move hero", "move hero to ")
+    else if (myHero) quick("Move hero here", `move hero to ${region.name}`)
     quick("Trade", `trade 100 wealth for food at ${region.name}`)
     if (region.terrain === "coast") {
       // Where a boat of yours already lies, the same order loads more onto it.
       const moored = current.info?.ownBoats.some((item) => item.regionId === region.id && !item.assembling)
       if (moored) quick("Load boat", `assemble boat at ${region.name} with 10 food`)
       else quick("Assemble boat", `assemble boat at ${region.name} with 5 workers, 2 soldiers and 10 food`)
+      if (myHero?.regionId === region.id) quick("Hero aboard boat", moored ? `assemble boat at ${region.name} with hero` : `assemble boat at ${region.name} with 5 workers, 2 soldiers, 10 food and hero`)
     }
   } else {
     const status = current.info?.status
@@ -1362,7 +1429,14 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     const alliedWith = stands !== null && (status?.alliances.some((item) => item.name === stands) ?? false)
     const isVassal = status?.overlord != null
     // Unclaimed land can be attacked at any time; another nation's only once war is declared on it. A vassal cannot attack at all.
-    if (!isVassal && (region.ownerName === null || atWarWith)) quick("Attack", `attack ${region.name} with 10 soldiers`)
+    if (!isVassal && (region.ownerName === null || atWarWith)) {
+      quick("Attack", `attack ${region.name} with 10 soldiers`)
+      // With the hero go soldiers from where it stands.
+      if (myHero) {
+        const guard = [...(current.info?.ownRegions ?? []), ...(current.info?.vassalRegions ?? [])].find((item) => item.id === myHero.regionId)?.soldiers ?? 0
+        quick("Attack with hero", `attack ${region.name} with ${guard > 0 ? `${Math.min(10, guard)} soldiers and hero` : "hero"}`)
+      }
+    }
     if (stands && status && !isVassal) {
       const lordIsBot = current.map.nations.find((item) => item.id === (region.overlord?.id ?? region.ownerId))?.isBot ?? false
       if (atWarWith) {
@@ -1445,6 +1519,7 @@ function renderRequests(current: StateMsg): void {
 function renderPanel(current: StateMsg): void {
   renderEnding(current)
   renderRequests(current)
+  renderOffers(current)
   const info = current.info
   els.claim.hidden = info !== null || current.ending !== null
   els.game.hidden = info === null
@@ -1496,6 +1571,8 @@ function renderPanel(current: StateMsg): void {
         ["Actions in progress", `${status.slotsUsed} / ${status.maxActions}`],
         ["Regions", String(status.regions)],
         ["Population", String(status.population)],
+        ["Hero", heroLine(status.hero)],
+        ...(status.hero?.abilities.length ? ([["Abilities", abilityList(status.hero.abilities)]] as [string, Node][]) : []),
         ...(status.overlord ? ([["Vassal of", `${status.overlord} (half of your earnings go to them)`]] as [string, string][]) : []),
         ...(status.vassals.length ? ([["Vassals", status.vassals.join(", ")]] as [string, string][]) : []),
         ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (until tick ${item.endsTick})`).join(", ") : "none"],
@@ -1564,6 +1641,45 @@ function orderItem(order: StatusView["orders"][number]): HTMLElement {
   return h("li", {}, h("span", key ? tipAttrs("order", key) : {}, text), " ", button)
 }
 
+/** The names of a hero's abilities, each with what it does as hover text. */
+function abilityList(abilities: AbilityView[]): HTMLElement {
+  const list = h("span", {})
+  abilities.forEach((ability, index) => list.append(...(index ? [", "] : []), h("span", { class: "term", ...tipAttrs("ability", `${ability.name}|${ability.text}`) }, ability.name)))
+  return list
+}
+
+function knownAbilities(abilities: AbilityView[] | undefined): (Node | string)[] {
+  if (!abilities) return []
+  return abilities.length ? [" (", abilityList(abilities), ")"] : [" (no abilities)"]
+}
+
+/** The card that lets the player choose what its hero learns from its dealings with other nations. */
+function renderOffers(current: StateMsg): void {
+  const offers = current.ending ? [] : (current.info?.status.hero?.offers ?? [])
+  els.offers.hidden = offers.length === 0
+  els.offerList.replaceChildren(
+    ...offers.map((offer) => {
+      const both = offer.picks >= offer.options.length && offer.options.length > 1
+      return h(
+        "div",
+        { class: "request" },
+        h("p", {}, "From your dealings with ", h("strong", {}, offer.nationName), offer.options.length === 1 ? ", the ability left:" : both ? ", you may take both, one at a time:" : ", choose one:"),
+        ...offer.options.map((ability) => {
+          const take = h("button", { type: "button" }, ability.name)
+          take.addEventListener("click", () => send({ type: "ability", nationId: offer.nationId, ability: ability.id }))
+          return h("div", { class: "ability-choice" }, take, h("span", { class: "effects" }, ability.text))
+        }),
+      )
+    }),
+  )
+}
+
+function heroLine(hero: StatusView["hero"]): string {
+  if (!hero) return "none (a lost hero never returns)"
+  if (hero.boat) return `power ${hero.power}, aboard ${hero.boat} off ${hero.regionName}`
+  return `power ${hero.power}, ${hero.order ? `away from ${hero.regionName}: ${hero.order}` : `in ${hero.regionName}`}`
+}
+
 let cancelArmed: { id: string; timer: number } | null = null
 function disarmCancel(): void {
   if (cancelArmed) window.clearTimeout(cancelArmed.timer)
@@ -1576,7 +1692,7 @@ function taxSummary(economy: StatusView["economy"]): string {
   return `Each tick: +${economy.income} from taxes${tribute}, -${economy.upkeep} upkeep, ${morale}.`
 }
 
-function pairs(rows: [string, string][]): HTMLElement[] {
+function pairs(rows: [string, string | Node][]): HTMLElement[] {
   return rows.flatMap(([label, value]) => [h("dt", Object.hasOwn(NATION_TIPS, label) ? { class: "term", ...tipAttrs("nation", label) } : {}, label), h("dd", {}, value)])
 }
 
@@ -1917,6 +2033,10 @@ function tipContent(el: Element): Node[] | null {
   if (kind === "region-var") return plain(Object.hasOwn(REGION_TIPS, key) ? REGION_TIPS[key] : undefined)
   if (kind === "nation") return plain(Object.hasOwn(NATION_TIPS, key) ? NATION_TIPS[key] : undefined)
   if (kind === "mode") return plain(Object.hasOwn(MODE_TIPS, key) ? MODE_TIPS[key] : undefined)
+  if (kind === "ability") {
+    const [title = "", text = ""] = key.split("|")
+    return plain({ title, text })
+  }
   if (kind === "cancel") return [h("p", {}, "cancel command.")]
   if (kind === "mark" && state) {
     const [mark, id] = key.split(":")

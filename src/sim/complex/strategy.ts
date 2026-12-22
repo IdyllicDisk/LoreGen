@@ -3,7 +3,8 @@
 // materials and soldiers, attack, seek allies), scores each by its personality and its situation, and places the best
 // order the rules accept. Bots play by the same rules as players: everything goes through acceptOrder.
 
-import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, WAR_MORALE_PENALTY, QUELL_SURE_SOLDIERS, battleOutcome, farmQuality, foodUpkeep, mineYieldRaw, movementCost, populationOf, slotLimit } from "../formulas.js"
+import { BOT_ALLIANCE_TICKS, HERO_START_POWER, POP_MAX_CAP, WAR_MORALE_PENALTY, QUELL_SURE_SOLDIERS, battleOutcome, farmQuality, foodUpkeep, mineYieldRaw, movementCost, populationOf, slotLimit } from "../formulas.js"
+import { heroStandingIn } from "../abilities.js"
 import { acceptOrder, allianceBlockReason, atWar, peaceBlockReason, reservedHeadcount, slotsUsed } from "../orders.js"
 import { hashRandom } from "../rng.js"
 import type { Material, Nation, OrderDraft, Region, World } from "../types.js"
@@ -193,6 +194,8 @@ export function candidatesFor(world: World, nation: Nation): Candidate[] {
         terrain: t.terrain,
         weather: t.condition,
         defense: t.defense,
+        // Anyone beside the region can see that a hero is there, but not how strong it is.
+        defenderHero: heroStandingIn(world, t.id) ? HERO_START_POWER : 0,
       })
       const ratio = b.attackerPower / Math.max(1, b.defenderPower)
       if (!b.success || ratio < 1.05 + p.caution * 0.7 - p.courage * 0.12) continue

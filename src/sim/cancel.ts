@@ -5,6 +5,7 @@
 
 import { addSoldiers, record } from "./orders.js"
 import { boatById } from "./boats.js"
+import { returnHero } from "./hero.js"
 import { findRegion, nationById } from "./map.js"
 import { TRADE_WEALTH_PER_UNIT } from "./formulas.js"
 import { isResource } from "./types.js"
@@ -85,22 +86,37 @@ function callOff(world: World, order: GameOrder): Outcome {
     }
     case "move": {
       const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
-      if (ownFrom) {
-        if (isResource(order.unit)) ownFrom.resources[order.unit] += count
-        else if (order.unit === "soldiers") addSoldiers(ownFrom, order.lockedSoldiers, order)
-        else ownFrom.workers += order.lockedWorkers
+      // Soldiers led by a hero go wherever it goes back to, even when their starting region has fallen.
+      const haven = returnHero(world, order)
+      const home = haven ?? ownFrom
+      if (home) {
+        if (isResource(order.unit)) home.resources[order.unit] += count
+        else if (order.unit === "soldiers") addSoldiers(home, order.lockedSoldiers, order)
+        else home.workers += order.lockedWorkers
       }
-      numbers.returned = ownFrom ? count : 0
-      numbers.lost = ownFrom ? 0 : count
+      numbers.returned = home ? count : 0
+      numbers.lost = home ? 0 : count
+      if (haven) {
+        numbers.hero = 1
+        result = count > 0 ? `${plural(count, "soldier")} and your hero went back to ${haven.name}` : `your hero went back to ${haven.name}`
+        break
+      }
       const what = isResource(order.unit) ? `${count} ${order.unit}` : plural(count, order.unit === "soldiers" ? "soldier" : "worker")
       result = ownFrom ? `${what} went back to ${ownFrom.name}` : `${what} were lost, since their starting region is no longer yours`
       break
     }
     case "attack": {
       const soldiers = order.lockedSoldiers
-      if (ownFrom) addSoldiers(ownFrom, soldiers, order)
-      numbers.returned = ownFrom ? soldiers : 0
-      numbers.lost = ownFrom ? 0 : soldiers
+      const haven = returnHero(world, order)
+      const home = haven ?? ownFrom
+      if (home) addSoldiers(home, soldiers, order)
+      numbers.returned = home ? soldiers : 0
+      numbers.lost = home ? 0 : soldiers
+      if (haven) {
+        numbers.hero = 1
+        result = soldiers > 0 ? `${plural(soldiers, "soldier")} and your hero marched back to ${haven.name}` : `your hero went back to ${haven.name}`
+        break
+      }
       result = ownFrom ? `${plural(soldiers, "soldier")} marched back to ${ownFrom.name}` : `${plural(soldiers, "soldier")} were lost, since their starting region is no longer yours`
       break
     }

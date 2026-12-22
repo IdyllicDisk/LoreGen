@@ -183,3 +183,42 @@ test("a trade command that makes no sense says what it needs", () => {
   assert.match((parseCommand("trade 100 wealth for ore at Nowhereville", world, nationId) as { message: string }).message, /do not know a region/)
   assert.match((parseCommand("trade 100 wealth for ore at region 9999", world, nationId) as { message: string }).message, /no region 9999/)
 })
+
+test("the hero can be named in move and attack commands, alone or with soldiers", () => {
+  const world = createWorld({ randomEvents: false, botsEnabled: false })
+  const [from, to] = [world.regions[3]!, world.regions[5]!]
+  const parse = (text: string) => parseCommand(text, world, "nobody")
+  const lone = { type: "move", targetRegionId: to.id, hero: true }
+  const group = { ...lone, unit: "soldiers", soldiers: 10 }
+  for (const [text, draft] of [
+    [`move hero to ${to.name}`, lone],
+    [`Move my hero to region ${to.id}`, lone],
+    [`move hero from ${from.name} to ${to.name}`, { ...lone, fromRegionId: from.id }],
+    [`move 10 soldiers and hero to ${to.name}`, group],
+    [`move hero and 10 soldiers from ${from.name} to ${to.name}`, { ...group, fromRegionId: from.id }],
+    [`attack ${to.name} with hero`, { type: "attack", targetRegionId: to.id, hero: true }],
+    [`attack ${to.name} from ${from.name} with 10 soldiers and hero`, { type: "attack", targetRegionId: to.id, hero: true, fromRegionId: from.id, soldiers: 10 }],
+    [`attack ${to.id} with hero and 10`, { type: "attack", targetRegionId: to.id, hero: true, soldiers: 10 }],
+    [`move 10 soldiers from ${from.name} to ${to.name}`, { type: "move", targetRegionId: to.id, fromRegionId: from.id, unit: "soldiers", soldiers: 10 }],
+    [`attack ${to.name} with 10 soldiers`, { type: "attack", targetRegionId: to.id, soldiers: 10 }],
+  ] as [string, object][]) {
+    assert.deepEqual(parse(text), { ok: true, draft }, text)
+  }
+  for (const [text, message] of [
+    [`attack ${to.name} with 5 workers and hero`, /alone or with soldiers/],
+    [`move 10 food and hero to ${to.name}`, /alone or with soldiers/],
+    ["move hero to Nowhere", /do not know a region/],
+    [`move hero ${to.name}`, /Say where your hero goes/],
+  ] as [string, RegExp][]) {
+    const result = parse(text)
+    assert.ok(!result.ok && message.test(result.message), text)
+  }
+})
+
+test("the hero can go aboard a boat, named among its cargo", () => {
+  const world = createWorld({ randomEvents: false, botsEnabled: false })
+  const at = world.regions[3]!
+  const parse = (text: string) => parseCommand(text, world, "nobody")
+  assert.deepEqual(parse(`assemble boat at ${at.name} with hero`), { ok: true, draft: { type: "assemble", targetRegionId: at.id, hero: true, cargo: {} } })
+  assert.deepEqual(parse(`assemble boat at ${at.name} with 5 workers, 10 food and my hero`), { ok: true, draft: { type: "assemble", targetRegionId: at.id, workers: 5, hero: true, cargo: { food: 10 } } })
+})

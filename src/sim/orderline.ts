@@ -7,7 +7,7 @@ import type { GameOrder, World } from "./types.js"
 export function orderText(world: World, order: GameOrder): string {
   return order.boatId != null
     ? boatOrderLine(world, order)
-    : orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount, order.stance)
+    : orderLine(world, order.type, order.targetRegionId, order.fromRegionId, order.focus, order.unit, order.lockedWorkers, order.lockedSoldiers, order.allyNationId, order.amount, order.stance, order.hero)
 }
 
 export function boatOrderLine(world: World, order: GameOrder): string {
@@ -32,6 +32,7 @@ export function orderLine(
   allyNationId: string | null,
   amount?: number,
   stance?: string,
+  hero?: boolean,
 ): string {
   if (type === "declare") {
     const other = allyNationId ? nationById(world, allyNationId)?.name ?? allyNationId : "unknown"
@@ -48,7 +49,8 @@ export function orderLine(
   if (type === "trade") return `trade ${(amount ?? 0) * TRADE_WEALTH_PER_UNIT} wealth for ${amount ?? 0} ${unit} at ${target}`
   if (type === "mine") return `mine ${focus} at ${target} with ${workers} workers`
   if (type === "train" || type === "expand" || type === "bolster") return `${type} ${target} with ${amount ?? 0} ${focus} and ${workers} workers`
-  if (type === "move") return `move ${isResource(unit) ? amount ?? 0 : unit === "workers" ? workers : soldiers} ${unit} to ${target}`
+  const party = hero ? (soldiers > 0 ? `${soldiers} soldiers and hero` : "hero") : `${soldiers} soldiers`
+  if (type === "move") return `move ${isResource(unit) ? `${amount ?? 0} ${unit}` : unit === "workers" ? `${workers} workers` : party} to ${target}`
   const from = fromRegionId == null ? "" : ` from region ${fromRegionId}`
-  return `attack ${target}${from} with ${soldiers} soldiers`
+  return `attack ${target}${from} with ${party}`
 }

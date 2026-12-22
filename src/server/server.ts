@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isEliminated, isResource, isVassal, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, chooseAbility, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isEliminated, isResource, isVassal, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
@@ -587,6 +587,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     }
     if (typeof d.focus === "string" && (FOCI as readonly string[]).includes(d.focus)) draft.focus = d.focus as (typeof FOCI)[number]
     if (d.unit === "workers" || d.unit === "soldiers" || isResource(d.unit)) draft.unit = d.unit
+    if (d.hero === true) draft.hero = true
     if (typeof d.allyNationId === "string" && d.allyNationId.length <= 64) draft.allyNationId = d.allyNationId
     if (d.stance === "war" || d.stance === "peace" || d.stance === "alliance" || d.stance === "surrender") draft.stance = d.stance
     return draft
@@ -746,6 +747,18 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (!answer.ok) return sendState(conn)
         requestSave()
         return broadcast()
+      }
+      case "ability": {
+        if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })
+        if (flow.phase === "lobby") return send(conn.ws, { type: "result", ok: false, message: notStarted })
+        if (typeof message.nationId !== "string" || message.nationId.length > 64 || typeof message.ability !== "string" || message.ability.length > 64) {
+          return send(conn.ws, { type: "result", ok: false, message: "That choice is not valid." })
+        }
+        const chosen = chooseAbility(world, conn.nationId, message.nationId, message.ability)
+        send(conn.ws, { type: "result", ok: chosen.ok, message: chosen.message })
+        if (chosen.ok) requestSave()
+        // What another nation's hero can do shows to those with Military intelligence, so everyone is refreshed.
+        return chosen.ok ? broadcast() : sendState(conn)
       }
       case "cancel": {
         if (!conn.nationId) return send(conn.ws, { type: "result", ok: false, message: "Claim a nation first." })

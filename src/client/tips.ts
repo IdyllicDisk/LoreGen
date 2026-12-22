@@ -63,15 +63,15 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   move: {
     title: "Move",
-    text: "Send workers, soldiers, food, timber, ore or stone from one region of yours to another, or send any of them to a region of an ally, where they become theirs. Travel time depends on path length, terrain, weather and, for soldiers, training.",
+    text: "Send workers, soldiers, food, timber, ore or stone from one region of yours to another, or send any of them to a region of an ally, where they become theirs. Travel time depends on path length, terrain, weather and, for soldiers, training. Your hero can go too, alone or with soldiers, at the pace of the slower of them (it keeps pace with soldiers of training 50).",
     pros: "Rebalances people and supplies, such as food to a starving region or soldiers to a border, and lets you help an ally.",
     cons: "The route must run through your land and your allies' land, never unclaimed or hostile regions. A region you took by sea is cut off until land of yours or an ally's joins it. People in transit cannot work or fight, the destination needs room under its population max, and if the pact ends, or the destination is captured, before they arrive, they turn back to where they set out from (and are lost if that region has fallen too).",
   },
   attack: {
     title: "Attack",
-    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If you do not say where from, they set out from your closest region (by path cost) that has enough idle soldiers. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed). Another nation's land can only be attacked once you have declared war on it; unclaimed land, at any time.",
+    text: "Send idle soldiers from one of your regions against a region you can reach through your own land. If you do not say where from, they set out from your closest region (by path cost) that has enough idle soldiers. If your strength beats the defenders' you take the region, and loot 12% of its owner's wealth (half the food, if it was unclaimed). Another nation's land can only be attacked once you have declared war on it; unclaimed land, at any time. Your hero can attack with soldiers from the region it stands in, or alone, and enters the region if you win.",
     pros: "The only way to gain regions, which raise your skill and so your action slots.",
-    cons: "A failed attack loses at least half the soldiers. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. If peace is made while your soldiers march, the attack is called off and they come home.",
+    cons: "A failed attack loses at least half the soldiers. A hero cannot be killed by one, but has a 50% chance of losing 1 power, never below 1. Defenders gain from terrain (mountains +60%) and defense, and storms or snow weaken you by 15%. If peace is made while your soldiers march, the attack is called off and they come home.",
   },
   trade: {
     title: "Trade",
@@ -81,7 +81,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   assemble: {
     title: "Assemble boat",
-    text: "Only on a coast region you own. Put workers, soldiers, farmers, food, timber, ore and stone from the region aboard a new boat, which floats off its shores after 2 ticks. Anything you leave out is 0, but a boat needs at least 1 worker, soldier or farmer aboard. Only one boat can lie off a shore: where one of yours already lies and is idle, the same order loads more onto it (for 2 ticks), and then it needs no new people.",
+    text: "Only on a coast region you own. Put workers, soldiers, farmers, food, timber, ore and stone from the region aboard a new boat, which floats off its shores after 2 ticks. Anything you leave out is 0, but a boat needs at least 1 worker, soldier or farmer aboard. Your hero can go aboard too, and is enough of a crew by itself. Only one boat can lie off a shore: where one of yours already lies and is idle, the same order loads more onto it (for 2 ticks), and then it needs no new people.",
     pros: "The only way across the sea, and to an island no path reaches: carry a whole expedition, with its supplies, to any other shore, and top it up from the quay.",
     cons: "The people and goods leave the region until the boat lands, the order holds a slot for 2 ticks, and everything aboard is lost if the boat is sunk.",
   },
@@ -94,14 +94,14 @@ export const ORDER_TIPS: Record<string, Tip> = {
   sail: {
     title: "Sail",
     text: "Move a boat to the shores of any other region. It takes 1 tick for every 200 of path length between the two regions along the borders, and at least 1. If an enemy boat lies there, every soldier aboard attacks it.",
-    pros: "Reaches regions your land does not, and a win sinks the other boat.",
+    pros: "Reaches regions your land does not, and a win sinks the other boat, or drives it to a free shore beside it if a hero is aboard.",
     cons: "A failed attack fails the voyage and the boat stays where it was. It is refused a shore where your own boat, or one of a nation you are not at war with, already lies. If that boat arrives there while you are still on your way, yours puts in at the last free shore on its route instead, or stays put if none is free. Hunger and unrest still follow the boat.",
   },
   land: {
     title: "Land",
-    text: "Bring everyone and everything aboard ashore at the coast region the boat lies off, after 2 ticks. At a region of yours they join it, if there is room. At anyone else's, every soldier aboard attacks first, and a win takes the region.",
+    text: "Bring everyone and everything aboard ashore at the coast region the boat lies off, after 2 ticks. At a region of yours they join it, if there is room. At anyone else's, every soldier aboard, and your hero if it is there, attacks first, and a win takes the region.",
     pros: "Delivers an army or settlers across the sea, and the boat's cargo with them.",
-    cons: "A failed landing leaves the boat afloat with its survivors. It is refused if the shore is not a coast region, or an enemy shore has no soldiers aboard.",
+    cons: "A failed landing leaves the boat afloat with its survivors. It is refused if the shore is not a coast region, or the shore is not yours and neither soldiers nor your hero are aboard.",
   },
   "declare-war": {
     title: "Declare war",
@@ -119,7 +119,7 @@ export const ORDER_TIPS: Record<string, Tip> = {
     title: "Declare surrender",
     text: "Offer to surrender to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline. Only a player can take a surrender, never a bot, and a bot never offers one. If they accept, you become their vassal: half your wealth goes to them at once, your war with them ends, and from then on you are at war and allied as they are.",
     pros: "Ends the war with them and keeps all your land. They must also defend you, since your enemies are now theirs.",
-    cons: "A vassal cannot enlist, attack or declare anything. Half of its taxes and develop income goes to the victor, who may give orders in its regions. Only possible during a war.",
+    cons: "Your hero is lost for good. A vassal cannot enlist, attack or declare anything. Half of its taxes and develop income goes to the victor, who may give orders in its regions. Only possible during a war.",
   },
   "declare-alliance": {
     title: "Declare alliance",
@@ -192,6 +192,10 @@ export const REGION_TIPS: Record<string, Tip> = {
   food: {
     title: "Food",
     text: "The region's store. Births need it and grow in proportion to it, and people eat 1 per 20 of them each tick. At zero, morale falls by 1 a tick, and a region that began the tick with none loses 3 to 6 health. Made by farmers and farm Develop, or bought with Trade.",
+  },
+  hero: {
+    title: "Hero",
+    text: "A star on the map marks a region where a hero stands. Its owner's soldiers there defend with it. You can see that another nation's hero is in a region beside yours, but not how strong it is. A hero away on an order has no star, and one aboard a boat has it on the boat.",
   },
   timber: { title: "Timber", text: "The region's stock. Expand spends 1 per point of population max. Develop sells it for 2 wealth each. Mine adds to it." },
   ore: { title: "Ore", text: "The region's stock. Train spends 1 per point of training. Develop sells it for 3 wealth each. Mine adds to it." },
@@ -271,6 +275,14 @@ export const NATION_TIPS: Record<string, Tip> = {
   },
   Regions: { title: "Regions", text: "How many regions you hold now. Taking more raises your skill. Lose them all and your nation falls." },
   Population: { title: "Population", text: "Workers, soldiers and farmers across all your regions. People on the move are counted too." },
+  Hero: {
+    title: "Hero",
+    text: "One person who can move and attack, alone or with soldiers. Each point of power fights like 5 soldiers of its side, in attack or in defense of the region it stands in. It starts at power 1. If the region it stands in is captured, it loses 1 power and falls back to your nearest region by path or sea; away on an order or aboard a boat, it is safe from that. It adds nothing to fights between boats, but a beaten boat with a hero aboard escapes to a free shore beside it if there is one. It is lost for good at 0 power, if it has no region of yours to go back to, or if you surrender.",
+  },
+  Abilities: {
+    title: "Abilities",
+    text: "What your hero has learned, up to 10. Another player's nation holds two abilities for your hero, always the same two. Each time you declare war on that nation, send it a proposal or accept one of its, you may take one of them. Bots teach nothing.",
+  },
   Alliances: {
     title: "Alliances",
     text: "Nations allied with you, and the tick each pact ends. A declaration of war by either side breaks the pact. If every surviving nation is allied, the game ends.",

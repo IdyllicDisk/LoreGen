@@ -1,14 +1,16 @@
-import { FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
+import { DEFENSE_CAP, FARMER_HARVEST_FOOD, TRADE_WEALTH_PER_UNIT, harvestInterval, populationOf, regionMarks, slotLimit } from "./formulas.js"
 import type { RegionMarks } from "./formulas.js"
 import { afloatBoats, boatConflictIntensity, boatName, boatPeopleByRegion, fishingWorkers } from "./boats.js"
 import { canCancel } from "./cancel.js"
 import { economyOf } from "./economy.js"
+import { ABILITIES, ARMORED_DEFENSE, hasAbility, heroOnDuty, heroPower, heroStandingIn, isStanding, openOptions, regionsWithinReach } from "./abilities.js"
+import { heroAboard } from "./hero.js"
 import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
 import { boatOrderLine, orderText } from "./orderline.js"
 import { commandedIds, overlordOf, sovereignId, vassalsOf } from "./vassal.js"
-import type { Boat, GameOrder, LogEntry, PastCommand, Region, RequestKind, World } from "./types.js"
+import type { AbilityId, Boat, GameOrder, LogEntry, Nation, PastCommand, Region, RequestKind, World } from "./types.js"
 
 export interface RegionPublic {
   id: number
@@ -66,6 +68,10 @@ export interface BoatSheet {
   assembling: boolean
   /** The nation the boat belongs to. */
   ownerName: string
+  /** Whether its nation's hero is aboard. */
+  hero: boolean
+  /** As on a region: see RegionSheet. */
+  heroAbilities?: AbilityView[]
   unrest: "riot" | "bandits" | null
 }
 
@@ -106,6 +112,28 @@ export interface StatusView {
   overlord: string | null
   /** The nations that have surrendered to this one. */
   vassals: string[]
+  /** The nation's hero, or null when it has none (any more). Only its own nation is told more than where a hero stands. */
+  hero: HeroView | null
+}
+
+export interface HeroView {
+  power: number
+  /** Where it stands; while it is away on an order, where it set out from; aboard a boat, the region the boat lies off. */
+  regionId: number
+  regionName: string
+  /** The order it is away on, e.g. "move hero to Fenmoor", or null while it stands in its region. */
+  order: string | null
+  /** The boat it is aboard, e.g. "Boat 3", or null. */
+  boat: string | null
+  abilities: AbilityView[]
+  /** Abilities it may take now, one entry for each nation that taught it something. */
+  offers: { nationId: string; nationName: string; options: AbilityView[]; picks: number }[]
+}
+
+export interface AbilityView {
+  id: AbilityId
+  name: string
+  text: string
 }
 
 export interface AllianceRequestView {
@@ -159,6 +187,12 @@ export interface RegionSheet {
   morale: number
   defense: number
   popMax: number
+  /** The name of the nation whose hero stands here, or null. */
+  hero: string | null
+  /** The abilities of another nation's hero here, for one whose own hero has Military intelligence and is near enough. */
+  heroAbilities?: AbilityView[]
+  /** Defense your own hero adds here while it stands in the region. */
+  heroDefense?: number
   /** Workers away on an order in this region. They are still its people, though they are not in `workers`. */
   onJobs: number
   /** People aboard a boat that set out from this region: still part of its population. */
@@ -246,6 +280,7 @@ export function statusFor(world: World, nationId: string): StatusView | null {
     history: [...(nation.pastCommands ?? [])].reverse(),
     overlord: lord?.name ?? null,
     vassals: vassalsOf(world, nationId).map((item) => item.name),
+    hero: heroView(world, nation),
     alliances: stands.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
     wars: world.wars
       .filter((war) => war.a === stands.id || war.b === stands.id)
@@ -276,6 +311,29 @@ export function statusFor(world: World, nationId: string): StatusView | null {
   }
 }
 
+function heroView(world: World, nation: Nation): HeroView | null {
+  const hero = nation.hero
+  if (!hero) return null
+  const order = hero.orderId === undefined ? undefined : world.orders.find((item) => item.id === hero.orderId && item.status === "active")
+  const boat = hero.boatId === undefined ? undefined : world.boats.find((item) => item.id === hero.boatId)
+  const regionId = boat?.regionId ?? hero.regionId
+  return {
+    power: heroPower(hero),
+    regionId,
+    regionName: world.regions.find((region) => region.id === regionId)?.name ?? `region ${regionId}`,
+    order: order ? orderText(world, order) : null,
+    boat: boat ? boatName(boat) : null,
+    abilities: hero.abilities.map(abilityView),
+    offers: hero.offers
+      .filter((offer) => offer.picks > 0)
+      .map((offer) => ({ nationId: offer.nationId, nationName: nationById(world, offer.nationId)?.name ?? "a lost nation", options: openOptions(hero, offer).map(abilityView), picks: offer.picks })),
+  }
+}
+
+function abilityView(id: AbilityId): AbilityView {
+  return { id, name: ABILITIES[id].name, text: ABILITIES[id].text }
+}
+
 export function buildInfo(world: World, nationId: string): InfoReport | null {
   const status = statusFor(world, nationId)
   if (!status) return null
@@ -297,6 +355,17 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
     const shore = world.regions.find((region) => region.id === boat.regionId)
     if (shore && (shore.ownerId === null || !commanded.has(shore.ownerId))) borderIds.add(shore.id)
   }
+  // A hero with Military intelligence shows its nation what lies up to two paths from where it stands.
+  const spy = nationById(world, nationId)?.hero
+  const watched = spy && isStanding(spy) && hasAbility(spy, "military-intelligence") ? regionsWithinReach(world, spy.regionId) : new Set<number>()
+  for (const id of watched) {
+    const region = world.regions.find((item) => item.id === id)
+    if (region && (region.ownerId === null || !commanded.has(region.ownerId))) borderIds.add(id)
+  }
+  const spied = (region: Region): RegionSheet => {
+    const found = watched.has(region.id) ? heroStandingIn(world, region.id) : undefined
+    return { ...sheet(world, region), ...(found && found.nation.id !== nationId ? { heroAbilities: found.hero.abilities.map(abilityView) } : {}) }
+  }
   const visibleConflicts = world.conflicts.filter(
     (conflict) => conflict.boatId === undefined && (held.some((region) => region.id === conflict.regionId) || borderIds.has(conflict.regionId)),
   )
@@ -315,12 +384,15 @@ export function buildInfo(world: World, nationId: string): InfoReport | null {
   })
   return {
     ownBoats: ownBoats.map((boat) => boatSheet(world, boat, true)),
-    borderBoats: borderBoats.map((boat) => boatSheet(world, boat, false)),
+    borderBoats: borderBoats.map((boat) => {
+      const found = watched.has(boat.regionId) ? heroAboard(world, boat.id) : undefined
+      return { ...boatSheet(world, boat, false), ...(found ? { heroAbilities: found.hero.abilities.map(abilityView) } : {}) }
+    }),
     tick: world.tick,
     status,
-    ownRegions: owned.map((region) => sheet(world, region)),
+    ownRegions: owned.map((region) => ({ ...sheet(world, region), ...(hasAbility(heroOnDuty(world, region), "armored") ? { heroDefense: Math.min(ARMORED_DEFENSE, DEFENSE_CAP - region.defense) } : {}) })),
     vassalRegions: vassalLand.map((region) => sheet(world, region)),
-    borderRegions: [...borderIds].sort((a, b) => a - b).map((id) => sheet(world, world.regions.find((region) => region.id === id)!)),
+    borderRegions: [...borderIds].sort((a, b) => a - b).map((id) => spied(world.regions.find((region) => region.id === id)!)),
     conflicts: [
       ...visibleConflicts.map((conflict) => ({
         kind: conflict.kind,
@@ -358,6 +430,7 @@ function boatSheet(world: World, boat: Boat, own: boolean): BoatSheet {
     busy: active !== undefined,
     assembling: boat.readyTick !== undefined,
     ownerName: nationById(world, boat.nationId)?.name ?? boat.nationId,
+    hero: heroAboard(world, boat.id) !== undefined,
     unrest: own ? (riot > 0 ? "riot" : bandits > 0 ? "bandits" : null) : null,
   }
 }
@@ -372,6 +445,7 @@ export function formatInfo(info: InfoReport): string {
     s.wars.length ? `At war with: ${s.wars.map((item) => `${item.name} since tick ${item.sinceTick}`).join("; ")}.` : "At war with: nobody.",
     ...(s.overlord ? [`Vassal of ${s.overlord}: half of your earnings go to them, and you cannot enlist, attack or declare anything.`] : []),
     ...(s.vassals.length ? [`Vassals: ${s.vassals.join(", ")}. You may give orders in their regions.`] : []),
+    ...(s.hero ? [`Hero: power ${s.hero.power}, ${s.hero.boat ? `aboard ${s.hero.boat} off ${s.hero.regionName}` : s.hero.order ? `away from ${s.hero.regionName}: ${s.hero.order}` : `in ${s.hero.regionName}`} (region ${s.hero.regionId}).${s.hero.abilities.length ? ` Abilities: ${s.hero.abilities.map((item) => item.name).join(", ")}.` : ""}`] : []),
     ...(s.allianceRequests.length
       ? [`Proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.kind === "peace" ? "peace with" : item.kind === "surrender" ? "the surrender of" : "alliance with"} ${item.fromName} (id ${item.id}${item.kind === "alliance" ? `, ${item.lengthTicks} ticks` : ""}, answer by tick ${item.expiresTick})`).join("; ")}.`]
       : []),
@@ -427,6 +501,7 @@ function sheet(world: World, region: Region): RegionSheet {
     morale: region.morale,
     defense: region.defense ?? 0,
     popMax: region.popMax ?? populationOf(region),
+    hero: heroStandingIn(world, region.id)?.nation.name ?? null,
     onJobs,
     aboard,
     quelling,
@@ -436,11 +511,11 @@ function sheet(world: World, region: Region): RegionSheet {
 
 function formatBoat(boat: BoatSheet, showState = true): string {
   const state = boat.assembling ? "being assembled" : boat.order ? `busy: ${boat.order}` : "idle"
-  return `${boat.name} off ${boat.regionName} (region ${boat.regionId}),${showState ? ` ${state},` : ""} workers ${boat.workers}${boat.fishing ? ` (+${boat.fishing} fishing)` : ""}, soldiers ${boat.soldiers}, farmers ${boat.farmers}, food ${boat.food}, timber ${boat.timber}, ore ${boat.ore}, stone ${boat.stone}, training ${boat.training}, health ${boat.health}, morale ${boat.morale}${boat.unrest ? `, ${boat.unrest}` : ""}.`
+  return `${boat.name} off ${boat.regionName} (region ${boat.regionId}),${showState ? ` ${state},` : ""} workers ${boat.workers}${boat.fishing ? ` (+${boat.fishing} fishing)` : ""}, soldiers ${boat.soldiers}, farmers ${boat.farmers}${boat.hero ? ", its hero aboard" : ""}, food ${boat.food}, timber ${boat.timber}, ore ${boat.ore}, stone ${boat.stone}, training ${boat.training}, health ${boat.health}, morale ${boat.morale}${boat.unrest ? `, ${boat.unrest}` : ""}.`
 }
 
 function formatSheet(region: RegionSheet): string {
-  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling || region.aboard ? ` (including ${[region.onJobs || region.quelling ? `${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders` : "", region.aboard ? `${region.aboard} aboard boats` : ""].filter(Boolean).join(" and ")})` : ""}.`
+  return `${region.name} (region ${region.id}) ${region.terrain}, owner ${region.owner}, farmability ${region.farmabilityPct}, temperature ${region.temperature}, ${region.condition}, food ${region.food}, timber ${region.timber}, ore ${region.ore}, stone ${region.stone}, workers ${region.workers}, soldiers ${region.soldiers}, farmers ${region.farmers}, training ${region.training}, health ${region.health}, morale ${region.morale}, defense ${region.defense}, population ${region.population}/${region.popMax}${region.onJobs || region.quelling || region.aboard ? ` (including ${[region.onJobs || region.quelling ? `${[region.onJobs ? `${region.onJobs} workers` : "", region.quelling ? `${region.quelling} soldiers` : ""].filter(Boolean).join(" and ")} on orders` : "", region.aboard ? `${region.aboard} aboard boats` : ""].filter(Boolean).join(" and ")})` : ""}${region.hero ? `, hero of ${region.hero}${region.heroAbilities?.length ? ` (${region.heroAbilities.map((item) => item.name).join(", ")})` : ""}` : ""}.`
 }
 
 export interface EndingView {

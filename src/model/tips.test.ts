@@ -37,6 +37,10 @@ import {
   STARVATION_MORALE_LOSS,
   HARSH_WEATHER_HEALTH_LOSS,
   HEALTH_PER_BIRTH,
+  HERO_SOLDIERS_PER_POWER,
+  HERO_START_POWER,
+  HERO_TRAVEL_TRAINING,
+  HERO_WOUND_CHANCE,
   HUNGER_HEALTH_LOSS_MAX,
   HUNGER_HEALTH_LOSS_MIN,
   ASSEMBLE_TICKS,
@@ -49,6 +53,20 @@ import {
   harvestInterval,
   slotLimit,
 } from "../sim/formulas.js"
+import {
+  ABILITIES,
+  ARMORED_DEFENSE,
+  DUELIST_POWER,
+  FOLK_HERO_MORALE,
+  HERO_MAX_ABILITIES,
+  HERO_REACH,
+  INDUSTRIAL_FARMABILITY,
+  MEDIC_HEALTH,
+  MERCHANT_MAX,
+  MERCHANT_MIN,
+  SIEGE_TACTICS_HEALTH,
+  SIEGE_WEAPONS_DEFENSE,
+} from "../sim/abilities.js"
 import { COMMAND_HELP } from "./parse.js"
 
 const everyTip = (): string => [...Object.values(ORDER_TIPS), ...Object.values(REGION_TIPS), ...Object.values(NATION_TIPS)].map((tip) => tip.text).join("\n")
@@ -115,10 +133,10 @@ test("every abbreviation in the region tables and every figure on the nation pan
     assert.ok(tip, `${column.label} points at a tip`)
     assert.ok(tip.title.length > 0 && tip.text.length > 20)
   }
-  for (const key of ["farmability", "weather", "workers", "soldiers", "farmers", "population", "training", "defense", "health", "morale", "food", "timber", "ore", "stone", "terrain", "owner"]) {
+  for (const key of ["farmability", "weather", "workers", "soldiers", "farmers", "population", "training", "defense", "health", "morale", "food", "timber", "ore", "stone", "terrain", "owner", "hero"]) {
     assert.ok(REGION_TIPS[key], `the region card explains ${key}`)
   }
-  for (const label of ["Wealth", "Taxation", "Skill", "Actions in progress", "Regions", "Population", "Alliances", "Wars", "Proposals sent", "Conflicts"]) {
+  for (const label of ["Wealth", "Taxation", "Skill", "Actions in progress", "Regions", "Population", "Hero", "Abilities", "Alliances", "Wars", "Proposals sent", "Conflicts"]) {
     assert.ok(NATION_TIPS[label], `the nation panel explains ${label}`)
   }
 })
@@ -245,4 +263,30 @@ test("every game mode and map has hover text, and the one the game falls back on
   assert.match(MODE_TIPS["map-world"]!.text, /55 regions/)
   assert.match(MODE_TIPS["map-world"]!.text, /India begins with 85/)
   assert.match(MODE_TIPS["map-random"]!.text, /20 to 100 regions/)
+})
+
+test("the hero tips quote the simulation's own numbers, and call what a hero learns its abilities", () => {
+  assert.ok(NATION_TIPS.Hero!.text.includes(`fights like ${HERO_SOLDIERS_PER_POWER} soldiers`))
+  assert.ok(NATION_TIPS.Hero!.text.includes(`starts at power ${HERO_START_POWER}`))
+  assert.ok(ORDER_TIPS.move!.text.includes(`soldiers of training ${HERO_TRAVEL_TRAINING}`))
+  assert.ok(ORDER_TIPS.attack!.cons!.includes(`a ${HERO_WOUND_CHANCE * 100}% chance of losing 1 power`))
+  assert.ok(!/skill/i.test(NATION_TIPS.Hero!.text + NATION_TIPS.Abilities!.text + REGION_TIPS.hero!.text))
+})
+
+test("the ability descriptions quote the simulation's own numbers", () => {
+  const says = (id: keyof typeof ABILITIES, ...parts: string[]): void => {
+    for (const part of parts) assert.ok(ABILITIES[id].text.includes(part), `${id}: ${part}`)
+  }
+  says("siege-weapons", `loses ${SIEGE_WEAPONS_DEFENSE} defense`)
+  says("armored", `${ARMORED_DEFENSE} more defense, up to ${DEFENSE_CAP}`)
+  says("duelist", `${DUELIST_POWER} less power`)
+  says("merchant", `${MERCHANT_MIN} to ${MERCHANT_MAX} food`)
+  says("folk-hero", `gains ${FOLK_HERO_MORALE} morale`)
+  says("medic", `gains ${MEDIC_HEALTH} health`)
+  says("siege-tactics", `lose ${SIEGE_TACTICS_HEALTH} health`)
+  says("industrial-technology", `gains ${INDUSTRIAL_FARMABILITY * 100} each tick`)
+  says("infiltrator", `up to ${HERO_REACH} land paths`)
+  says("military-intelligence", `up to ${HERO_REACH} land paths`)
+  says("powerful", `+${ABILITIES.powerful.power} power`)
+  assert.ok(NATION_TIPS.Abilities!.text.includes(`up to ${HERO_MAX_ABILITIES}`))
 })
