@@ -179,7 +179,7 @@ export const REGION_TIPS: Record<string, Tip> = {
   },
   health: {
     title: "Health",
-    text: "0 to 100. Scales both fighting strength and population growth. It recovers 1 a tick, up to 80, while the region is calm and began the tick with food, and every worker born adds 1 (up to 100). It falls 3 to 6 a tick in a region or boat that began the tick with no food, 1 a tick under snow, heat or a storm, and 1 to 3 a tick during riots.",
+    text: "0 to 100. Scales both fighting strength and population growth; in battle it counts as at least 1, so soldiers always have some strength. It recovers 1 a tick, up to 80, while the region is calm and began the tick with food, and every worker born adds 1 (up to 100). It falls 3 to 6 a tick in a region or boat that began the tick with no food, 1 a tick under snow, heat or a storm, and 1 to 3 a tick during riots.",
   },
   morale: {
     title: "Morale",

@@ -2651,3 +2651,14 @@ test("hot regions get rain half as often as other regions, and every terrain dri
   }
 })
 
+
+test("only a lack of soldiers gives a side no strength: health, training and morale of 0 still leave some", () => {
+  const side = { attackers: 10, attackerTraining: 0, attackerHealth: 0, attackerMorale: 0, defenders: 10, defenderTraining: 0, defenderHealth: 0, defenderMorale: 0, terrain: "plains" as const, weather: "clear" as const }
+  const weak = battleOutcome(side)
+  assert.ok(weak.attackerPower > 0 && weak.defenderPower > 0)
+  assert.equal(weak.attackerPower, battleOutcome({ ...side, attackerHealth: 1 }).attackerPower, "health 0 counts as 1")
+  assert.equal(battleOutcome({ ...side, attackers: 0 }).attackerPower, 0)
+  assert.equal(battleOutcome({ ...side, defenders: 0 }).defenderPower, 0)
+  assert.equal(battleOutcome({ ...side, defenders: 0 }).success, true, "sick soldiers can still walk into an empty region")
+  assert.equal(battleOutcome({ ...side, attackers: 1, defenders: 0, weather: "storm" }).success, true)
+})

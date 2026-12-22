@@ -256,11 +256,14 @@ export function sailDuration(length: number): number {
   return Math.max(SAIL_MIN_TICKS, Math.ceil(Math.max(0, length) / SAIL_LENGTH_PER_TICK))
 }
 
-/** Unscaled strength. Terrain and weather are applied in battleOutcome. */
+/**
+ * Unscaled strength. Terrain and weather are applied in battleOutcome. Only a lack of soldiers can make it 0:
+ * health counts as at least 1, and the training and morale factors (50 + training, 40 + morale) never drop below 1.
+ */
 export function powerMilli(count: number, training: number, health: number, morale: number): number {
   if (count <= 0) return 0
   const train = clamp(Math.round(training), 0, 100)
-  const hp = clamp(Math.round(health), 0, 100)
+  const hp = clamp(Math.round(health), 1, 100)
   const spirit = clamp(Math.round(morale), 0, 100)
   return count * (50 + train) * hp * (40 + spirit)
 }
