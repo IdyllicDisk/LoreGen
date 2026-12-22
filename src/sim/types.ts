@@ -131,9 +131,17 @@ export interface Nation {
   destroyed?: boolean
   /**
    * Set once the nation has surrendered: the id of the victor, whose vassal it is. A vassal keeps its land but follows its
-   * victor in war, peace and alliance, pays it half of what it earns, and cannot enlist, attack or declare anything.
+   * victor in war, peace and alliance, pays it half of what it earns, and cannot enlist, attack or declare anything but war on
+   * that victor.
    */
   vassalOf?: string
+  /**
+   * How many times a vassal has declared war on its victor with no peace between them since. At REVOLT_DECLARATIONS it is
+   * free, and at war with the victor. Absent when it has not.
+   */
+  revolt?: number
+  /** The tick at which this nation last declared war on each other nation, by id: it must wait before it declares war on that one again. */
+  warDeclared?: Record<string, number>
   /** The commands this nation has finished, oldest first: what the nation card showed while they were in progress. */
   pastCommands?: PastCommand[]
   /** The nation's hero. Null once it is lost, which is for good. Bots have none, and older saves get one on load. */

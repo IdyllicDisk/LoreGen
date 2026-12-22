@@ -5,9 +5,27 @@ import type { Nation, Region, World } from "./types.js"
 /**
  * Vassals. A nation that surrenders to a nation it is at war with becomes its vassal (Nation.vassalOf holds the victor).
  * A vassal keeps its land. Towards the rest of the world it stands where its victor stands: at war when the victor is,
- * allied when the victor is. A victor can command the land of its vassals as if it were its own; the vassal cannot enlist,
- * attack or declare anything, and half of what it earns goes to the victor.
+ * allied when the victor is. A victor can command the land of its vassals as if it were its own; the vassal cannot enlist or
+ * attack, and half of what it earns goes to the victor. The one thing it may declare is war on its victor: the first time
+ * changes nothing by itself, and the second (Nation.revolt counts them) makes it free, and at war with the victor. If it
+ * accepts a peace offer from the victor in between, the count starts over.
  */
+
+/** How many declarations of war on its victor, with no peace between, free a vassal. */
+export const REVOLT_DECLARATIONS = 2
+
+/** The middle morale of the nation's own regions (not its vassals'), rounded; of an even number, the mean of the middle two. Null with no region. */
+export function medianMorale(world: World, nationId: string): number | null {
+  const all = world.regions.filter((region) => region.ownerId === nationId).map((region) => region.morale).sort((a, b) => a - b)
+  if (all.length === 0) return null
+  const upper = Math.floor(all.length / 2)
+  return Math.round(all.length % 2 === 1 ? all[upper]! : (all[upper - 1]! + all[upper]!) / 2)
+}
+
+/** Whether `vassal` has declared war on `lord`, its victor, and not made peace since. */
+export function isRevolting(vassal: Pick<Nation, "vassalOf" | "revolt">, lord: Pick<Nation, "id">): boolean {
+  return vassal.vassalOf === lord.id && (vassal.revolt ?? 0) > 0
+}
 
 /** The victor a vassal serves, or undefined for a nation that is its own master (or when the victor is gone). */
 export function overlordOf(world: World, nation: Pick<Nation, "vassalOf">): Nation | undefined {
@@ -64,6 +82,7 @@ export function releaseVassalsOfFallen(world: World): void {
     const lord = world.nations.find((item) => item.id === nation.vassalOf)
     if (lord && !isEliminated(world, lord.id)) continue
     delete nation.vassalOf
+    delete nation.revolt
     pushLog(world, {
       tick: world.tick,
       audience: "public",

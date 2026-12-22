@@ -105,21 +105,21 @@ export const ORDER_TIPS: Record<string, Tip> = {
   },
   "declare-war": {
     title: "Declare war",
-    text: "Declare war on another nation. It takes 4 ticks, like any declaration, and needs no answer. Only at war can you attack its land or land a boat's soldiers there; unclaimed land can be attacked at any time. The war lasts until you make peace or ally.",
+    text: "Declare war on another nation. It takes 4 ticks, like any declaration, and needs no answer. Only at war can you attack its land or land a boat's soldiers there; unclaimed land can be attacked at any time. The war lasts until you make peace or ally. A vassal can declare war on its victor alone: after two declarations, at least 40 ticks apart and with no peace between them, it is free and at war with it.",
     pros: "Opens that nation's land to your attacks, and its boats to your boats.",
-    cons: "Their land is open to their attacks too. If you were allied, the alliance ends and every region of yours loses 10 morale; war on anyone else costs no morale.",
+    cons: "Their land is open to their attacks too. If you were allied, the alliance ends and every region of yours loses 10 morale; war on anyone else costs no morale. After declaring war on a nation you cannot declare war on it again for 40 ticks, even if you have made peace.",
   },
   "declare-peace": {
     title: "Declare peace",
-    text: "Offer peace to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline (a bot always accepts). Peace simply ends the war: no alliance comes with it.",
+    text: "Offer peace to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline (a bot always accepts). Peace simply ends the war: no alliance comes with it. A victor can also offer it to a vassal that has declared war on it once: if the vassal accepts, its count starts over.",
     pros: "Ends the fighting: neither side can attack the other's land, and attacks already marching are called off.",
-    cons: "They may refuse, and a refused or ignored offer cannot be repeated for 40 ticks. Only possible during a war.",
+    cons: "They may refuse, and a refused or ignored offer cannot be repeated for 40 ticks. Only possible during a war, or a vassal's revolt.",
   },
   "declare-surrender": {
     title: "Declare surrender",
-    text: "Offer to surrender to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline. Only a player can take a surrender, never a bot, and a bot never offers one. If they accept, you become their vassal: half your wealth goes to them at once, your war with them ends, and from then on you are at war and allied as they are.",
+    text: "Offer to surrender to a nation you are at war with. It takes 4 ticks to deliver; then they have 12 ticks to accept or decline. Only a player can take a surrender, never a bot, and a bot never offers one. If they accept, you become their vassal: half your wealth goes to them at once, morale in all your regions becomes the median of their regions', your war with them ends, and from then on you are at war and allied as they are.",
     pros: "Ends the war with them and keeps all your land. They must also defend you, since your enemies are now theirs.",
-    cons: "Your hero is lost for good. A vassal cannot enlist, attack or declare anything. Half of its taxes and develop income goes to the victor, who may give orders in its regions. Only possible during a war.",
+    cons: "Your hero is lost for good. A vassal cannot enlist, attack or declare anything but war on its victor, which frees it the second time. Half of its taxes and develop income goes to the victor, who may give orders in its regions. Only possible during a war.",
   },
   "declare-alliance": {
     title: "Declare alliance",

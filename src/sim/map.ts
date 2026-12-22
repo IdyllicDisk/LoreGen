@@ -341,9 +341,15 @@ export function normalizeWorld(world: World): World {
   if (world.mapKind !== "world") world.mapKind = "random"
   // A vassal's victor must exist, and cannot itself be a vassal: otherwise the nation is its own master.
   for (const nation of world.nations) {
-    if (nation.vassalOf === undefined) continue
+    if (nation.vassalOf === undefined) {
+      delete nation.revolt
+      continue
+    }
     const lord = world.nations.find((item) => item.id === nation.vassalOf)
-    if (!lord || lord.id === nation.id || lord.vassalOf !== undefined) delete nation.vassalOf
+    if (!lord || lord.id === nation.id || lord.vassalOf !== undefined) {
+      delete nation.vassalOf
+      delete nation.revolt
+    }
   }
   normalizeHeroes(world)
   for (const request of world.allianceRequests) {

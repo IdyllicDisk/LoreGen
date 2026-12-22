@@ -183,6 +183,8 @@ test("the numbers in the hover text are the simulation's numbers", () => {
   assert.ok(ally.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS} ticks`))
   const war = text(ORDER_TIPS["declare-war"]!)
   assert.ok(war.includes(`It takes ${DECLARE_TICKS} ticks`))
+  assert.ok(war.includes(`cannot declare war on it again for ${ALLIANCE_COOLDOWN_TICKS} ticks`))
+  assert.ok(war.includes(`after two declarations, at least ${ALLIANCE_COOLDOWN_TICKS} ticks apart`))
   assert.ok(war.includes(`If you were allied, the alliance ends and every region of yours loses ${WAR_MORALE_PENALTY} morale; war on anyone else costs no morale`))
   const peace = text(ORDER_TIPS["declare-peace"]!)
   assert.ok(peace.includes(`${ALLIANCE_REQUEST_TTL_TICKS} ticks to accept or decline`) && peace.includes(`repeated for ${ALLIANCE_COOLDOWN_TICKS} ticks`))

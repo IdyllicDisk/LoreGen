@@ -56,10 +56,10 @@ import {
 } from "./boats.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
 import { ARMORED_DEFENSE, SIEGE_WEAPONS_DEFENSE, battlePowers, enterRegion, hasAbility, heroOnDuty, heroStandingIn, infiltrationCost, offerAbility } from "./abilities.js"
-import { displaceHero, idleHero, loseHero, returnHero, riskWound, settleHero } from "./hero.js"
+import { displaceHero, idleHero, loseHero, recallHeroes, returnHero, riskWound, settleHero } from "./hero.js"
 import { acceptQuell, finishQuellLost, resolveQuell } from "./quell.js"
 import { isResource } from "./types.js"
-import { controls, isVassal, overlordOf, sovereignId, vassalIdSet, vassalRefusal, vassalsOf } from "./vassal.js"
+import { REVOLT_DECLARATIONS, controls, isRevolting, isVassal, medianMorale, overlordOf, sovereignId, vassalIdSet, vassalRefusal, vassalsOf } from "./vassal.js"
 import type { BattleCalc } from "./formulas.js"
 import type { AllianceRequest, DevelopFocus, GameOrder, Hero, Material, Nation, OrderDraft, OrderType, Outcome, Region, RequestKind, World } from "./types.js"
 
@@ -169,8 +169,8 @@ export function acceptOrder(world: World, nationId: string, draft: OrderDraft): 
   if (world.gameOver) return { ok: false, message: "The game has ended." }
   const nation = nationById(world, nationId)
   if (!nation) return { ok: false, message: "Unknown nation." }
-  // A vassal serves its victor: it cannot raise troops, attack, or speak for itself to other nations.
-  const barred = draft.type === "enlist" ? "enlist soldiers" : draft.type === "attack" ? "attack regions" : draft.type === "declare" ? "declare war, peace, alliance or surrender" : null
+  // A vassal serves its victor: it cannot raise troops or attack. What it may declare is up to dealingBlockReason.
+  const barred = draft.type === "enlist" ? "enlist soldiers" : draft.type === "attack" ? "attack regions" : null
   if (barred) {
     const refusal = vassalRefusal(world, nation, barred)
     if (refusal) return { ok: false, message: refusal }
@@ -428,7 +428,7 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
   if (!other) return { ok: false, message: "Unknown nation." }
   if (other.id === nation.id) return { ok: false, message: `You cannot declare ${stance} ${towards} yourself.` }
   if (!world.regions.some((region) => region.ownerId === other.id)) return { ok: false, message: `${other.name} has been wiped out.` }
-  const dealing = dealingBlockReason(world, nation, other)
+  const dealing = dealingBlockReason(world, nation, other, stance)
   if (dealing) return { ok: false, message: dealing }
   const already = world.orders.some((order) => order.status === "active" && order.type === "declare" && order.nationId === nation.id && order.allyNationId === other.id && order.stance === stance)
   if (already) return { ok: false, message: `You are already declaring ${stance} ${stance === "war" ? "on" : "with"} ${other.name}.` }
@@ -436,6 +436,8 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
   let length: number | undefined
   if (stance === "war") {
     if (atWar(world, nation.id, other.id)) return { ok: false, message: `You are already at war with ${other.name}.` }
+    const wait = warCooldownReason(world, nation.id, other.id)
+    if (wait) return { ok: false, message: wait }
   } else if (stance === "peace") {
     const blocked = peaceBlockReason(world, nation.id, other.id)
     if (blocked) return { ok: false, message: blocked }
@@ -469,8 +471,11 @@ function acceptDeclare(world: World, nation: Nation, draft: OrderDraft, used: nu
     duration,
     ...(length !== undefined ? { amount: length } : {}),
   })
+  const revolt = (nation.revolt ?? 0) + 1
   const what =
-    stance === "war"
+    nation.vassalOf === other.id
+      ? `Declaring war on ${other.name}, your victor, for the ${revolt >= REVOLT_DECLARATIONS ? "last time: once it is declared you are free, and at war with them" : `first of ${REVOLT_DECLARATIONS} times. You stay their vassal until the last, and if you accept a peace offer from them before then the count starts over`}`
+      : stance === "war"
       ? `Declaring war on ${other.name}${areAllied(nation, other) ? `. You are allied, so when it is declared the alliance ends and every region of yours loses ${WAR_MORALE_PENALTY} morale` : ""}`
       : stance === "peace"
         ? `Offering peace to ${other.name}`
@@ -748,9 +753,11 @@ export function interruptBrokenOrders(world: World): Outcome[] {
   const outcomes: Outcome[] = []
   for (const order of world.orders) {
     if (order.status !== "active") continue
-    // A nation that has become a vassal since it gave the order may no longer raise troops, attack or declare.
+    // A nation that has become a vassal since it gave the order may no longer raise troops, attack or declare
+    // (except war on its victor).
     const giver = nationById(world, order.nationId)
-    if (giver && isVassal(giver) && (order.type === "enlist" || order.type === "attack" || order.type === "declare")) {
+    const revolt = order.type === "declare" && order.stance === "war" && giver?.vassalOf === order.allyNationId
+    if (giver && isVassal(giver) && !revolt && (order.type === "enlist" || order.type === "attack" || order.type === "declare")) {
       if (order.type === "enlist") outcomes.push(finishWorkInterrupt(world, order, 1))
       else if (order.type === "attack") {
         const target = findRegion(world, order.targetRegionId)
@@ -1253,6 +1260,21 @@ export function warRequiredReason(world: World, nationId: string, target: Region
   return `${target.name} belongs to ${owner}, and you are not at war with them. Declare war first.`
 }
 
+function noteWarDeclared(world: World, declarer: Nation, other: Nation): void {
+  declarer.warDeclared = { ...declarer.warDeclared, [other.id]: world.tick }
+}
+
+/**
+ * Why `fromId` cannot declare war on `toId` yet, or null when it can: it must wait after its last declaration of war on that
+ * nation, whether the war is over since or, for a vassal and its victor, never began. Nobody else is held back by it.
+ */
+export function warCooldownReason(world: World, fromId: string, toId: string): string | null {
+  const last = nationById(world, fromId)?.warDeclared?.[toId]
+  if (last === undefined || world.tick - last >= ALLIANCE_COOLDOWN_TICKS) return null
+  const name = nationById(world, toId)?.name ?? "that nation"
+  return `You declared war on ${name} on tick ${last}. You can declare war on them again from tick ${last + ALLIANCE_COOLDOWN_TICKS}.`
+}
+
 /**
  * `declarer` goes to war with `other`. If the two were allied, the alliance ends and every region of the declarer loses
  * WAR_MORALE_PENALTY morale for the betrayal; war on anyone else costs nothing. Returns the morale lost, or null if they
@@ -1263,6 +1285,7 @@ export function declareWar(world: World, declarer: Nation, other: Nation): numbe
   // Nations of one side (a victor and its vassals) have no war between them.
   if (sovereignId(world, declarer.id) === sovereignId(world, other.id)) return null
   world.wars.push({ a: declarer.id, b: other.id, declaredBy: declarer.id, startedTick: world.tick })
+  noteWarDeclared(world, declarer, other)
   const betrayal = breakAlliance(world, declarer, other, `${declarer.name} declared war on ${other.name}.`)
   const followers = vassalsOf(world, declarer.id).map((item) => item.name)
   pushLog(world, { tick: world.tick, audience: "public", text: `${declarer.name} declares war on ${other.name}.${followers.length ? ` Its ${followers.length === 1 ? "vassal" : "vassals"} ${followers.join(" and ")} must fight too.` : ""}` })
@@ -1446,14 +1469,68 @@ function finishDeclare(world: World, order: GameOrder): Outcome {
   const other = order.allyNationId ? nationById(world, order.allyNationId) : undefined
   if (!self || !other) return failedDeclare(world, order, self, other)
   // Either side may have become a vassal while the declaration was on its way: then it can no longer be made.
-  if (dealingBlockReason(world, self, other)) return failedDeclare(world, order, self, other)
+  if (dealingBlockReason(world, self, other, order.stance)) return failedDeclare(world, order, self, other)
   if (order.stance === "war") return finishWar(world, order, self, other)
   if (order.stance === "peace") return finishPeace(world, order, self, other)
   if (order.stance === "surrender") return finishSurrender(world, order, self, other)
   return finishAlliance(world, order, self, other)
 }
 
+/** A vassal has declared war on its victor: that counts towards its freedom, and the last time needed wins it. */
+function finishRevolt(world: World, order: GameOrder, self: Nation, lord: Nation): Outcome {
+  order.status = "resolved"
+  const count = (self.revolt ?? 0) + 1
+  const free = count >= REVOLT_DECLARATIONS
+  if (free) freeVassal(world, self, lord)
+  else {
+    self.revolt = count
+    noteWarDeclared(world, self, lord)
+    pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} rises against its victor, ${lord.name}, and declares war on it (${count} of ${REVOLT_DECLARATIONS}). It is still a vassal.` })
+    pushLog(world, { tick: world.tick, audience: lord.id, text: `If ${self.name} declares war on you again, it is free and at war with you. Offer it peace: if it accepts, its count starts over.` })
+  }
+  const outcome = withSummary({
+    orderId: order.id,
+    nationId: order.nationId,
+    type: "declare",
+    success: true,
+    interrupted: false,
+    numbers: { war: 1, revolt: count, needed: REVOLT_DECLARATIONS, free: free ? 1 : 0 },
+    names: { target: lord.name, ally: lord.name, focus: "war" },
+  })
+  record(world, outcome, self.id)
+  return outcome
+}
+
+/**
+ * A vassal breaks free, and is at war with the nation that was its victor. What the victor had under way on its land ends
+ * first, with everyone back where they set out from, while the victor may still give orders there.
+ */
+function freeVassal(world: World, self: Nation, lord: Nation): void {
+  for (const order of world.orders) {
+    if (order.status !== "active" || order.nationId !== lord.id) continue
+    // An offer of peace was meant to keep the vassal. It is the victor's to make again, now that there is a real war.
+    if (order.type === "declare" && order.allyNationId === self.id) failedDeclare(world, order, lord, self)
+    const region = findRegion(world, order.targetRegionId)
+    if (region?.ownerId !== self.id) continue
+    if (isWorkOrder(order.type)) finishWorkInterrupt(world, order, 1)
+    else if (order.type === "move") finishMoveInterrupt(world, order)
+    else if (order.type === "quell" && order.boatId == null) {
+      addSoldiers(region, order.lockedSoldiers, order)
+      order.lockedSoldiers = 0
+      finishQuellLost(world, order)
+    }
+  }
+  // Dropped rather than lapsed, so that the victor does not have to wait before it may offer peace again.
+  world.allianceRequests = world.allianceRequests.filter((item) => item.status !== "pending" || item.fromNationId !== lord.id || item.toNationId !== self.id)
+  delete self.vassalOf
+  delete self.revolt
+  pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} has broken free of ${lord.name} and is a vassal no longer.` })
+  declareWar(world, self, lord)
+  recallHeroes(world)
+}
+
 function finishWar(world: World, order: GameOrder, self: Nation, other: Nation): Outcome {
+  if (self.vassalOf === other.id) return finishRevolt(world, order, self, other)
   // Both may have declared at once: the second declaration finds the war already on.
   const lost = declareWar(world, self, other)
   order.status = "resolved"
@@ -1473,7 +1550,7 @@ function finishWar(world: World, order: GameOrder, self: Nation, other: Nation):
 
 /** Peace is offered. A bot, or a nation that already offered peace to us, agrees at once; a player is asked. */
 function finishPeace(world: World, order: GameOrder, self: Nation, other: Nation): Outcome {
-  if (!atWar(world, self.id, other.id)) return failedDeclare(world, order, self, other, "not at war")
+  if (!atWar(world, self.id, other.id) && !isRevolting(other, self)) return failedDeclare(world, order, self, other, "not at war")
   const reciprocal = pendingRequest(world, other.id, self.id, "peace")
   if (other.isBot || reciprocal) {
     if (reciprocal) settle(reciprocal, "accepted", world.tick)
@@ -1666,11 +1743,14 @@ export function pendingRequest(world: World, fromId: string, toId: string, kind:
 
 /**
  * Why `self` cannot deal with `other` at all (declare war, peace, alliance or surrender) because of vassalage, or null when
- * it can. A vassal speaks through its victor, and a vassal is spoken to through its victor.
+ * it can. A vassal speaks through its victor, and a vassal is spoken to through its victor. Between the two themselves, the
+ * vassal may declare war, and the victor may offer peace once it has.
  */
-export function dealingBlockReason(world: World, self: Nation, other: Nation): string | null {
-  const own = vassalRefusal(world, self, "declare war, peace, alliance or surrender")
-  if (own) return own
+export function dealingBlockReason(world: World, self: Nation, other: Nation, stance?: OrderDraft["stance"]): string | null {
+  if (stance === "war" && self.vassalOf === other.id) return null
+  const lord = overlordOf(world, self)
+  if (isVassal(self)) return `${self.name} is a vassal${lord ? ` of ${lord.name}` : ""} and cannot declare anything${lord ? ` but war on ${lord.name}` : ""}.`
+  if (stance === "peace" && isRevolting(other, self)) return null
   if (other.vassalOf === self.id) return `${other.name} is your vassal.`
   if (isVassal(other)) {
     const lord = overlordOf(world, other)
@@ -1697,9 +1777,9 @@ export function peaceBlockReason(world: World, fromId: string, toId: string): st
   const other = nationById(world, toId)
   if (!other) return "Unknown nation."
   const self = nationById(world, fromId)
-  const dealing = self ? dealingBlockReason(world, self, other) : null
+  const dealing = self ? dealingBlockReason(world, self, other, "peace") : null
   if (dealing) return dealing
-  if (!atWar(world, fromId, toId)) return `You are not at war with ${other.name}.`
+  if (!atWar(world, fromId, toId) && !(self && isRevolting(other, self))) return `You are not at war with ${other.name}.`
   if (pendingRequest(world, fromId, toId, "peace")) return `Your peace offer to ${other.name} is still waiting for an answer.`
   if (pendingRequest(world, toId, fromId, "peace")) return `${other.name} has already offered you peace. Answer it first.`
   return proposalCooldownReason(world, fromId, toId, "peace")
@@ -1762,7 +1842,7 @@ function openRequest(world: World, from: Nation, to: Nation, kind: RequestKind, 
     audience: to.id,
     text:
       kind === "peace"
-        ? `${from.name} offers peace, to end your war. Accept or decline before tick ${request.expiresTick}.`
+        ? `${from.name} offers peace, ${isRevolting(to, from) ? "to end your revolt: if you accept, your declarations of war on them no longer count" : "to end your war"}. Accept or decline before tick ${request.expiresTick}.`
         : kind === "surrender"
           ? `${from.name} offers to surrender and become your vassal. Accept or decline before tick ${request.expiresTick}.`
           : `${from.name} proposes an alliance of ${lengthTicks} ticks. Accept or decline before tick ${request.expiresTick}.`,
@@ -1785,6 +1865,14 @@ export function respondToAllianceRequest(world: World, nationId: string, request
   const kind = requestKind(request)
   const peace = kind === "peace"
   const surrender = kind === "surrender"
+  if (accept && peace && isRevolting(to, from)) {
+    settle(request, "accepted", world.tick)
+    delete to.revolt
+    // One already on its way was given before the peace, so it does not count after it.
+    for (const order of world.orders) if (order.status === "active" && order.type === "declare" && order.nationId === to.id) failedDeclare(world, order, to, from)
+    pushLog(world, { tick: world.tick, audience: "public", text: `${to.name} makes peace with its victor, ${from.name}, and remains its vassal.` })
+    return { ok: true, message: `You made peace with ${from.name}. You are still its vassal, and your declarations of war on it no longer count.` }
+  }
   // A nation that became a vassal since the proposal was made can no longer be party to it.
   if (accept && (isVassal(from) || isVassal(to) || (surrender && sovereignId(world, from.id) === sovereignId(world, to.id)))) {
     settle(request, "expired", world.tick)
@@ -1824,21 +1912,28 @@ export function respondToAllianceRequest(world: World, nationId: string, request
 /**
  * `vassal` surrenders to `victor`: it becomes the victor's vassal and half of its wealth (rounded down) goes to the victor
  * at once. Its own vassals, if it has any, surrender with it, half of their wealth too. Their wars end and their treaties
- * lapse: from now on they are at war and allied as the victor is. Returns the wealth that changed hands.
+ * lapse: from now on they are at war and allied as the victor is. Morale in all their regions becomes the median of the
+ * victor's own regions. Returns the wealth that changed hands.
  */
 export function makeVassal(world: World, victor: Nation, vassal: Nation): { wealth: number; subjects: string[] } {
   const subjects = [vassal, ...vassalsOf(world, vassal.id)]
   const ids = new Set(subjects.map((item) => item.id))
   let wealth = 0
+  // The conquered take their spirits from the conqueror. One that has lost its last region has none to give.
+  const morale = medianMorale(world, victor.id)
   for (const subject of subjects) {
     const half = Math.floor(subject.wealth / 2)
     subject.wealth -= half
     victor.wealth += half
     wealth += half
+    // A declaration still on its way was the nation's own to make, and it is not its own master now.
+    for (const order of world.orders) if (order.status === "active" && order.type === "declare" && order.nationId === subject.id) failedDeclare(world, order, subject, order.allyNationId ? nationById(world, order.allyNationId) : undefined)
     subject.vassalOf = victor.id
+    delete subject.revolt
+    if (morale !== null) for (const region of world.regions) if (region.ownerId === subject.id) region.morale = morale
     loseHero(world, subject, "Your hero fell with your surrender.")
     subject.alliances = []
-    pushLog(world, { tick: world.tick, audience: subject.id, text: `${subject.name} is now a vassal of ${victor.name}. Half of your wealth, ${half}, went to ${victor.name}.` })
+    pushLog(world, { tick: world.tick, audience: subject.id, text: `${subject.name} is now a vassal of ${victor.name}. Half of your wealth, ${half}, went to ${victor.name}.${morale === null ? "" : ` Morale in all your regions is now ${morale}, the median of theirs.`}` })
   }
   for (const other of world.nations) other.alliances = other.alliances.filter((item) => !ids.has(item.nationId))
   for (const request of world.allianceRequests) {

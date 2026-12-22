@@ -11,7 +11,10 @@ import {
   claimNation,
   createWorld,
   formatInfo,
+  makePeace,
+  normalizeWorld,
   respondToAllianceRequest,
+  warCooldownReason,
 } from "./index.js"
 import { governmentOf } from "./complex/state.js"
 import type { Nation, OrderDraft, Region, World } from "./index.js"
@@ -260,6 +263,8 @@ test("a bot that wants another nation's land declares war on it first", () => {
     const options = candidatesFor(world, bot)
     if (!options.some((candidate) => candidate.draft.type === "declare" && candidate.draft.stance === "war")) continue
     assert.ok(!options.some((candidate) => candidate.draft.type === "attack" && candidate.draft.targetRegionId === spot.id), "no attack before the war")
+    bot.warDeclared = { [claimed.nation.id]: world.tick }
+    assert.ok(!candidatesFor(world, bot).some((candidate) => candidate.draft.stance === "war" && candidate.draft.allyNationId === claimed.nation.id), "nor a war it must still wait for")
     world.wars.push({ a: bot.id, b: claimed.nation.id, declaredBy: bot.id, startedTick: 0 })
     assert.ok(candidatesFor(world, bot).some((candidate) => candidate.draft.type === "attack" && candidate.draft.targetRegionId === spot.id), "at war, it attacks")
     return
@@ -299,4 +304,37 @@ test("a bot losing a war offers peace, and a player can accept it", () => {
     return
   }
   assert.fail("no bot sued for peace")
+})
+
+test("after declaring war a nation must wait 40 ticks before it declares war on the same nation again", () => {
+  const { world, a, b } = neighbours()
+  assert.ok(declare(world, a, b, "war").ok)
+  assert.equal(warCooldownReason(world, a.id, b.id), null, "the wait starts when the war is declared, not when the order is given")
+  runTicks(world, DECLARE_TICKS)
+  const declared = world.tick
+  assert.ok(makePeace(world, a, b))
+  const refused = declare(world, a, b, "war")
+  assert.deepEqual([refused.ok, refused.message], [false, `You declared war on Beta Realm on tick ${declared}. You can declare war on them again from tick ${declared + 40}.`])
+  assert.equal(world.orders.filter((order) => order.status === "active").length, 0, "and takes no slot")
+  // Only that nation is spared, only from war, and only the one that declared is held back.
+  const third = claimNation(world, "Delta Realm")
+  assert.ok(third.ok)
+  assert.equal(warCooldownReason(world, a.id, third.nation.id), null)
+  assert.equal(warCooldownReason(world, b.id, a.id), null)
+  assert.ok(declare(world, a, b, "alliance", 50).ok)
+  // The wait survives a save.
+  assert.ok(warCooldownReason(normalizeWorld(JSON.parse(JSON.stringify(world)) as World), a.id, b.id))
+  world.tick = declared + 39
+  assert.ok(warCooldownReason(world, a.id, b.id))
+  world.tick = declared + 40
+  assert.equal(warCooldownReason(world, a.id, b.id), null)
+  assert.ok(declare(world, a, b, "war").ok)
+})
+
+test("a declaration that finds the war already on starts no wait", () => {
+  const { world, a, b } = neighbours()
+  assert.ok(declare(world, a, b, "war").ok)
+  assert.ok(declare(world, b, a, "war").ok)
+  runTicks(world, DECLARE_TICKS)
+  assert.deepEqual([a, b].map((nation) => nation.warDeclared !== undefined).sort(), [false, true])
 })

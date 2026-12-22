@@ -9,7 +9,7 @@ import { nationById } from "./map.js"
 import { nationSize, requestKind, slotsUsed, workersOnJobs } from "./orders.js"
 import { isResource } from "./types.js"
 import { boatOrderLine, orderText } from "./orderline.js"
-import { commandedIds, overlordOf, sovereignId, vassalsOf } from "./vassal.js"
+import { REVOLT_DECLARATIONS, commandedIds, isRevolting, overlordOf, sovereignId, vassalsOf } from "./vassal.js"
 import type { AbilityId, Boat, GameOrder, LogEntry, Nation, PastCommand, Region, RequestKind, World } from "./types.js"
 
 export interface RegionPublic {
@@ -112,6 +112,10 @@ export interface StatusView {
   overlord: string | null
   /** The nations that have surrendered to this one. */
   vassals: string[]
+  /** For a vassal: how many of the declarations of war on its victor that would free it have been made. */
+  revolt: { declared: number; needed: number } | null
+  /** The vassals that have declared war on this nation and not made peace since. */
+  rebels: string[]
   /** The nation's hero, or null when it has none (any more). Only its own nation is told more than where a hero stands. */
   hero: HeroView | null
 }
@@ -280,6 +284,8 @@ export function statusFor(world: World, nationId: string): StatusView | null {
     history: [...(nation.pastCommands ?? [])].reverse(),
     overlord: lord?.name ?? null,
     vassals: vassalsOf(world, nationId).map((item) => item.name),
+    revolt: lord ? { declared: nation.revolt ?? 0, needed: REVOLT_DECLARATIONS } : null,
+    rebels: vassalsOf(world, nationId).filter((item) => isRevolting(item, nation)).map((item) => item.name),
     hero: heroView(world, nation),
     alliances: stands.alliances.map((item) => ({ name: nationById(world, item.nationId)?.name ?? item.nationId, endsTick: item.endsTick })),
     wars: world.wars
@@ -443,8 +449,8 @@ export function formatInfo(info: InfoReport): string {
       ? `Alliances: ${s.alliances.map((item) => `${item.name} until tick ${item.endsTick}`).join("; ")}.`
       : "Alliances: none.",
     s.wars.length ? `At war with: ${s.wars.map((item) => `${item.name} since tick ${item.sinceTick}`).join("; ")}.` : "At war with: nobody.",
-    ...(s.overlord ? [`Vassal of ${s.overlord}: half of your earnings go to them, and you cannot enlist, attack or declare anything.`] : []),
-    ...(s.vassals.length ? [`Vassals: ${s.vassals.join(", ")}. You may give orders in their regions.`] : []),
+    ...(s.overlord ? [`Vassal of ${s.overlord}: half of your earnings go to them, and you cannot enlist, attack or declare anything but war on them (declared ${s.revolt?.declared ?? 0} of the ${s.revolt?.needed ?? 0} times that would free you).`] : []),
+    ...(s.vassals.length ? [`Vassals: ${s.vassals.join(", ")}. You may give orders in their regions.${s.rebels.length ? ` In revolt: ${s.rebels.join(", ")}.` : ""}`] : []),
     ...(s.hero ? [`Hero: power ${s.hero.power}, ${s.hero.boat ? `aboard ${s.hero.boat} off ${s.hero.regionName}` : s.hero.order ? `away from ${s.hero.regionName}: ${s.hero.order}` : `in ${s.hero.regionName}`} (region ${s.hero.regionId}).${s.hero.abilities.length ? ` Abilities: ${s.hero.abilities.map((item) => item.name).join(", ")}.` : ""}`] : []),
     ...(s.allianceRequests.length
       ? [`Proposals awaiting your answer: ${s.allianceRequests.map((item) => `${item.kind === "peace" ? "peace with" : item.kind === "surrender" ? "the surrender of" : "alliance with"} ${item.fromName} (id ${item.id}${item.kind === "alliance" ? `, ${item.lengthTicks} ticks` : ""}, answer by tick ${item.expiresTick})`).join("; ")}.`]

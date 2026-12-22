@@ -119,6 +119,11 @@ export function describeOutcome(input: {
   if (n.surrender && n.pending) {
     return `Your surrender was delivered to ${other}. They can answer until tick ${n.expiresTick}. If they accept, you become their vassal and half of your wealth goes to them.`
   }
+  if (n.revolt) {
+    return n.free
+      ? `You declared war on ${other} for the last time needed. You are free, and at war with them.`
+      : `You declared war on ${other}, your victor: ${n.revolt} of ${n.needed}. You are still their vassal. Declare war on them again to be free.`
+  }
   if (n.war) {
     if (n.already) return `You were already at war with ${other}.`
     return n.morale ? `You declared war on ${other}, your ally. The alliance is over, and every region of yours lost ${n.morale} morale.` : `You declared war on ${other}.`

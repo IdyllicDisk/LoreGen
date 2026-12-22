@@ -5,7 +5,7 @@
 
 import { BOT_ALLIANCE_TICKS, HERO_START_POWER, POP_MAX_CAP, WAR_MORALE_PENALTY, QUELL_SURE_SOLDIERS, battleOutcome, farmQuality, foodUpkeep, mineYieldRaw, movementCost, populationOf, slotLimit } from "../formulas.js"
 import { heroStandingIn } from "../abilities.js"
-import { acceptOrder, allianceBlockReason, atWar, peaceBlockReason, reservedHeadcount, slotsUsed } from "../orders.js"
+import { acceptOrder, allianceBlockReason, atWar, peaceBlockReason, reservedHeadcount, slotsUsed, warCooldownReason } from "../orders.js"
 import { hashRandom } from "../rng.js"
 import type { Material, Nation, OrderDraft, Region, World } from "../types.js"
 import { interventionThreshold, mixProfiles, type Personality } from "./personality.js"
@@ -205,7 +205,7 @@ export function candidatesFor(world: World, nation: Nation): Candidate[] {
       const reason = defending ? "retaliation" : helping ? "defend ally" : intervention ? "intervene against aggressor" : "expansion"
       if (enemy && warNeeded) {
         // Another nation's land needs a war first. Going to war costs morale everywhere, and honour weighs against it.
-        if (declaring(enemy, "war")) continue
+        if (declaring(enemy, "war") || warCooldownReason(world, nation.id, enemy)) continue
         // A war opens all of the enemy's land, not one region, so ambitious governments value it above a single attack.
         const betrayal = nation.alliances.some((alliance) => alliance.nationId === enemy) ? WAR_MORALE_PENALTY * (1 + owned.length * 0.15) : 0
         const cost = betrayal + 20 * p.honor + 15 * p.caution - 15 * p.vengeance - (defending ? 25 : 0)

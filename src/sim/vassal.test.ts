@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  ALLIANCE_COOLDOWN_TICKS,
   DECLARE_TICKS,
+  REVOLT_DECLARATIONS,
   acceptOrder,
   advanceTick,
   atWar,
@@ -11,11 +13,17 @@ import {
   createWorld,
   economyOf,
   makeVassal,
+  medianMorale,
+  newHero,
+  normalizeWorld,
+  releaseVassalsOfFallen,
+  visibleLog,
   formatInfo,
   movementCost,
   nationSize,
   publicMap,
   refreshSkill,
+  requestCancel,
   respondToAllianceRequest,
   skillForRegions,
   statusFor,
@@ -172,7 +180,7 @@ test("a surrender card is void once its sender has become another nation's vassa
   assert.equal(b.vassalOf, g.id, "the vassal stays with the victor that took it first")
 })
 
-test("a vassal cannot enlist, attack, or declare war, peace, alliance or surrender", () => {
+test("a vassal cannot enlist, attack, or declare anything to anyone but its victor", () => {
   const { world, a, b, g, border, far } = realm()
   startWar(world, a, b)
   assert.ok(surrender(world, b, a).ok)
@@ -187,7 +195,9 @@ test("a vassal cannot enlist, attack, or declare war, peace, alliance or surrend
   assert.equal(refused({ type: "enlist", targetRegionId: border.id, workers: 5 }), "Beta Realm is a vassal of Alpha Realm and cannot enlist soldiers.")
   assert.match(refused({ type: "attack", targetRegionId: far.id, fromRegionId: border.id, soldiers: 5 }), /cannot attack regions/)
   for (const stance of ["war", "peace", "alliance", "surrender"] as const) {
-    assert.match(refused({ type: "declare", stance, targetRegionId: -1, allyNationId: g.id, ticks: 50 }), /cannot declare war, peace, alliance or surrender/)
+    assert.match(refused({ type: "declare", stance, targetRegionId: -1, allyNationId: g.id, ticks: 50 }), /cannot declare anything but war on Alpha Realm\.$/)
+    // Of its victor it may ask nothing: only declare war on it.
+    if (stance !== "war") assert.match(refused({ type: "declare", stance, targetRegionId: -1, allyNationId: a.id, ticks: 50 }), /cannot declare anything but war on Alpha Realm\.$/)
   }
   assert.equal(border.workers, 30, "refused orders take nothing")
   // It can still work its land.
@@ -505,4 +515,271 @@ test("the surrender command parses, and bots neither offer nor take one", () => 
     assert.equal(busy.orders.some((order) => order.type === "declare" && order.stance === "surrender"), false)
   }
   assert.equal(busy.nations.some((item) => item.isBot && item.vassalOf !== undefined), false)
+})
+
+// ---- morale on surrender --------------------------------------------------------------------------------------------
+
+test("the median morale is the middle one, or the rounded mean of the middle two, of the nation's own regions", () => {
+  const { world, a, b } = realm()
+  const land = world.regions.filter((region) => region.ownerId === null).slice(0, 3)
+  const own = world.regions.filter((region) => region.ownerId === a.id)
+  const set = (...morale: number[]): number | null => {
+    const all = [...own, ...land].slice(0, morale.length)
+    for (const region of [...own, ...land]) region.ownerId = null
+    all.forEach((region, i) => Object.assign(region, { ownerId: a.id, morale: morale[i] }))
+    return medianMorale(world, a.id)
+  }
+  assert.equal(set(36), 36)
+  assert.equal(set(90, 10, 36), 36)
+  assert.equal(set(30, 41), 36, "35.5 rounds up")
+  assert.equal(set(100, 0, 40, 20), 30)
+  assert.equal(set(9, 100, 8, 10, 100), 10, "in the order of numbers, not of text")
+  assert.equal(set(), null)
+  b.vassalOf = a.id
+  assert.equal(set(36), 36, "a vassal's regions do not count")
+})
+
+test("a surrender sets morale in every region of the new vassal to the victor's median, up or down", () => {
+  const { world, a, b, g, homeA, second, border, far } = realm()
+  const third = world.regions.find((region) => region.ownerId === null)!
+  third.ownerId = a.id
+  Object.assign(homeA, { morale: 90 })
+  Object.assign(second, { morale: 36 })
+  Object.assign(third, { morale: 12 })
+  Object.assign(border, { morale: 5 })
+  Object.assign(far, { morale: 99 })
+  const gamma = world.regions.find((region) => region.ownerId === g.id)!
+  startWar(world, a, b)
+  makeVassal(world, a, b)
+  assert.deepEqual([border.morale, far.morale], [36, 36])
+  assert.deepEqual([homeA.morale, second.morale, third.morale, gamma.morale], [90, 36, 12, 60], "nobody else's changes")
+  assert.ok(visibleLog(world, b.id).some((entry) => /Morale in all your regions is now 36/.test(entry.text)))
+
+  // Its victor surrenders in turn: both take the new victor's.
+  gamma.morale = 71
+  makeVassal(world, g, a)
+  assert.deepEqual([homeA.morale, third.morale, border.morale, far.morale], [71, 71, 71, 71])
+})
+
+test("a victor with no region left has no morale to give", () => {
+  const { world, a, b, homeA, second, border } = realm()
+  homeA.ownerId = second.ownerId = null
+  border.morale = 22
+  makeVassal(world, a, b)
+  assert.equal(border.morale, 22)
+})
+
+// ---- revolt ---------------------------------------------------------------------------------------------------------
+
+/** Beta, already a vassal of Alpha. */
+function subdued(): ReturnType<typeof realm> {
+  const it = realm()
+  makeVassal(it.world, it.a, it.b)
+  return it
+}
+
+/** Lets the wait since the last declaration of war run out, without the ticks that would change everything else. */
+const wait = (nation: Nation): void => { delete nation.warDeclared }
+
+const revolt = (world: World, vassal: Nation, lord: Nation): void => {
+  wait(vassal)
+  const order = declare(world, vassal, lord, "war")
+  assert.ok(order.ok, order.message)
+  runTicks(world, DECLARE_TICKS)
+}
+
+/** The victor offers its vassal peace, and the vassal answers. */
+function appease(world: World, lord: Nation, vassal: Nation, accept: boolean): { ok: boolean; message: string } {
+  const offered = declare(world, lord, vassal, "peace")
+  assert.ok(offered.ok, offered.message)
+  runTicks(world, DECLARE_TICKS)
+  const request = buildInfo(world, vassal.id)!.status.allianceRequests.find((item) => item.kind === "peace")
+  assert.ok(request, "the offer reached the vassal")
+  return respondToAllianceRequest(world, vassal.id, request.id, accept)
+}
+
+test("a vassal's first declaration of war on its victor changes nothing but the count", () => {
+  const { world, a, b, border, homeA } = subdued()
+  assert.deepEqual(statusFor(world, b.id)!.revolt, { declared: 0, needed: REVOLT_DECLARATIONS })
+  const order = declare(world, b, a, "war")
+  assert.ok(order.ok)
+  assert.match(order.message, /first of 2 times/)
+  assert.equal(b.revolt, undefined, "not until it is declared")
+  assert.match((declare(world, b, a, "war") as { message: string }).message, /already declaring war/, "one at a time")
+  runTicks(world, DECLARE_TICKS)
+  assert.deepEqual([b.revolt, b.vassalOf, world.wars.length, atWar(world, a.id, b.id)], [1, a.id, 0, false])
+  assert.deepEqual([statusFor(world, b.id)!.revolt!.declared, statusFor(world, a.id)!.rebels, statusFor(world, a.id)!.revolt], [1, ["Beta Realm"], null])
+  assert.match(formatInfo(buildInfo(world, b.id)!), /declared 1 of the 2 times/)
+  assert.match(formatInfo(buildInfo(world, a.id)!), /In revolt: Beta Realm/)
+  border.soldiers = 20
+  assert.equal(acceptOrder(world, b.id, { type: "attack", targetRegionId: homeA.id, soldiers: 5 }).ok, false, "still a vassal")
+})
+
+test("a second declaration, with no peace between, frees the vassal and puts it at war with its victor alone", () => {
+  const { world, a, b, g, border, homeA } = subdued()
+  startWar(world, a, g)
+  revolt(world, b, a)
+  revolt(world, b, a)
+  assert.deepEqual([b.vassalOf, b.revolt, atWar(world, a.id, b.id), atWar(world, b.id, g.id), atWar(world, a.id, g.id)], [undefined, undefined, true, false, true])
+  assert.deepEqual(world.wars.filter((war) => war.a === b.id || war.b === b.id).map((war) => war.declaredBy), [b.id])
+  const status = statusFor(world, b.id)!
+  assert.deepEqual([status.overlord, status.revolt, status.wars.map((item) => item.name), statusFor(world, a.id)!.vassals], [null, null, ["Alpha Realm"], []])
+  assert.ok(visibleLog(world, g.id).some((entry) => /Beta Realm has broken free of Alpha Realm/.test(entry.text)), "everyone hears of it")
+  assert.ok(visibleLog(world, b.id).some((entry) => /You are free, and at war with them/.test(entry.text)))
+  // Its own master again: it may raise troops, attack its old victor, and deal with others.
+  border.soldiers = 20
+  border.workers = 20
+  assert.ok(acceptOrder(world, b.id, { type: "enlist", targetRegionId: border.id, workers: 2 }).ok)
+  const attack = acceptOrder(world, b.id, { type: "attack", targetRegionId: homeA.id, fromRegionId: border.id, soldiers: 5 })
+  assert.ok(attack.ok, attack.message)
+  assert.equal(acceptOrder(world, a.id, { type: "enlist", targetRegionId: border.id, workers: 2 }).ok, false, "and its old victor commands its land no more")
+})
+
+test("accepting the victor's peace starts the count over; declining it does not", () => {
+  const { world, a, b } = subdued()
+  assert.match((declare(world, a, b, "peace") as { message: string }).message, /is your vassal/, "there is nothing to make peace over yet")
+  revolt(world, b, a)
+  const accepted = appease(world, a, b, true)
+  assert.ok(accepted.ok, accepted.message)
+  assert.match(accepted.message, /still its vassal/)
+  assert.deepEqual([b.revolt, b.vassalOf], [undefined, a.id])
+  revolt(world, b, a)
+  assert.deepEqual([b.revolt, b.vassalOf], [1, a.id], "the first again")
+  assert.ok(appease(world, a, b, false).ok)
+  assert.equal(b.revolt, 1)
+  assert.match((declare(world, a, b, "peace") as { message: string }).message, /declined your last peace offer/)
+  revolt(world, b, a)
+  assert.equal(b.vassalOf, undefined)
+  assert.ok(ALLIANCE_COOLDOWN_TICKS > DECLARE_TICKS)
+})
+
+test("a declaration already on its way when the vassal accepts peace does not count after it", () => {
+  const { world, a, b } = subdued()
+  revolt(world, b, a)
+  const offer = declare(world, a, b, "peace")
+  assert.ok(offer.ok)
+  runTicks(world, DECLARE_TICKS - 1)
+  wait(b)
+  const second = declare(world, b, a, "war")
+  assert.ok(second.ok)
+  runTicks(world, 1)
+  const request = world.allianceRequests.find((item) => item.toNationId === b.id && item.status === "pending")!
+  assert.ok(respondToAllianceRequest(world, b.id, request.id, true).ok)
+  runTicks(world, DECLARE_TICKS)
+  assert.deepEqual([second.order.status, b.revolt, b.vassalOf], ["interrupted", undefined, a.id])
+})
+
+test("a peace offer open or on its way when the vassal breaks free is void, and may be made again at once", () => {
+  for (const delivered of [true, false]) {
+    const { world, a, b } = subdued()
+    revolt(world, b, a)
+    wait(b)
+    const [offer, war] = delivered ? [declare(world, a, b, "peace"), null] : [null, declare(world, b, a, "war")]
+    if (delivered) runTicks(world, DECLARE_TICKS)
+    else runTicks(world, 1)
+    const late = delivered ? declare(world, b, a, "war") : declare(world, a, b, "peace")
+    assert.ok(late.ok)
+    assert.ok(delivered ? offer!.ok : war!.ok)
+    runTicks(world, DECLARE_TICKS)
+    assert.equal(b.vassalOf, undefined)
+    assert.deepEqual([world.allianceRequests.filter((item) => item.status === "pending").length, atWar(world, a.id, b.id)], [0, true])
+    const again = declare(world, a, b, "peace")
+    assert.ok(again.ok, again.message)
+  }
+})
+
+test("a vassal must wait 40 ticks after its first declaration before the second", () => {
+  const { world, a, b } = subdued()
+  assert.ok(declare(world, b, a, "war").ok, "the first needs no wait")
+  runTicks(world, DECLARE_TICKS)
+  const first = world.tick
+  assert.match((declare(world, b, a, "war") as { message: string }).message, new RegExp(`again from tick ${first + ALLIANCE_COOLDOWN_TICKS}\\.`))
+  // The victor may offer peace in the meantime. Accepting it does not shorten the wait.
+  assert.ok(appease(world, a, b, true).ok)
+  runTicks(world, first + ALLIANCE_COOLDOWN_TICKS - 1 - world.tick)
+  assert.equal(declare(world, b, a, "war").ok, false, "one tick short")
+  runTicks(world, 1)
+  assert.ok(declare(world, b, a, "war").ok)
+})
+
+test("a vassal's declaration it cancels does not count", () => {
+  const { world, a, b } = subdued()
+  const order = declare(world, b, a, "war")
+  assert.ok(order.ok && requestCancel(world, b.id, order.order.id).ok)
+  runTicks(world, DECLARE_TICKS + 2)
+  assert.equal(b.revolt, undefined)
+})
+
+test("what the old victor had under way on the freed land ends with everyone home, and its hero leaves unhurt", () => {
+  const { world, a, b, homeA, border, far } = subdued()
+  a.max_regions = 15
+  revolt(world, b, a)
+  // A second region of Beta's beside the first, for a move that both sets out from and heads for land that will be free.
+  const beside = world.regions.find((region) => border.neighbors.includes(region.id) && region.ownerId === null)!
+  beside.ownerId = b.id
+  for (const region of [border, far, homeA, beside]) Object.assign(region, { workers: 30, soldiers: 30, popMax: 100 })
+  a.hero = { ...newHero(border.id), abilities: ["powerful"] }
+  const give = (draft: OrderDraft) => {
+    const result = acceptOrder(world, a.id, draft)
+    assert.ok(result.ok, result.message)
+    result.order.resolvesAtTick = world.tick + 99
+    return result.order
+  }
+  const orders = [
+    give({ type: "develop", targetRegionId: border.id, workers: 7, focus: "farm" }),
+    give({ type: "enlist", targetRegionId: border.id, workers: 5 }),
+    give({ type: "move", targetRegionId: border.id, fromRegionId: homeA.id, unit: "soldiers", soldiers: 9 }),
+    give({ type: "move", targetRegionId: border.id, fromRegionId: beside.id, unit: "workers", workers: 8 }),
+  ]
+  revolt(world, b, a)
+  runTicks(world, 1)
+  assert.deepEqual(orders.map((order) => order.status), ["interrupted", "interrupted", "interrupted", "interrupted"])
+  assert.deepEqual([border.workers, border.soldiers, homeA.soldiers, beside.workers], [30, 30, 30, 30])
+  assert.deepEqual([world.regions[a.hero!.regionId]!.ownerId, a.hero!.wounds], [a.id, 0])
+  assert.equal(b.hero, null, "a hero lost in the surrender does not come back with freedom")
+})
+
+test("only the victor of the moment is revolted against: the count goes when the vassalage does", () => {
+  const { world, a, b, g } = subdued()
+  revolt(world, b, a)
+  // Alpha surrenders to Gamma, and Beta with it.
+  makeVassal(world, g, a)
+  assert.deepEqual([b.vassalOf, b.revolt], [g.id, undefined])
+  assert.match((declare(world, b, a, "war") as { message: string }).message, /but war on Gamma Realm/)
+  revolt(world, b, g)
+  assert.equal(b.revolt, 1)
+  // Gamma falls: Beta is free by that, and owes nothing to the count.
+  for (const region of world.regions) if (region.ownerId === g.id) region.ownerId = null
+  releaseVassalsOfFallen(world)
+  assert.deepEqual([b.vassalOf, b.revolt], [undefined, undefined])
+})
+
+test("a declaration under way is called off by surrender, and never counts as revolt", () => {
+  const { world, a, b, g } = realm()
+  const order = declare(world, b, g, "war")
+  assert.ok(order.ok)
+  makeVassal(world, a, b)
+  assert.equal(order.order.status, "interrupted")
+  makeVassal(world, g, a)
+  runTicks(world, DECLARE_TICKS)
+  assert.equal(b.revolt, undefined)
+})
+
+test("a freed nation may be made a vassal again, and starts from nothing", () => {
+  const { world, a, b } = subdued()
+  revolt(world, b, a)
+  revolt(world, b, a)
+  assert.ok(surrender(world, b, a).ok)
+  assert.deepEqual([b.vassalOf, b.revolt], [a.id, undefined])
+})
+
+test("a save keeps the count, and drops one with no vassalage behind it", () => {
+  const { world, a, b } = subdued()
+  revolt(world, b, a)
+  const load = () => normalizeWorld(JSON.parse(JSON.stringify(world)) as World).nations.find((item) => item.id === b.id)!
+  assert.equal(load().revolt, 1)
+  delete b.vassalOf
+  assert.equal(load().revolt, undefined)
+  b.vassalOf = "gone"
+  assert.equal(load().revolt, undefined)
 })

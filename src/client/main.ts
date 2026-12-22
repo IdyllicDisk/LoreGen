@@ -84,6 +84,8 @@ interface StatusView {
   proposals: { toName: string; expiresTick: number; kind: "alliance" | "peace" | "surrender" }[]
   overlord: string | null
   vassals: string[]
+  revolt: { declared: number; needed: number } | null
+  rebels: string[]
   /** Null once the hero is lost. */
   hero: HeroView | null
 }
@@ -1413,6 +1415,8 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
     quick("Move from here", `move 5 workers from ${region.name} to `)
     if (myHero && myHero.regionId === region.id) quick("Move hero", "move hero to ")
     else if (myHero) quick("Move hero here", `move hero to ${region.name}`)
+    // A vassal in revolt can still be talked round.
+    if (region.ownerName && myStatus?.rebels.includes(region.ownerName)) quick("Declare peace", `declare peace with ${region.ownerName}`)
     quick("Trade", `trade 100 wealth for food at ${region.name}`)
     if (region.terrain === "coast") {
       // Where a boat of yours already lies, the same order loads more onto it.
@@ -1437,6 +1441,8 @@ function appendRegionCard(current: StateMsg, region: StateMsg["map"]["regions"][
         quick("Attack with hero", `attack ${region.name} with ${guard > 0 ? `${Math.min(10, guard)} soldiers and hero` : "hero"}`)
       }
     }
+    // The one thing a vassal may declare is war on its victor.
+    if (isVassal && region.ownerName === status?.overlord) quick("Declare war", `declare war on ${status.overlord}`)
     if (stands && status && !isVassal) {
       const lordIsBot = current.map.nations.find((item) => item.id === (region.overlord?.id ?? region.ownerId))?.isBot ?? false
       if (atWarWith) {
@@ -1492,7 +1498,16 @@ function renderRequests(current: StateMsg): void {
           "div",
           { class: "request" },
           h("p", {}, h("strong", {}, request.fromName), ` offers to surrender to you. ${holds}`),
-          h("p", { class: "effects" }, `Accepting ends your war and makes them your vassal: half of their wealth comes to you at once, they keep their land, and they stand where you stand in war, peace and alliance. They can no longer enlist, attack or declare anything, half of what they earn is yours, and you may give orders in their regions. Their land does not count towards your skill or your regions. Declining keeps the war on, and they cannot offer again for a while. Answer by tick ${request.expiresTick}.`),
+          h("p", { class: "effects" }, `Accepting ends your war and makes them your vassal: half of their wealth comes to you at once, they keep their land, and they stand where you stand in war, peace and alliance. Morale in all their regions becomes the median of yours. They can no longer enlist, attack or declare anything but war on you (after two such declarations, at least 40 ticks apart and with no peace between, they are free and at war with you), half of what they earn is yours, and you may give orders in their regions. Their land does not count towards your skill or your regions. Declining keeps the war on, and they cannot offer again for a while. Answer by tick ${request.expiresTick}.`),
+          h("div", { class: "actions" }, accept, decline),
+        )
+      }
+      if (request.kind === "peace" && request.fromName === current.info?.status.overlord) {
+        return h(
+          "div",
+          { class: "request" },
+          h("p", {}, h("strong", {}, request.fromName), `, your victor, offers peace. ${holds}`),
+          h("p", { class: "effects" }, `Accepting ends your revolt: you stay their vassal, and the declarations of war you have made on them no longer count. Declining keeps your count, and they cannot offer again for a while. Answer by tick ${request.expiresTick}.`),
           h("div", { class: "actions" }, accept, decline),
         )
       }
@@ -1573,8 +1588,8 @@ function renderPanel(current: StateMsg): void {
         ["Population", String(status.population)],
         ["Hero", heroLine(status.hero)],
         ...(status.hero?.abilities.length ? ([["Abilities", abilityList(status.hero.abilities)]] as [string, Node][]) : []),
-        ...(status.overlord ? ([["Vassal of", `${status.overlord} (half of your earnings go to them)`]] as [string, string][]) : []),
-        ...(status.vassals.length ? ([["Vassals", status.vassals.join(", ")]] as [string, string][]) : []),
+        ...(status.overlord ? ([["Vassal of", `${status.overlord} (half of your earnings go to them${status.revolt?.declared ? `; war declared on them ${status.revolt.declared} of ${status.revolt.needed} times` : ""})`]] as [string, string][]) : []),
+        ...(status.vassals.length ? ([["Vassals", status.vassals.map((name) => (status.rebels.includes(name) ? `${name} (in revolt)` : name)).join(", ")]] as [string, string][]) : []),
         ["Alliances", status.alliances.length ? status.alliances.map((item) => `${item.name} (until tick ${item.endsTick})`).join(", ") : "none"],
         ["Wars", status.wars.length ? status.wars.map((item) => `${item.name} (since tick ${item.sinceTick}${item.declaredByUs ? ", declared by you" : ""})`).join(", ") : "none"],
         ...(status.proposals.length ? ([["Proposals sent", status.proposals.map((item) => `${item.kind === "peace" ? "peace to" : item.kind === "surrender" ? "surrender to" : "alliance to"} ${item.toName} (answer due tick ${item.expiresTick})`).join(", ")]] as [string, string][]) : []),

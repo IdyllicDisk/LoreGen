@@ -120,6 +120,25 @@ export function displaceHero(world: World, captured: Region): void {
 }
 
 /**
+ * A hero standing on land its nation may no longer give orders in, because a vassal there has broken free, leaves for the
+ * nation's nearest region. It has lost no battle, so it is not wounded; with no region to go to it is lost.
+ */
+export function recallHeroes(world: World): void {
+  for (const nation of world.nations) {
+    const hero = nation.hero
+    const region = hero && isStanding(hero) ? findRegion(world, hero.regionId) : undefined
+    if (!hero || !region || controls(world, nation.id, region)) continue
+    const refuge = nearestOwnedRegion(world, nation.id, region.id)
+    if (!refuge) {
+      loseHero(world, nation, `${region.name} is no longer under your command, and your hero had no region of yours left to go to.`)
+      continue
+    }
+    settleHero(hero, refuge)
+    pushLog(world, { tick: world.tick, audience: nation.id, text: `${region.name} is no longer under your command. Your hero left it for ${refuge.name} (region ${refuge.id}).` })
+  }
+}
+
+/**
  * A nation that holds no region has been destroyed, and a hero of its that stands in a vassal's region with it. One away on
  * an order or aboard a boat lives on, and may yet win its nation land. Called once per tick, after orders resolve.
  */
