@@ -379,6 +379,9 @@ export const RIOT_HEALTH_LOSS_MAX = 3
 export const RIOT_SOLDIER_KILL_CHANCE = 0.1
 export const SOLDIER_DEATH_MORALE_LOSS = 2
 
+/** Bandits and riots never grow past this intensity. */
+export const CONFLICT_INTENSITY_MAX = 100
+
 export function unrestOn(intensity: number): number {
   return clamp(Math.round(intensity), 0, 100)
 }

@@ -2,6 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { acceptOrder, advanceTick, claimNation, createWorld, buildInfo, formatInfo, nationSize, reservedHeadcount, slotLimit } from "./index.js"
 import { ASSEMBLE_TICKS, QUELL_INTENSITY_MAX, QUELL_INTENSITY_MIN, QUELL_MORALE_MAX, QUELL_MORALE_MIN, quellDurationTicks, quellSuccessChance } from "./formulas.js"
+import { pressureBoatConflict } from "./boats.js"
+import { applyEnvironment } from "./environment.js"
+import { CONFLICT_INTENSITY_MAX } from "./formulas.js"
+import { normalizeWorld } from "./map.js"
 import { parseCommand } from "../model/parse.js"
 import type { Nation, Region, World } from "./index.js"
 import type { Boat } from "./types.js"
@@ -323,4 +327,29 @@ test("a failed quell aboard a boat reads the same and costs the boat the morale"
     return
   }
   throw new Error("no failure in 400 seeds")
+})
+
+test("bandits and riots never grow past 100 intensity, ashore or aboard", () => {
+  assert.equal(CONFLICT_INTENSITY_MAX, 100)
+  const { world, nation, home } = realm()
+  const boat = floatBoat(world, nation, home)
+  // No soldiers and low morale, so both kinds grow wherever they are.
+  Object.assign(home, { soldiers: 0, morale: 20 })
+  Object.assign(boat, { soldiers: 0, morale: 20 })
+  const ashore = [trouble(world, "bandits", home.id, 99), trouble(world, "riot", home.id, 99)]
+  const aboard = [trouble(world, "bandits", -1, 99, boat.id), trouble(world, "riot", -1, 99, boat.id)]
+  for (let i = 0; i < 3; i++) {
+    applyEnvironment(world)
+    for (const conflict of ashore) assert.equal(conflict.intensity, 100)
+    for (const conflict of aboard) assert.equal(conflict.intensity, 100)
+    for (const conflict of aboard) pressureBoatConflict(world, conflict)
+  }
+})
+
+test("a saved world with unrest above 100 loads at 100", () => {
+  const { world, home } = realm()
+  trouble(world, "bandits", home.id, 640)
+  trouble(world, "riot", home.id, 36)
+  const loaded = normalizeWorld(JSON.parse(JSON.stringify(world)) as World)
+  assert.deepEqual(loaded.conflicts.map((conflict) => conflict.intensity), [100, 36])
 })

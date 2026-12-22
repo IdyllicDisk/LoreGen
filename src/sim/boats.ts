@@ -23,6 +23,7 @@ import {
   seaRoute,
   shortenedTicks,
   unrestOn,
+  CONFLICT_INTENSITY_MAX,
 } from "./formulas.js"
 import type { BattleCalc } from "./formulas.js"
 import type { HungerAtStart } from "./population.js"
@@ -811,7 +812,7 @@ export function pressureBoatConflict(world: World, conflict: { kind: "bandits" |
     }
     if (conflict.intensity >= 45 && hashRandom(world.seed, world.tick, `bandit-bite:b${boat.id}`) < 0.5 && boat.workers > 0) boat.workers -= 1
     boat.morale = clamp(boat.morale - 2, 0, 100)
-    conflict.intensity += boat.soldiers >= 6 ? -8 : 3
+    conflict.intensity = Math.min(CONFLICT_INTENSITY_MAX, conflict.intensity + (boat.soldiers >= 6 ? -8 : 3))
     return
   }
   const hurt = 1 + Math.floor(hashRandom(world.seed, world.tick, `riot-hp:b${boat.id}`) * RIOT_HEALTH_LOSS_MAX)
@@ -821,7 +822,7 @@ export function pressureBoatConflict(world: World, conflict: { kind: "bandits" |
     boat.morale = clamp(boat.morale - SOLDIER_DEATH_MORALE_LOSS, 0, 100)
     pushLog(world, { tick: world.tick, audience: boat.nationId, text: `Rioters kill a soldier aboard ${place}.`, numbers: { boatId: boat.id, soldiers: boat.soldiers } })
   }
-  conflict.intensity += boat.morale >= 50 ? -6 : 2
+  conflict.intensity = Math.min(CONFLICT_INTENSITY_MAX, conflict.intensity + (boat.morale >= 50 ? -6 : 2))
 }
 
 /** Calm mends morale and health aboard, on the rules of a region: bandits stop both, a riot stops only health, and no food stops both. */

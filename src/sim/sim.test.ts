@@ -2469,12 +2469,13 @@ test("bandits appear at the soldier-dependent rate, and only where 20 workers an
 
 test("each tick bandits steal 1 to 5 of one resource the region holds, and wealth is left alone", () => {
   const { world, nation, region } = troubleRegion({ workers: 30, soldiers: 10, morale: 70 })
-  world.conflicts = [{ id: "b", kind: "bandits", regionId: region.id, intensity: 100000 }]
   const wealth = nation.wealth
   const kinds = new Set<string>()
   const amounts = new Set<number>()
   for (let tick = 1; tick <= 400; tick++) {
     world.tick = tick
+    // Six or more soldiers wear bandits down, so keep them going for the whole run.
+    world.conflicts = [{ id: "b", kind: "bandits", regionId: region.id, intensity: 100 }]
     region.resources = { food: 100, timber: 100, ore: 100, stone: 100 }
     applyEnvironment(world)
     const lost = Object.entries(region.resources).filter(([, left]) => left < 100)
@@ -2489,7 +2490,7 @@ test("each tick bandits steal 1 to 5 of one resource the region holds, and wealt
   assert.equal(nation.wealth, wealth, "they take goods, not wealth")
 
   // Only what is there can be taken.
-  world.conflicts = [{ id: "b2", kind: "bandits", regionId: region.id, intensity: 100000 }]
+  world.conflicts = [{ id: "b2", kind: "bandits", regionId: region.id, intensity: 100 }]
   region.resources = { food: 0, timber: 0, ore: 2, stone: 0 }
   world.tick = 1000
   applyEnvironment(world)

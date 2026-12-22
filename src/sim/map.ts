@@ -1,4 +1,4 @@
-import { BOT_ALLIANCE_TICKS, POP_MAX_CAP, populationOf, skillForRegions } from "./formulas.js"
+import { BOT_ALLIANCE_TICKS, CONFLICT_INTENSITY_MAX, POP_MAX_CAP, populationOf, skillForRegions } from "./formulas.js"
 import { generateRegions } from "./mapgen.js"
 import { WORLD_REGIONS, generateWorldRegions } from "./worldmap.js"
 import { newHero, normalizeHeroes } from "./hero.js"
@@ -329,7 +329,7 @@ export function normalizeWorld(world: World): World {
       kind: conflict.kind as Conflict["kind"],
       regionId: conflict.regionId,
       ...(typeof conflict.boatId === "number" ? { boatId: conflict.boatId } : {}),
-      intensity: conflict.intensity,
+      intensity: Math.min(CONFLICT_INTENSITY_MAX, conflict.intensity),
     }))
   // Alliance talks became declare orders.
   for (const order of world.orders) {

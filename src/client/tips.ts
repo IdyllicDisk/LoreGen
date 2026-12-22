@@ -297,7 +297,7 @@ export const NATION_TIPS: Record<string, Tip> = {
   },
   Conflicts: {
     title: "Conflicts",
-    text: "Bandits and riots in your regions. Their intensity is the percentage cut from what workers produce there, and population stops growing. Bandits can appear where 20 or more workers and farmers live with 5 or fewer soldiers (6% a tick with none, 1% with 5). Each tick they steal 1 to 5 of one resource, and 6 soldiers drive them out. Riots can start below 28 morale. Each tick they cost 1 to 3 health and may kill a soldier, and they fade once morale is back to 50.",
+    text: "Bandits and riots in your regions. Their intensity, at most 100, is the percentage cut from what workers produce there, and population stops growing. Bandits can appear where 20 or more workers and farmers live with 5 or fewer soldiers (6% a tick with none, 1% with 5). Each tick they steal 1 to 5 of one resource, and 6 soldiers drive them out. Riots can start below 28 morale. Each tick they cost 1 to 3 health and may kill a soldier, and they fade once morale is back to 50.",
   },
 }
 

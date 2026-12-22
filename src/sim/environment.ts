@@ -1,5 +1,6 @@
 import {
   BANDIT_STEAL_MAX,
+  CONFLICT_INTENSITY_MAX,
   FARMABILITY_REGROW_TICKS,
   FARMABILITY_REGROWTH,
   HARSH_WEATHER_HEALTH_LOSS,
@@ -194,7 +195,7 @@ function pressureBandits(world: World, regionId: number, conflict: { intensity: 
     else injureCommitted(world, region.id, "workers")
   }
   region.morale = clamp(region.morale - 2, 0, 100)
-  conflict.intensity += region.soldiers >= 6 ? -8 : 3
+  conflict.intensity = Math.min(CONFLICT_INTENSITY_MAX, conflict.intensity + (region.soldiers >= 6 ? -8 : 3))
 }
 
 function pressureRiot(world: World, regionId: number, conflict: { intensity: number }): void {
@@ -215,7 +216,7 @@ function pressureRiot(world: World, regionId: number, conflict: { intensity: num
       numbers: { regionId: region.id, soldiers: region.soldiers },
     })
   }
-  conflict.intensity += region.morale >= 50 ? -6 : 2
+  conflict.intensity = Math.min(CONFLICT_INTENSITY_MAX, conflict.intensity + (region.morale >= 50 ? -6 : 2))
 }
 
 /** Calm mends morale and health. Health also needs food: a region (or boat) that began the tick with none (`hungry`) mends no health. */
