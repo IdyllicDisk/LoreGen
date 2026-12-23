@@ -1,9 +1,9 @@
-import { BROKE_MORALE_LOSS, DEFAULT_TAX, clampTax, taxIncome, taxMoraleLoss, upkeepCost } from "./formulas.js"
+import { BROKE_DISBAND_CHANCE, BROKE_MORALE_FLOOR, BROKE_MORALE_LOSS, DEFAULT_TAX, clampTax, taxIncome, taxMoraleLoss, upkeepCost } from "./formulas.js"
 import { boatPeopleByRegion } from "./boats.js"
 import { isWorkOrder } from "./orders.js"
 import { overlordOf } from "./vassal.js"
 import { pushLog } from "./map.js"
-import { clamp } from "./rng.js"
+import { clamp, hashRandom } from "./rng.js"
 import type { Nation, World } from "./types.js"
 
 /** A nation's tax rate (percent). */
@@ -67,7 +67,8 @@ export function economyOf(world: World, nation: Nation, away: Map<number, number
 
 /**
  * Once a tick, for every nation that still has land. A nation that begins the tick with an empty treasury (counting
- * what it spent on trades since the last tick) loses 2 morale in every region. Then each region pays its tax, and loses
+ * what it spent on trades since the last tick) loses 2 morale in every region, though never below 20 for this cause, and
+ * each region with idle soldiers has a 1% chance that one of them disbands. Then each region pays its tax, and loses
  * the morale that tax costs. Finally the upkeep comes out of the treasury, which never goes below zero.
  */
 export function applyEconomy(world: World): void {
@@ -79,8 +80,13 @@ export function applyEconomy(world: World): void {
     if (owned.length === 0) continue
     const report = economyOf(world, nation, away)
     if (broke) {
-      for (const region of owned) region.morale = clamp(region.morale - BROKE_MORALE_LOSS, 0, 100)
-      pushLog(world, { tick: world.tick, audience: nation.id, text: `The treasury of ${nation.name} is empty: every region loses ${BROKE_MORALE_LOSS} morale.`, numbers: { morale: BROKE_MORALE_LOSS } })
+      for (const region of owned) region.morale = Math.max(Math.min(region.morale, BROKE_MORALE_FLOOR), region.morale - BROKE_MORALE_LOSS)
+      pushLog(world, { tick: world.tick, audience: nation.id, text: `The treasury of ${nation.name} is empty: every region loses ${BROKE_MORALE_LOSS} morale, down to no lower than ${BROKE_MORALE_FLOOR}.`, numbers: { morale: BROKE_MORALE_LOSS, floor: BROKE_MORALE_FLOOR } })
+      for (const region of owned) {
+        if (region.soldiers <= 0 || hashRandom(world.seed, world.tick, `disband:${region.id}`) >= BROKE_DISBAND_CHANCE) continue
+        region.soldiers -= 1
+        pushLog(world, { tick: world.tick, audience: nation.id, text: `A soldier has disbanded in ${region.name} (region ${region.id}) due to a lack of pay.`, numbers: { regionId: region.id, soldiers: region.soldiers } })
+      }
     }
     for (const region of owned) region.morale = clamp(region.morale - report.moraleLoss, 0, 100)
     nation.wealth = Math.max(0, nation.wealth + report.income - report.tribute - report.upkeep)

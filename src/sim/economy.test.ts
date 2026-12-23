@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
   AXES,
+  BROKE_DISBAND_CHANCE,
   BROKE_MORALE_LOSS,
   DEFAULT_TAX,
   acceptOrder,
@@ -32,17 +33,27 @@ function claim(world: World, name = "Ardent"): { nation: Nation; home: Region } 
 
 const people = (region: Region) => region.workers + region.soldiers + region.farmers
 
-test("upkeep is twice the base: 4 per square root of regions plus 2 per square root of soldiers, rounded up once", () => {
-  assert.equal(upkeepCost(1, 0), 4)
-  assert.equal(upkeepCost(1, 1), 6)
-  assert.equal(upkeepCost(4, 0), 8)
-  assert.equal(upkeepCost(4, 9), 14)
-  assert.equal(upkeepCost(3, 10), Math.ceil(2 * (Math.sqrt(3) * 2 + Math.sqrt(10))))
-  assert.equal(upkeepCost(3, 0), 7, "6.93 rounds up once; doubling an already rounded 4 would give 8")
+test("upkeep is twice the base: 2 per square root of regions plus 2 per square root of soldiers, rounded up once", () => {
+  assert.equal(upkeepCost(1, 0), 2)
+  assert.equal(upkeepCost(1, 1), 4)
+  assert.equal(upkeepCost(4, 0), 4)
+  assert.equal(upkeepCost(4, 9), 10)
+  assert.equal(upkeepCost(3, 10), Math.ceil(2 * (Math.sqrt(3) + Math.sqrt(10))))
+  assert.equal(upkeepCost(2, 0), 3, "2.83 rounds up once; doubling an already rounded 2 would give 4")
   assert.equal(upkeepCost(0, 0), 0)
 })
 
-test("tax income is (people + morale) x rate x 0.5, rounded up", () => {
+test("below 50 morale a region pays less tax in proportion to its morale", () => {
+  assert.equal(taxIncome(100, 10, 10), 2, "5.5 x 0.2 = 1.1")
+  assert.equal(taxIncome(100, 30, 10), 4, "6.5 x 0.6 = 3.9")
+  assert.equal(taxIncome(100, 25, 100), 32, "62.5 x 0.5 = 31.25")
+  assert.equal(taxIncome(100, 50, 10), 8, "full from 50")
+  assert.equal(taxIncome(100, 70, 10), 9)
+  assert.equal(taxIncome(100, 0, 100), 0, "no morale, no tax")
+  assert.equal(taxIncome(150, 50, 7), 7, "an exact 7 is not rounded up to 8")
+})
+
+test("tax income is (people + morale) x rate x 0.5, rounded up, from 50 morale", () => {
   assert.equal(taxIncome(40, 60, 10), 5)
   assert.equal(taxIncome(41, 60, 10), 6, "5.05 rounds up")
   assert.equal(taxIncome(40, 60, 100), 50)
@@ -122,6 +133,41 @@ test("a nation that starts a tick with no wealth loses 2 morale in every region,
   advanceTick(world)
   for (const region of [home, second]) assert.equal(region.morale, 50 - BROKE_MORALE_LOSS)
   assert.ok(world.log.some((entry) => entry.audience === nation.id && /treasury/i.test(entry.text)))
+})
+
+test("an empty treasury takes morale no lower than 20, and never raises a region already below that", () => {
+  const world = quietWorld()
+  const { nation, home } = claim(world)
+  nation.tax = 10
+  for (const [start, after] of [[22, 20], [21, 20], [20, 20], [7, 7], [0, 0]] as const) {
+    nation.wealth = 0
+    home.morale = start
+    home.soldiers = 0
+    advanceTick(world)
+    assert.equal(home.morale, after, `from ${start}`)
+  }
+})
+
+test("with an empty treasury each region has a 1% chance a tick that one soldier disbands", () => {
+  const world = quietWorld()
+  const { nation, home } = claim(world)
+  nation.tax = 0
+  home.soldiers = 100000
+  const ticks = 20000
+  for (let i = 0; i < ticks; i++) {
+    nation.wealth = 0
+    const before = home.soldiers
+    advanceTick(world)
+    assert.ok(before - home.soldiers === 0 || before - home.soldiers === 1)
+  }
+  const gone = 100000 - home.soldiers
+  assert.ok(Math.abs(gone / ticks - BROKE_DISBAND_CHANCE) < 0.003, `${gone} of ${ticks} ticks`)
+  assert.ok(world.log.some((entry) => entry.audience === nation.id && entry.text === `A soldier has disbanded in ${home.name} (region ${home.id}) due to a lack of pay.`))
+
+  nation.wealth = 1_000_000_000
+  const paid = home.soldiers
+  for (let i = 0; i < 2000; i++) advanceTick(world)
+  assert.equal(home.soldiers, paid, "nobody disbands while there is money")
 })
 
 test("a nation that has wealth does not lose that morale", () => {

@@ -618,16 +618,24 @@ export const DEFAULT_TAX = 10
 export const UPKEEP_MULTIPLIER = 2
 
 /**
- * What a nation's regions and soldiers cost to keep each tick: twice (UPKEEP_MULTIPLIER) the sum of 2 per square root of
+ * What a nation's regions and soldiers cost to keep each tick: twice (UPKEEP_MULTIPLIER) the sum of the square root of
  * its regions and the square root of its soldiers, rounded up once at the end.
  */
 export function upkeepCost(regions: number, soldiers: number): number {
-  return Math.ceil(UPKEEP_MULTIPLIER * (Math.sqrt(Math.max(0, regions)) * 2 + Math.sqrt(Math.max(0, soldiers))))
+  return Math.ceil(UPKEEP_MULTIPLIER * (Math.sqrt(Math.max(0, regions)) + Math.sqrt(Math.max(0, soldiers))))
 }
 
-/** Wealth a region pays in tax each tick: (people + morale) x rate x 0.5, rounded up. `percent` is the rate from 0 to 100. */
+/** Morale at which a region pays its full tax. Below it, the tax shrinks in proportion to morale. */
+export const FULL_TAX_MORALE = 50
+
+/**
+ * Wealth a region pays in tax each tick: (people + morale) x rate x 0.5 x min(1, morale / FULL_TAX_MORALE), rounded up.
+ * `percent` is the rate from 0 to 100.
+ */
 export function taxIncome(people: number, morale: number, percent: number): number {
-  return Math.ceil(((Math.max(0, people) + Math.max(0, morale)) * clampTax(percent)) / 200)
+  const spirit = Math.max(0, morale)
+  // Multiplying before the single division keeps the result exact, so rounding up never adds a stray point.
+  return Math.ceil(((Math.max(0, people) + spirit) * clampTax(percent) * Math.min(FULL_TAX_MORALE, spirit)) / (200 * FULL_TAX_MORALE))
 }
 
 /** Morale a region loses each tick to taxes: (rate x 10 - 1) rounded up, so under 10% a region gains 1 morale only at exactly 0%, and 11% costs 1. */
@@ -637,6 +645,10 @@ export function taxMoraleLoss(percent: number): number {
 
 /** Morale every region loses in a tick that begins with an empty treasury. */
 export const BROKE_MORALE_LOSS = 2
+/** An empty treasury never takes a region's morale below this. Other causes still can. */
+export const BROKE_MORALE_FLOOR = 20
+/** Chance per region, in a tick that begins with an empty treasury, that one of its soldiers disbands. */
+export const BROKE_DISBAND_CHANCE = 0.01
 
 /** A tax rate as a whole percentage from 0 to 100. */
 export function clampTax(percent: number): number {
