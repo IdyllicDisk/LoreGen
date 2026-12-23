@@ -1305,19 +1305,19 @@ test("a campaign slows from 1 minute a tick as half the players reach skill 2, 3
     assert.equal(server.tickMsNow, 7_200_000, "2 hours once half have skill 3")
     nations("Alpha Realm").max_regions = 10
     await server.tickNow()
-    assert.equal(server.tickMsNow, 10_800_000, "3 hours once half have skill 4")
+    assert.equal(server.tickMsNow, 14_400_000, "4 hours once half have skill 4")
     nations("Beta Realm").max_regions = 15
     nations("Alpha Realm").max_regions = 15
     await server.tickNow()
-    assert.equal(server.tickMsNow, 14_400_000, "4 hours at skill 5")
-    await alpha.client.next("state", (m) => m.tickMs === 14_400_000)
+    assert.equal(server.tickMsNow, 28_800_000, "8 hours at skill 5")
+    await alpha.client.next("state", (m) => m.tickMs === 28_800_000)
 
     // A player who falls back does not speed the game up again.
     nations("Alpha Realm").max_regions = 0
     nations("Beta Realm").max_regions = 0
     for (const nation of server.world.nations) nation.skill = 1
     await server.tickNow()
-    assert.equal(server.tickMsNow, 14_400_000)
+    assert.equal(server.tickMsNow, 28_800_000)
     await alpha.client.close()
     await beta.client.close()
   } finally {

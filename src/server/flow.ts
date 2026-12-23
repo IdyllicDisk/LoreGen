@@ -30,8 +30,8 @@ export const CAMPAIGN_STAGES: readonly { skill: number; tickSeconds: number }[] 
   { skill: 1, tickSeconds: 60 },
   { skill: 2, tickSeconds: 120 },
   { skill: 3, tickSeconds: 7200 },
-  { skill: 4, tickSeconds: 10_800 },
-  { skill: 5, tickSeconds: 14_400 },
+  { skill: 4, tickSeconds: 14_400 },
+  { skill: 5, tickSeconds: 28_800 },
 ]
 
 /** Seconds per tick for a campaign whose players have these skills (one entry per player), before the never-speed-back-up rule. */
