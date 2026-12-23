@@ -1504,6 +1504,18 @@ function finishRevolt(world: World, order: GameOrder, self: Nation, lord: Nation
  * first, with everyone back where they set out from, while the victor may still give orders there.
  */
 function freeVassal(world: World, self: Nation, lord: Nation): void {
+  callOffOrdersOnVassal(world, lord, self)
+  // Dropped rather than lapsed, so that the victor does not have to wait before it may offer peace again.
+  world.allianceRequests = world.allianceRequests.filter((item) => item.status !== "pending" || item.fromNationId !== lord.id || item.toNationId !== self.id)
+  delete self.vassalOf
+  delete self.revolt
+  pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} has broken free of ${lord.name} and is a vassal no longer.` })
+  declareWar(world, self, lord)
+  recallHeroes(world)
+}
+
+/** Ends what a victor has under way towards a vassal that is about to stop being one. */
+function callOffOrdersOnVassal(world: World, lord: Nation, self: Nation): void {
   for (const order of world.orders) {
     if (order.status !== "active" || order.nationId !== lord.id) continue
     // An offer of peace was meant to keep the vassal. It is the victor's to make again, now that there is a real war.
@@ -1518,13 +1530,67 @@ function freeVassal(world: World, self: Nation, lord: Nation): void {
       finishQuellLost(world, order)
     }
   }
-  // Dropped rather than lapsed, so that the victor does not have to wait before it may offer peace again.
-  world.allianceRequests = world.allianceRequests.filter((item) => item.status !== "pending" || item.fromNationId !== lord.id || item.toNationId !== self.id)
-  delete self.vassalOf
-  delete self.revolt
-  pushLog(world, { tick: world.tick, audience: "public", text: `${self.name} has broken free of ${lord.name} and is a vassal no longer.` })
-  declareWar(world, self, lord)
+}
+
+/**
+ * Takes a player's nation out of the game altogether, at an admin's word. Its hero, boats, alliances, orders and wars go
+ * with it, its land is left unclaimed with whoever and whatever is there, and its vassals are free. Bots cannot be removed.
+ */
+export function removeNation(world: World, nationId: string): { ok: true; name: string } | { ok: false; message: string } {
+  const gone = nationById(world, nationId)
+  if (!gone) return { ok: false, message: "That nation is no longer in the game." }
+  if (gone.isBot) return { ok: false, message: "Only a player's nation can be removed, not a bot's." }
+  if (world.gameOver) return { ok: false, message: "The game has ended. Restart the world instead." }
+
+  pushLog(world, { tick: world.tick, audience: "public", text: `An admin removed ${gone.name} from the game. Its lands are unclaimed.` })
+
+  // While each tie still holds, call off what a victor has under way on its vassal's land, so those people stay there.
+  const lord = overlordOf(world, gone)
+  if (lord) callOffOrdersOnVassal(world, lord, gone)
+  for (const vassal of vassalsOf(world, gone.id)) {
+    callOffOrdersOnVassal(world, gone, vassal)
+    delete vassal.vassalOf
+    delete vassal.revolt
+    pushLog(world, { tick: world.tick, audience: "public", text: `${vassal.name} is free: ${gone.name} is gone, and it is a vassal no longer.` })
+  }
+
+  for (const order of world.orders) {
+    if (order.status !== "active") continue
+    if (order.nationId === gone.id) {
+      // Those working or quelling on land never left it. Those who marched or sailed are gone with the nation.
+      const region = order.boatId == null ? findRegion(world, order.targetRegionId) : undefined
+      if (region && isWorkOrder(order.type)) region.workers += order.lockedWorkers
+      else if (region && order.type === "quell") region.soldiers += order.lockedSoldiers
+    } else if (order.allyNationId === gone.id) {
+      // Another nation's declaration to it has nobody left to reach, and its slot comes free.
+      failedDeclare(world, order, nationById(world, order.nationId), gone)
+    }
+  }
+  world.orders = world.orders.filter((order) => order.nationId !== gone.id)
+
+  const boats = new Set(world.boats.filter((boat) => boat.nationId === gone.id).map((boat) => boat.id))
+  world.boats = world.boats.filter((boat) => !boats.has(boat.id))
+  const lands = new Set<number>()
+  for (const region of world.regions) {
+    if (region.ownerId !== gone.id) continue
+    region.ownerId = null
+    lands.add(region.id)
+  }
+  // Unrest is against a government, and aboard a boat that is gone there is nobody to trouble.
+  world.conflicts = world.conflicts.filter((conflict) => (conflict.boatId === undefined ? !lands.has(conflict.regionId) : !boats.has(conflict.boatId)))
+
+  world.wars = world.wars.filter((war) => war.a !== gone.id && war.b !== gone.id)
+  world.allianceRequests = world.allianceRequests.filter((item) => item.fromNationId !== gone.id && item.toNationId !== gone.id)
+  world.nations = world.nations.filter((nation) => nation.id !== gone.id)
+  for (const nation of world.nations) {
+    nation.alliances = nation.alliances.filter((item) => item.nationId !== gone.id)
+    if (nation.warDeclared) delete nation.warDeclared[gone.id]
+  }
+  if (world.botMemory) world.botMemory.incidents = world.botMemory.incidents.filter((item) => item.attacker !== gone.id && item.victim !== gone.id)
+  ;(world.retiredIds ??= []).push(gone.id)
+  // Another nation's hero may have been standing on land it could order only through the nation now gone.
   recallHeroes(world)
+  return { ok: true, name: gone.name }
 }
 
 function finishWar(world: World, order: GameOrder, self: Nation, other: Nation): Outcome {

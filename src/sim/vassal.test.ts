@@ -17,6 +17,7 @@ import {
   newHero,
   normalizeWorld,
   releaseVassalsOfFallen,
+  removeNation,
   visibleLog,
   formatInfo,
   movementCost,
@@ -782,4 +783,74 @@ test("a save keeps the count, and drops one with no vassalage behind it", () => 
   assert.equal(load().revolt, undefined)
   b.vassalOf = "gone"
   assert.equal(load().revolt, undefined)
+})
+
+test("removing a player's nation deletes its hero, boats, orders, alliances and wars, and leaves its land unclaimed", () => {
+  const { world, a, b, g, homeA, border, far } = realm()
+  startWar(world, a, b)
+  b.alliances.push({ nationId: g.id, endsTick: 500 })
+  g.alliances.push({ nationId: b.id, endsTick: 500 })
+  Object.assign(border, { workers: 30, soldiers: 20, farmers: 3 })
+  assert.ok(acceptOrder(world, b.id, { type: "enlist", targetRegionId: border.id, workers: 10 }).ok)
+  world.boats.push({ id: world.nextBoatId++, nationId: b.id, regionId: far.id, workers: 4, soldiers: 0, farmers: 0, resources: { food: 0, timber: 0, ore: 0, stone: 0 }, training: 0, health: 80, morale: 60 })
+  assert.ok(declare(world, a, b, "peace").ok)
+
+  const result = removeNation(world, b.id)
+  assert.ok(result.ok)
+  assert.equal(world.nations.some((nation) => nation.id === b.id), false)
+  assert.equal(world.regions.some((region) => region.ownerId === b.id), false)
+  assert.equal(border.ownerId, null)
+  assert.equal(far.ownerId, null)
+  assert.equal(border.workers, 30, "those who were on a job there stay with the land")
+  assert.deepEqual([border.soldiers, border.farmers], [20, 3])
+  assert.equal(world.boats.length, 0)
+  assert.equal(world.orders.some((order) => order.nationId === b.id), false)
+  assert.equal(world.orders.some((order) => order.status === "active" && order.allyNationId === b.id), false, "a declaration to it is called off")
+  assert.equal(world.wars.length, 0)
+  assert.deepEqual(g.alliances, [])
+  assert.equal(homeA.ownerId, a.id, "nobody else loses anything")
+  advanceTick(world)
+  assert.ok(visibleLog(world, a.id).some((entry) => entry.text === "An admin removed Beta Realm from the game. Its lands are unclaimed."))
+
+  const again = claimNation(world, "Beta Realm")
+  assert.ok(again.ok)
+  assert.notEqual(again.nation.id, b.id, "an id is never given out twice, so the new nation inherits nothing")
+  assert.equal(new Set(world.nations.map((nation) => nation.color)).size, world.nations.length, "no two nations share a colour")
+  assert.equal(visibleLog(world, again.nation.id).some((entry) => entry.audience === b.id), false)
+})
+
+test("only a player's nation can be removed, and not once the game has ended", () => {
+  const { world, a, b } = realm()
+  b.isBot = true
+  assert.equal(removeNation(world, b.id).ok, false)
+  assert.equal(removeNation(world, "nobody").ok, false)
+  assert.ok(world.nations.includes(b))
+  world.gameOver = { tick: world.tick, reason: "last-standing", winnerNationId: a.id }
+  assert.equal(removeNation(world, a.id).ok, false)
+})
+
+test("removing a victor frees its vassals and ends what it had under way on their land, keeping their people", () => {
+  const { world, a, b, border } = realm()
+  startWar(world, a, b)
+  Object.assign(border, { workers: 30, soldiers: 20 })
+  makeVassal(world, a, b)
+  assert.ok(acceptOrder(world, a.id, { type: "enlist", targetRegionId: border.id, workers: 10 }).ok)
+  assert.equal(border.workers, 20)
+  assert.ok(removeNation(world, a.id).ok)
+  assert.equal(b.vassalOf, undefined)
+  assert.equal(border.ownerId, b.id)
+  assert.equal(border.workers, 30)
+  assert.equal(world.wars.length, 0)
+})
+
+test("removing a vassal ends what its victor had under way on its land before the land is left unclaimed", () => {
+  const { world, a, b, border } = realm()
+  startWar(world, a, b)
+  Object.assign(border, { workers: 30, soldiers: 20 })
+  makeVassal(world, a, b)
+  assert.ok(acceptOrder(world, a.id, { type: "enlist", targetRegionId: border.id, workers: 10 }).ok)
+  assert.ok(removeNation(world, b.id).ok)
+  assert.equal(border.ownerId, null)
+  assert.equal(border.workers, 30)
+  assert.equal(world.orders.some((order) => order.status === "active" && order.targetRegionId === border.id), false)
 })

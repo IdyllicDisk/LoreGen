@@ -205,6 +205,8 @@ interface StateMsg {
   info: InfoReport | null
   log: LogEntry[]
   ending: { tick: number; reason: "last-standing" | "all-allied"; won: boolean } | null
+  /** Banned players. Sent only when the server has admin tools. */
+  bans?: { id: string; name: string }[]
 }
 interface ChatMsg {
   id: number
@@ -224,6 +226,7 @@ type ServerMsg =
   | { type: "config"; inviteRequired: boolean; adminEnabled?: boolean }
   | { type: "admin"; ok: boolean; message: string }
   | { type: "reset" }
+  | { type: "removed"; banned: boolean }
   | { type: "hello"; loggedIn: boolean; nationId: string | null }
   | { type: "claimed"; token: string; nationId: string }
   | { type: "result"; ok: boolean; message: string }
@@ -469,6 +472,12 @@ const els = {
   adminKey: $<HTMLInputElement>("admin-key"),
   adminSubmit: $<HTMLButtonElement>("admin-submit"),
   adminSkip: $<HTMLButtonElement>("admin-skip"),
+  adminPlayers: $("admin-players"),
+  adminNation: $<HTMLSelectElement>("admin-nation"),
+  adminRemove: $<HTMLButtonElement>("admin-remove"),
+  adminBan: $<HTMLButtonElement>("admin-ban"),
+  adminBanNone: $("admin-ban-none"),
+  adminBanList: $("admin-ban-list"),
   adminSeconds: $<HTMLInputElement>("admin-seconds"),
   adminMsg: $("admin-msg"),
   tabEvents: $<HTMLButtonElement>("tab-events"),
@@ -536,6 +545,7 @@ function handle(message: ServerMsg): void {
       break
     case "admin":
       disarmAdmin()
+      disarmRemove()
       els.adminKey.value = ""
       say(els.adminMsg, message.message, message.ok)
       break
@@ -553,6 +563,16 @@ function handle(message: ServerMsg): void {
       chatDrawn = ""
       chatPartnersDrawn = ""
       if (state) renderChat(state)
+      break
+    case "removed":
+      // An admin took this browser's nation out of the game: sign out of it and let the player start again.
+      saveToken(null)
+      homelandId = null
+      selectedId = null
+      centred = false
+      chatPartner = null
+      chatTab = "global"
+      say(els.claimMsg, message.banned ? "An admin banned you: your nation was removed, and you cannot found another." : "An admin removed your nation from the game.", false)
       break
     case "chat-history":
       chatMessages = message.messages.slice(-CHAT_CLIENT_KEPT)
@@ -612,6 +632,8 @@ function render(): void {
   renderSelected(state)
   renderLobby(state)
   renderAdminSkip(state)
+  renderAdminPlayers(state)
+  renderAdminBans(state)
   renderPanel(state)
   renderLog(state)
   renderChat(state)
@@ -1931,6 +1953,84 @@ els.adminSkip.addEventListener("click", () => {
   els.adminMsg.textContent = ""
   send({ type: "admin", action: "skip", stage: state.flow.stage, key: els.adminKey.value })
 })
+
+// Admin: removing or banning a player. Both remove a nation, which cannot be undone, so each button is clicked twice.
+let removeArmed: number | null = null
+let removeArmedFor: "remove" | "ban" | null = null
+let removeChoices = ""
+function disarmRemove(): void {
+  if (removeArmed !== null) window.clearTimeout(removeArmed)
+  removeArmed = null
+  removeArmedFor = null
+  els.adminRemove.textContent = "Remove nation"
+  els.adminBan.textContent = "Ban player"
+  els.adminRemove.classList.remove("confirm")
+  els.adminBan.classList.remove("confirm")
+}
+/** Lists the players' nations (never the bots') for the admin to choose from, keeping the choice made across updates. */
+function renderAdminPlayers(current: StateMsg): void {
+  const players = current.map.nations.filter((nation) => !nation.isBot)
+  els.adminPlayers.hidden = players.length === 0
+  const choices = JSON.stringify(players.map((nation) => [nation.id, nation.name]))
+  if (choices === removeChoices) return
+  removeChoices = choices
+  const chosen = els.adminNation.value
+  els.adminNation.replaceChildren(h("option", { value: "" }, "Choose a nation"), ...players.map((nation) => h("option", { value: nation.id }, nation.name)))
+  els.adminNation.value = players.some((nation) => nation.id === chosen) ? chosen : ""
+  if (els.adminNation.value !== chosen) disarmRemove()
+}
+// Choosing another nation takes back the first click, so a confirmation never lands on the wrong one.
+els.adminNation.addEventListener("change", disarmRemove)
+function pressNationButton(action: "remove" | "ban"): void {
+  if (!els.adminKey.value) {
+    say(els.adminMsg, "Enter the admin key.", false)
+    return
+  }
+  const nationId = els.adminNation.value
+  if (!nationId) {
+    say(els.adminMsg, `Choose a nation to ${action}.`, false)
+    return
+  }
+  if (removeArmedFor !== action) {
+    disarmAdmin()
+    disarmRemove()
+    const button = action === "ban" ? els.adminBan : els.adminRemove
+    button.textContent = `Click again to ${action} ${els.adminNation.selectedOptions[0]?.text ?? "it"}`
+    button.classList.add("confirm")
+    removeArmedFor = action
+    removeArmed = window.setTimeout(disarmRemove, 8000)
+    els.adminMsg.textContent = ""
+    return
+  }
+  disarmRemove()
+  send({ type: "admin", action, nationId, key: els.adminKey.value })
+}
+els.adminRemove.addEventListener("click", () => pressNationButton("remove"))
+els.adminBan.addEventListener("click", () => pressNationButton("ban"))
+
+let banChoices = ""
+/** The banned players, each with a button to lift the ban. */
+function renderAdminBans(current: StateMsg): void {
+  const bans = current.bans ?? []
+  const choices = JSON.stringify(bans)
+  if (choices === banChoices) return
+  banChoices = choices
+  els.adminBanNone.hidden = bans.length > 0
+  els.adminBanList.replaceChildren(
+    ...bans.map((ban) => {
+      const button = h("button", { type: "button", class: "small" }, "Unban")
+      button.addEventListener("click", () => {
+        if (!els.adminKey.value) {
+          say(els.adminMsg, "Enter the admin key.", false)
+          return
+        }
+        els.adminMsg.textContent = ""
+        send({ type: "admin", action: "unban", banId: ban.id, key: els.adminKey.value })
+      })
+      return h("li", {}, h("span", {}, ban.name), button)
+    }),
+  )
+}
 
 // Admin: the button must be clicked twice, because restarting cannot be undone.
 let adminArmed: number | null = null

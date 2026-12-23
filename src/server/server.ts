@@ -7,7 +7,7 @@ import { WebSocket, WebSocketServer } from "ws"
 import { narrateOutcome } from "../model/narrate.js"
 import type { Narrator } from "../model/narrate.js"
 import { parseCommand } from "../model/parse.js"
-import { acceptOrder, advanceTick, buildInfo, chooseAbility, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isEliminated, isResource, isVassal, normalizeWorld, playerStartsOf, publicMap, pushLog, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
+import { acceptOrder, advanceTick, buildInfo, chooseAbility, claimNation, createWorld, endingFor, hashRandom, homelandsOpen, isEliminated, isResource, isVassal, normalizeWorld, playerStartsOf, publicMap, pushLog, removeNation, requestCancel, respondToAllianceRequest, setTax, visibleLog } from "../sim/index.js"
 import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
@@ -15,7 +15,7 @@ import { ChatLog, cleanChatText } from "./chat.js"
 import { CAMPAIGN_STAGES, GAME_MODES, MAP_CHOICES, campaignTickSeconds, castMapVote, castVote, closeMapVote, isMapId, isModeId, lobbyFlow, mapById, mapVoteCounts, modeById, playingFlow, restoreFlow, startMapVote, voteCounts, winningMode } from "./flow.js"
 import type { Flow } from "./flow.js"
 import { Store, hashToken, newToken } from "./store.js"
-import type { SaveData, SaveStore } from "./store.js"
+import type { Ban, SaveData, SaveStore } from "./store.js"
 
 export interface ServerOptions {
   port: number
@@ -84,6 +84,8 @@ function worldGeometryJson(): string {
 const RATE_WINDOW_MS = 10_000
 const RATE_MAX_MESSAGES = 40
 /** The tick lengths an admin may set, in whole seconds. */
+/** Browsers remembered for one player, so that a flood of made-up ids cannot grow the save without end. */
+const MAX_BROWSERS_PER_PLAYER = 10
 export const ADMIN_MIN_TICK_SECONDS = 1
 export const ADMIN_MAX_TICK_SECONDS = 86_400
 const ADMIN_FAIL_LIMIT = 5
@@ -139,6 +141,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   let lastTickAt: number
   let flow: Flow
   const players = new Map<string, string>() // sha256(token) -> nation id
+  // There are no accounts, so for a ban a player is known by the random id their browser keeps.
+  const browsers = new Map<string, Set<string>>() // nation id -> sha256(browser id) of each browser used for it
+  let bans: Ban[] = [] // outlives the world: restarting does not lift a ban
 
   const saved = await store.load()
   const chat = new ChatLog(saved?.chat)
@@ -147,6 +152,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     world = normalizeWorld(saved.world)
     lastTickAt = saved.lastTickAt
     for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
+    for (const [nationId, known] of Object.entries(saved.browsers ?? {})) browsers.set(nationId, new Set(known))
+    bans = saved.bans ?? []
     // A save from before game modes was a game already under way.
     flow = restoreFlow(saved.flow) ?? playingFlow(baseTickMs)
     tickMs = flow.tickMs
@@ -178,8 +185,12 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   const conns = new Set<Conn>()
 
   // ---- persistence -------------------------------------------------------
+  function browsersByNation(): Record<string, string[]> {
+    return Object.fromEntries([...browsers].map(([nationId, known]) => [nationId, [...known]]))
+  }
+
   function saveNow(urgent = false): Promise<void> {
-    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot(), flow }, { urgent })
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, chat: chat.snapshot(), flow }, { urgent })
   }
 
   function requestSave(): void {
@@ -322,6 +333,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       info: conn.nationId ? buildInfo(world, conn.nationId) : null,
       log: visibleLog(world, conn.nationId ?? "~spectator"),
       ending: endingFor(world, conn.nationId),
+      // Names only: which browsers are banned never leaves the server.
+      ...(opts.adminKey ? { bans: bans.map(({ id, name }) => ({ id, name })) } : {}),
     }
   }
 
@@ -479,7 +492,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     // Everything from here to the swap is synchronous, so no tick can start halfway through it.
-    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), chat: chat.snapshot(), flow }
+    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, chat: chat.snapshot(), flow }
     const discarded = players.size
     const seed = randomInt(1, 2_147_483_647)
     world = createWorld({ seed })
@@ -488,6 +501,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     // The new lobby waits for someone to press Start, even if players are still connected.
     tickMs = baseTickMs
     players.clear()
+    browsers.clear()
     chat.clear()
     for (const conn of conns) {
       conn.nationId = null
@@ -546,6 +560,79 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     return [true, mapStage ? "The map vote was closed early. The speed vote is open." : "The speed vote was closed early. The game has begun."]
   }
 
+  /** Waits for a tick that is being worked on to finish. False if it takes too long. */
+  async function tickSettled(): Promise<boolean> {
+    const deadline = Date.now() + 10_000
+    while (ticking) {
+      if (Date.now() > deadline) return false
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    return true
+  }
+
+  /** Forgets the player of a nation that has just been removed, and signs out any page still open on it. */
+  function signOut(nationId: string, banned: boolean): void {
+    for (const [hash, id] of players) if (id === nationId) players.delete(hash)
+    browsers.delete(nationId)
+    delete flow.votes[nationId]
+    for (const conn of conns) {
+      if (conn.nationId !== nationId) continue
+      conn.nationId = null
+      send(conn.ws, { type: "removed", banned })
+      send(conn.ws, { type: "chat-history", messages: chat.historyFor(null) })
+    }
+  }
+
+  function saveAndShow(): void {
+    saveNow(true).catch((error) => log(`Save failed: ${(error as Error).message}`))
+    broadcast()
+  }
+
+  /** Admin: takes one player's nation out of the game (see removeNation) and signs that player out. */
+  async function removePlayer(nationId: unknown): Promise<[boolean, string]> {
+    if (typeof nationId !== "string") return [false, "Choose a nation to remove."]
+    if (!(await tickSettled())) return [false, "A tick is still running. Try again in a moment."]
+    const result = removeNation(world, nationId)
+    if (!result.ok) return [false, result.message]
+    signOut(nationId, false)
+    log(`Admin: removed ${result.name} from the game.`)
+    saveAndShow()
+    return [true, `${result.name} has been removed from the game.`]
+  }
+
+  /** Admin: bars a player from founding nations, for good or until unbanned, and removes their nation. */
+  async function banPlayer(nationId: unknown): Promise<[boolean, string]> {
+    if (typeof nationId !== "string") return [false, "Choose a nation to ban."]
+    if (!(await tickSettled())) return [false, "A tick is still running. Try again in a moment."]
+    const nation = world.nations.find((item) => item.id === nationId)
+    if (!nation) return [false, "That nation is no longer in the game."]
+    if (nation.isBot) return [false, "Only a player can be banned, not a bot."]
+    const known = [...(browsers.get(nationId) ?? [])]
+    if (known.length === 0) {
+      return [false, `No browser is on record for ${nation.name}: its player has not connected since bans were added. Nothing was changed.`]
+    }
+    bans.push({ id: newToken().slice(0, 16), name: nation.name, at: now(), browsers: known })
+    const others = world.nations.filter((item) => item.id !== nationId && known.some((hash) => browsers.get(item.id)?.has(hash))).map((item) => item.name)
+    // Once a game has ended its nations stay as they are; the ban still holds for the games after it.
+    const removed = removeNation(world, nationId).ok
+    if (removed) signOut(nationId, true)
+    log(`Admin: banned the player of ${nation.name}.`)
+    saveAndShow()
+    const fate = removed ? "and the nation has been removed" : "but the game has ended, so the nation stays until the next one"
+    const also = others.length > 0 ? ` The same browser also plays ${others.join(" and ")}, which was not removed.` : ""
+    return [true, `The player of ${nation.name} is banned, ${fate}.${also}`]
+  }
+
+  /** Admin: lifts a ban. The nation that was removed does not come back. */
+  function unbanPlayer(banId: unknown): [boolean, string] {
+    const ban = bans.find((item) => item.id === banId)
+    if (!ban) return [false, "That player is not on the banned list."]
+    bans = bans.filter((item) => item !== ban)
+    log(`Admin: unbanned the player of ${ban.name}.`)
+    saveAndShow()
+    return [true, `The player of ${ban.name} may found a nation again.`]
+  }
+
   async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
     const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
     if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
@@ -560,6 +647,9 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     adminFailures = []
     if (message.action === "speed") return reply(...setTickSeconds(message.seconds))
     if (message.action === "skip") return reply(...skipLobbyStage(message.stage))
+    if (message.action === "remove") return reply(...(await removePlayer(message.nationId)))
+    if (message.action === "ban") return reply(...(await banPlayer(message.nationId)))
+    if (message.action === "unban") return reply(...unbanPlayer(message.banId))
     if (message.action !== "reset") return reply(false, "Unknown admin action.")
     try {
       reply(true, await resetWorld())
@@ -662,6 +752,24 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     requestSave()
   }
 
+  /** Remembers which browser a player uses, so that the player can be banned later. */
+  function noteBrowser(conn: Conn): void {
+    if (!conn.nationId || !conn.voterId) return
+    const known = browsers.get(conn.nationId) ?? new Set<string>()
+    const hash = hashToken(conn.voterId)
+    if (known.has(hash) || known.size >= MAX_BROWSERS_PER_PLAYER) return
+    browsers.set(conn.nationId, known.add(hash))
+    requestSave()
+  }
+
+  /** Why this connection may not found a nation because of a ban, or null when it may. */
+  function banRefusal(conn: Conn): string | null {
+    if (bans.length === 0) return null
+    if (!conn.voterId) return "Your browser could not be identified. Reload the page and try again."
+    const hash = hashToken(conn.voterId)
+    return bans.some((ban) => ban.browsers.includes(hash)) ? "You have been banned from founding nations." : null
+  }
+
   function handleMessage(conn: Conn, message: Record<string, unknown>): void {
     switch (message.type) {
       case "hello": {
@@ -671,6 +779,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
           conn.nationId = players.get(hashToken(token)) ?? null
         }
         if (typeof message.voter === "string" && /^[0-9a-f]{32}$/.test(message.voter)) conn.voterId = message.voter
+        noteBrowser(conn)
         send(conn.ws, { type: "hello", loggedIn: conn.nationId !== null, nationId: conn.nationId })
         sendState(conn)
         return send(conn.ws, { type: "chat-history", messages: chat.historyFor(conn.nationId) })
@@ -682,6 +791,8 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         if (flow.phase === "lobby" && flow.stage === "map") {
           return send(conn.ws, { type: "result", ok: false, message: "Nations can be founded once the map vote closes." })
         }
+        const barred = banRefusal(conn)
+        if (barred) return send(conn.ws, { type: "result", ok: false, message: barred })
         if (!inviteOk(message.invite)) return send(conn.ws, { type: "result", ok: false, message: "That invite code is not valid." })
         if (typeof message.name !== "string" || message.name.length > 64) {
           return send(conn.ws, { type: "result", ok: false, message: "Choose a nation name." })
@@ -695,6 +806,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
         const token = newToken()
         players.set(hashToken(token), claim.nation.id)
         conn.nationId = claim.nation.id
+        noteBrowser(conn)
         send(conn.ws, { type: "claimed", token, nationId: claim.nation.id })
         if (flow.phase === "lobby" && flow.lobbyEndsAt === null && lobbyMs > 0) {
           flow.lobbyEndsAt = now() + lobbyMs

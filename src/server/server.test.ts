@@ -2062,3 +2062,116 @@ test("an admin can skip each lobby stage: the map vote opens the speed vote, and
     await t.cleanup()
   }
 })
+
+test("an admin can remove a player's nation, which signs that player out for good", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123" })
+    const alpha = await join(server, "Alpha Realm")
+    const beta = await join(server, "Beta Realm")
+    const id = (name: string) => server.world.nations.find((nation) => nation.name === name)!.id
+    const target = id("Beta Realm")
+    const ask = async (extra: Record<string, unknown>) => {
+      alpha.client.send({ type: "admin", action: "remove", key: "open-sesame-123", ...extra })
+      return alpha.client.next("admin")
+    }
+
+    alpha.client.send({ type: "admin", action: "remove", key: "nope", nationId: target })
+    assert.match((await alpha.client.next("admin")).message, /not valid/)
+    assert.equal((await ask({})).ok, false, "a nation must be named")
+    const bot = server.world.nations.find((nation) => nation.isBot)
+    if (bot) assert.match((await ask({ nationId: bot.id })).message, /not a bot/)
+
+    const done = await ask({ nationId: target })
+    assert.equal(done.ok, true, done.message)
+    await beta.client.next("removed")
+    assert.equal(server.world.nations.some((nation) => nation.id === target), false)
+
+    // The old token no longer signs anyone in.
+    const back = await Client.open(server.port)
+    back.send({ type: "hello", token: beta.token })
+    assert.equal((await back.next("hello")).loggedIn, false)
+    await back.close()
+    await alpha.client.close()
+    await beta.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a banned player's browser cannot found a nation, across restarts and world resets, until unbanned", async () => {
+  const t = await rig()
+  const key = "open-sesame-123"
+  const villain = newVoter()
+  const bystander = newVoter()
+  // `expect` is the one reply to wait for: a second waiter left behind would swallow a later message of its type.
+  const claim = async (server: GameServer, voter: string | undefined, name: string, expect: "claimed" | "result" = "claimed") => {
+    const client = await Client.open(server.port)
+    await client.next("config")
+    client.send({ type: "hello", ...(voter ? { voter } : {}) })
+    await client.next("hello")
+    client.send({ type: "claim", name })
+    const answer = await client.next(expect)
+    return { client, answer }
+  }
+  try {
+    const first = await t.start({ adminKey: key })
+    const bad = await claim(first, villain, "Villain Realm")
+    const good = await claim(first, bystander, "Good Realm")
+    const target = first.world.nations.find((nation) => nation.name === "Villain Realm")!.id
+    const ask = async (client: Client, extra: Record<string, unknown>) => {
+      client.send({ type: "admin", key, ...extra })
+      return client.next("admin")
+    }
+
+    assert.equal((await ask(good.client, { action: "ban", nationId: target, key: "nope" })).ok, false)
+    const done = await ask(good.client, { action: "ban", nationId: target })
+    assert.equal(done.ok, true, done.message)
+    assert.equal((await bad.client.next("removed")).banned, true)
+    assert.equal(first.world.nations.some((nation) => nation.id === target), false)
+    const state = await good.client.next("state", (m) => (m.bans as unknown[] | undefined)?.length === 1)
+    const [ban] = state.bans as { id: string; name: string }[]
+    assert.deepEqual(Object.keys(ban!).sort(), ["id", "name"], "browser ids never leave the server")
+    assert.equal(ban!.name, "Villain Realm")
+
+    bad.client.send({ type: "claim", name: "Second Try" })
+    assert.match((await bad.client.next("result")).message, /banned/)
+    const anonymous = await claim(first, undefined, "Nameless Realm", "result")
+    assert.equal(anonymous.answer.ok, false, "leaving out the browser id does not get round a ban")
+    const innocent = await claim(first, newVoter(), "Newcomer Realm")
+    assert.ok(innocent.answer.token, "others are not affected")
+
+    assert.equal((await ask(good.client, { action: "reset" })).ok, true)
+    for (const conn of [bad, good, anonymous, innocent]) await conn.client.close()
+    await first.close()
+
+    const second = await t.start({ adminKey: key })
+    const retry = await claim(second, villain, "Third Try", "result")
+    assert.match(retry.answer.message as string, /banned/, "the ban outlives a reset and a restart")
+
+    assert.equal((await ask(retry.client, { action: "unban", banId: "no-such-ban" })).ok, false)
+    assert.equal((await ask(retry.client, { action: "unban", banId: ban!.id })).ok, true)
+    retry.client.send({ type: "claim", name: "Redeemed Realm" })
+    await retry.client.next("claimed")
+    await retry.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("a player with no browser on record is not banned, and nothing changes", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123" })
+    const player = await join(server, "Unknown Realm") // says hello without a browser id
+    const nationId = server.world.nations.find((nation) => nation.name === "Unknown Realm")!.id
+    player.client.send({ type: "admin", action: "ban", key: "open-sesame-123", nationId })
+    const reply = await player.client.next("admin")
+    assert.equal(reply.ok, false)
+    assert.match(reply.message, /No browser is on record/)
+    assert.ok(server.world.nations.some((nation) => nation.id === nationId))
+    await player.client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

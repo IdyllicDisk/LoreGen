@@ -251,7 +251,8 @@ function addNation(world: World, name: string, isBot: boolean, wealth: number, s
   const nation: Nation = {
     id: uniqueId(world, slug(name)),
     name,
-    color: COLORS[world.nations.length % COLORS.length]!,
+    // The first colour nobody wears: after a nation is removed, counting the nations would repeat one still in use.
+    color: COLORS.find((color) => !world.nations.some((other) => other.color === color)) ?? COLORS[world.nations.length % COLORS.length]!,
     wealth,
     skill,
     isBot,
@@ -262,9 +263,10 @@ function addNation(world: World, name: string, isBot: boolean, wealth: number, s
 }
 
 function uniqueId(world: World, base: string): string {
-  if (!world.nations.some((nation) => nation.id === base)) return base
+  const taken = (id: string): boolean => world.nations.some((nation) => nation.id === id) || (world.retiredIds?.includes(id) ?? false)
+  if (!taken(base)) return base
   let n = 2
-  while (world.nations.some((nation) => nation.id === `${base}-${n}`)) n += 1
+  while (taken(`${base}-${n}`)) n += 1
   return `${base}-${n}`
 }
 

@@ -333,6 +333,8 @@ export interface World {
   log: LogEntry[]
   /** Set once the game has ended. Absent while it is still being played. */
   gameOver?: GameOver
+  /** Ids of nations an admin has removed. They are never given out again, so a new nation cannot inherit an old one's mail. */
+  retiredIds?: string[]
   /** Open and recently settled alliance proposals. Absent in older saves, which normalizeWorld fills in. */
   allianceRequests: AllianceRequest[]
 }

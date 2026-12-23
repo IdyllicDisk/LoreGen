@@ -145,6 +145,21 @@
             <button type="submit" id="admin-speed">Set tick length</button>
             <button type="button" id="admin-submit">Restart the world</button>
           </div>
+          <div id="admin-players" hidden>
+            <p class="hint">Removing a nation takes that player out of the game and leaves its land unclaimed. Banning does the same, and stops that player founding another.</p>
+            <label>Player nation
+              <select id="admin-nation"></select>
+            </label>
+            <div class="row">
+              <button type="button" id="admin-remove">Remove nation</button>
+              <button type="button" id="admin-ban">Ban player</button>
+            </div>
+          </div>
+          <div id="admin-bans">
+            <h3>Banned players</h3>
+            <p id="admin-ban-none" class="hint">No one is banned.</p>
+            <ul id="admin-ban-list"></ul>
+          </div>
         </form>
         <p id="admin-msg" class="msg" role="status"></p>
       </section>

@@ -4,6 +4,16 @@ import { copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:
 import path from "node:path"
 import type { World } from "../sim/types.js"
 
+/** A player an admin has barred from founding nations. */
+export interface Ban {
+  id: string
+  /** The nation the player held when banned, to tell one ban from another. */
+  name: string
+  at: number
+  /** sha256(browser id) of every browser that player was known to use. */
+  browsers: string[]
+}
+
 export interface SaveData {
   version: 1
   savedAt: number
@@ -12,6 +22,10 @@ export interface SaveData {
   world: World
   /** sha256(token) -> nation id. Raw tokens are never written to disk. */
   players: Record<string, string>
+  /** Nation id -> sha256(browser id) of the browsers its player has used. Absent in saves written before bans. */
+  browsers?: Record<string, string[]>
+  /** Banned players. Kept when the world is restarted. */
+  bans?: Ban[]
   /** Chat history. Absent in saves written before chat existed. */
   chat?: unknown[]
   /** Lobby, votes and game speed (see flow.ts). Absent in saves written before game modes; those are games under way. */
