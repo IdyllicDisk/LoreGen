@@ -468,6 +468,7 @@ const els = {
   adminForm: $<HTMLFormElement>("admin-form"),
   adminKey: $<HTMLInputElement>("admin-key"),
   adminSubmit: $<HTMLButtonElement>("admin-submit"),
+  adminSkip: $<HTMLButtonElement>("admin-skip"),
   adminSeconds: $<HTMLInputElement>("admin-seconds"),
   adminMsg: $("admin-msg"),
   tabEvents: $<HTMLButtonElement>("tab-events"),
@@ -610,6 +611,7 @@ function render(): void {
   renderMap(state)
   renderSelected(state)
   renderLobby(state)
+  renderAdminSkip(state)
   renderPanel(state)
   renderLog(state)
   renderChat(state)
@@ -1912,6 +1914,22 @@ els.claimForm.addEventListener("submit", (event) => {
     return
   }
   send({ type: "claim", name: els.claimName.value, invite: els.claimInvite.value, regionId: homelandId })
+})
+
+/** The admin's skip button is there only while the lobby is, and says what pressing it will do. */
+function renderAdminSkip(current: StateMsg): void {
+  els.adminSkip.hidden = current.flow.phase !== "lobby" || current.ending !== null
+  els.adminSkip.textContent = current.flow.stage === "map" ? "Skip to the speed vote" : "Skip and start the game"
+}
+els.adminSkip.addEventListener("click", () => {
+  if (!state) return
+  if (!els.adminKey.value) {
+    say(els.adminMsg, "Enter the admin key.", false)
+    return
+  }
+  disarmAdmin()
+  els.adminMsg.textContent = ""
+  send({ type: "admin", action: "skip", stage: state.flow.stage, key: els.adminKey.value })
 })
 
 // Admin: the button must be clicked twice, because restarting cannot be undone.

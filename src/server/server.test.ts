@@ -2025,3 +2025,40 @@ test("war, peace and alliances are declared over the wire, by command and by dra
     await t.cleanup()
   }
 })
+
+test("an admin can skip each lobby stage: the map vote opens the speed vote, and the speed vote starts the game", async () => {
+  const t = await rig()
+  const clk = clock()
+  try {
+    const server = await t.start({ lobbyMs: LOBBY, now: clk.now, adminKey: "open-sesame-123" })
+    const client = await Client.open(server.port)
+    const ask = async (extra: Record<string, unknown>) => {
+      client.send({ type: "admin", action: "skip", key: "open-sesame-123", ...extra })
+      return client.next("admin")
+    }
+
+    client.send({ type: "admin", action: "skip", stage: "map", key: "nope" })
+    assert.match((await client.next("admin")).message, /not valid/)
+    assert.equal((await ask({ stage: "speed" })).ok, false, "not the stage the lobby is in")
+
+    // The map stage can be skipped even before anyone has pressed Start.
+    const first = await ask({ stage: "map" })
+    assert.equal(first.ok, true, first.message)
+    const speed = await client.next("state", (m) => flowOf(m).stage === "speed")
+    assert.equal(flowOf(speed).phase, "lobby")
+
+    // The same press again must not end the next stage as well.
+    assert.equal((await ask({ stage: "map" })).ok, false)
+
+    // The speed stage can be skipped even with no nation founded, and takes the default mode.
+    const second = await ask({ stage: "speed" })
+    assert.equal(second.ok, true, second.message)
+    const begun = await client.next("state", (m) => flowOf(m).phase === "playing")
+    assert.equal(begun.tickMs, 45_000, "with no votes the default mode is Classic")
+
+    assert.equal((await ask({ stage: "speed" })).ok, false, "no lobby left to skip")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})

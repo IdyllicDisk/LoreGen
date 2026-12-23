@@ -530,6 +530,22 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     return [true, `One tick every ${paceWords(raw)} from now on.${note}`]
   }
 
+  /**
+   * Admin: ends the current lobby stage at once, as if its clock had run out. Unlike the clock, it starts the game even if
+   * no nation has been founded yet. `stage` is the stage the admin was looking at, so that a skip sent just as the lobby
+   * moves on cannot end the next stage too.
+   */
+  function skipLobbyStage(stage: unknown): [boolean, string] {
+    if (flow.phase !== "lobby") return [false, "The game has already begun: there is no lobby stage to skip."]
+    if (stage !== flow.stage) return [false, "The lobby has already moved on. Nothing was skipped."]
+    const mapStage = flow.stage === "map"
+    log(`Admin: skipped the ${mapStage ? "map" : "speed"} vote.`)
+    if (mapStage) closeMapStage()
+    else startGame()
+    scheduleFlow()
+    return [true, mapStage ? "The map vote was closed early. The speed vote is open." : "The speed vote was closed early. The game has begun."]
+  }
+
   async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
     const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
     if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
@@ -543,6 +559,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     }
     adminFailures = []
     if (message.action === "speed") return reply(...setTickSeconds(message.seconds))
+    if (message.action === "skip") return reply(...skipLobbyStage(message.stage))
     if (message.action !== "reset") return reply(false, "Unknown admin action.")
     try {
       reply(true, await resetWorld())
