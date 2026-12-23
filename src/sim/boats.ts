@@ -30,7 +30,7 @@ import type { HungerAtStart } from "./population.js"
 import { enterRegion, hasAbility, heroOnDuty } from "./abilities.js"
 import { heroAboard, idleHero, loseHero, riskWound, settleHero } from "./hero.js"
 import { findRegion, nationById, pushLog, regionById } from "./map.js"
-import { addSoldiers, assaultRegion, atWar, pushOrder, record, reservedHeadcount, warRequiredReason, whole } from "./orders.js"
+import { addArrivals, addSoldiers, assaultRegion, atWar, pushOrder, record, reservedHeadcount, residentsOf, warRequiredReason, whole } from "./orders.js"
 import type { AcceptResult } from "./orders.js"
 import { clamp, hashRandom } from "./rng.js"
 import { orderText } from "./orderline.js"
@@ -238,9 +238,7 @@ export function acceptAssemble(world: World, nation: Nation, draft: OrderDraft, 
   if (moored) {
     // Loading: it all goes aboard now, and the boat is tied up at the quay for the same 2 ticks it takes to build one.
     noteLoaded(moored, region.id, asked.workers + asked.soldiers + asked.farmers)
-    moored.workers += asked.workers
-    moored.farmers += asked.farmers
-    addSoldiers(moored, asked.soldiers, region)
+    addArrivals(moored, boatCrew(world, moored), asked, region)
     for (const kind of RESOURCE_KINDS) moored.resources[kind] += asked[kind]
     const loading = pushOrder(world, {
       nationId: nation.id,
@@ -650,9 +648,7 @@ export function resolveLand(world: World, order: GameOrder): Outcome {
     const crowded = noRoomAshore(world, region, boat)
     if (crowded) return stop(crowded)
     const landed = { workers: boat.workers, soldiers: boat.soldiers, farmers: boat.farmers }
-    region.workers += boat.workers
-    region.farmers += boat.farmers
-    addSoldiers(region, boat.soldiers, boat)
+    addArrivals(region, residentsOf(world, region), landed, boat)
     for (const kind of RESOURCE_KINDS) region.resources[kind] += boat.resources[kind]
     world.boats = world.boats.filter((item) => item.id !== boat.id)
     order.status = "resolved"
@@ -686,8 +682,7 @@ export function resolveLand(world: World, order: GameOrder): Outcome {
   const landed = { workers: boat.workers, soldiers: calc.survivors, farmers: boat.farmers }
   if (calc.success) {
     // The garrison is already the survivors. Everyone else and everything aboard comes ashore behind them.
-    region.workers += boat.workers
-    region.farmers += boat.farmers
+    addArrivals(region, residentsOf(world, region), { workers: boat.workers, farmers: boat.farmers }, boat)
     for (const kind of RESOURCE_KINDS) region.resources[kind] += boat.resources[kind]
     world.boats = world.boats.filter((item) => item.id !== boat.id)
   } else {

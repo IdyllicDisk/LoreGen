@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { acceptOrder, advanceTick, claimNation, createWorld, movementCost, regionById, statusFor, visibleLog } from "./index.js"
 import type { Nation, Region, World } from "./index.js"
+import { addArrivals, residentsOf } from "./orders.js"
 
 function claim(world: World, name: string): Nation {
   const result = claimNation(world, name)
@@ -127,8 +128,36 @@ test("soldiers sent to an ally's region join its garrison, blending their traini
   assert.ok(send(world, alpha, "soldiers", 10, a, b).ok)
   runUntil(world, world.orders.find((item) => item.type === "move")!)
   assert.equal(b.soldiers, 20)
-  assert.equal(b.training, 50)
-  assert.equal(b.health, 70)
+  assert.equal(b.training, 50, "training is averaged over the soldiers alone")
+  assert.equal(b.health, 58, "health is averaged over everyone: 40 at 50 and 10 at 90")
+})
+
+test("workers who arrive shift the region's health, by headcount, and leave its training alone", () => {
+  const { world, alpha, beta, a, b } = chain()
+  allyUp(alpha, beta)
+  a.health = 90
+  b.training = 10
+  b.health = 50
+  assert.ok(send(world, alpha, "workers", 10, a, b).ok)
+  runUntil(world, world.orders.find((item) => item.type === "move")!)
+  assert.equal(b.workers, 40)
+  assert.equal(b.health, 58)
+  assert.equal(b.training, 10)
+})
+
+test("those away on a job still count when newcomers shift a region's health", () => {
+  const { world, a } = chain()
+  a.health = 50
+  const here = a.workers + a.soldiers + a.farmers
+  a.workers -= 20
+  world.orders.push({ id: 999, status: "active", type: "mine", nationId: a.ownerId!, targetRegionId: a.id, lockedWorkers: 20, lockedSoldiers: 0 } as unknown as (typeof world.orders)[number])
+  assert.equal(residentsOf(world, a), here)
+})
+
+test("a few soldiers do not set the health of a region full of civilians", () => {
+  const place = { workers: 40, soldiers: 0, farmers: 9, training: 0, health: 80 }
+  addArrivals(place, 49, { soldiers: 1 }, { training: 60, health: 20 })
+  assert.deepEqual(place, { workers: 40, soldiers: 1, farmers: 9, training: 60, health: 79 })
 })
 
 test("people sent to an ally need room in the ally's region, counting those already on their way", () => {

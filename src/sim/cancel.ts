@@ -3,7 +3,7 @@
 // everything it had not already used up goes back where it came from: people home, goods home, wealth refunded.
 // Materials an improvement had already spent are lost, as they are when an improvement is interrupted.
 
-import { addSoldiers, record } from "./orders.js"
+import { addArrivals, record, residentsOf } from "./orders.js"
 import { boatById } from "./boats.js"
 import { returnHero } from "./hero.js"
 import { findRegion, nationById } from "./map.js"
@@ -91,8 +91,7 @@ function callOff(world: World, order: GameOrder): Outcome {
       const home = haven ?? ownFrom
       if (home) {
         if (isResource(order.unit)) home.resources[order.unit] += count
-        else if (order.unit === "soldiers") addSoldiers(home, order.lockedSoldiers, order)
-        else home.workers += order.lockedWorkers
+        else addArrivals(home, residentsOf(world, home), { workers: order.lockedWorkers, soldiers: order.lockedSoldiers }, order)
       }
       numbers.returned = home ? count : 0
       numbers.lost = home ? 0 : count
@@ -109,7 +108,7 @@ function callOff(world: World, order: GameOrder): Outcome {
       const soldiers = order.lockedSoldiers
       const haven = returnHero(world, order)
       const home = haven ?? ownFrom
-      if (home) addSoldiers(home, soldiers, order)
+      if (home) addArrivals(home, residentsOf(world, home), { soldiers }, order)
       numbers.returned = home ? soldiers : 0
       numbers.lost = home ? 0 : soldiers
       if (haven) {

@@ -1099,8 +1099,7 @@ function resolveMove(world: World, order: GameOrder): Outcome {
   const gift = !controls(world, order.nationId, dest)
   const count = isResource(order.unit) ? order.amount ?? 0 : order.lockedWorkers + order.lockedSoldiers
   if (isResource(order.unit)) dest.resources[order.unit] += count
-  else if (order.unit === "soldiers") addSoldiers(dest, order.lockedSoldiers, order)
-  else dest.workers += order.lockedWorkers
+  else addArrivals(dest, residentsOf(world, dest), { workers: order.lockedWorkers, soldiers: order.lockedSoldiers }, order)
   const hero = order.hero ? nationById(world, order.nationId)?.hero : undefined
   if (hero) settleHero(hero, dest)
   order.lockedWorkers = 0
@@ -1148,8 +1147,7 @@ function finishMoveInterrupt(world: World, order: GameOrder): Outcome {
   if (home) {
     returned = count
     if (isResource(order.unit)) home.resources[order.unit] += count
-    else if (order.unit === "soldiers") addSoldiers(home, order.lockedSoldiers, order)
-    else home.workers += order.lockedWorkers
+    else addArrivals(home, residentsOf(world, home), { workers: order.lockedWorkers, soldiers: order.lockedSoldiers }, order)
   }
   order.lockedWorkers = 0
   order.lockedSoldiers = 0
@@ -1331,7 +1329,7 @@ function resolveAttack(world: World, order: GameOrder): Outcome {
   if (!calc.success) {
     // Survivors led by a hero go wherever it goes back to, even when their starting region has fallen.
     const home = returnHero(world, order) ?? (from && controls(world, order.nationId, from) ? from : undefined)
-    if (home) addSoldiers(home, calc.survivors, order)
+    if (home) addArrivals(home, residentsOf(world, home), { soldiers: calc.survivors }, order)
   }
   order.lockedSoldiers = 0
   order.status = "resolved"
@@ -1405,7 +1403,7 @@ function finishAttackRedundant(world: World, order: GameOrder, target: Region, p
   // nearest region, and if the attacker has none left they disband.
   const origin = from && controls(world, order.nationId, from) ? from : undefined
   const home = origin ?? (peaceful ? nearestOwnRegion(world, order.nationId, target.id) : target)
-  if (home) addSoldiers(home, soldiers, order)
+  if (home) addArrivals(home, residentsOf(world, home), { soldiers }, order)
   const nation = nationById(world, order.nationId)
   const hero = (order.hero && nation?.hero) || undefined
   if (nation && hero) {
@@ -1976,13 +1974,44 @@ function setAlliance(nation: Nation, otherId: string, endsTick: number): void {
   nation.alliances.push({ nationId: otherId, endsTick })
 }
 
-export function addSoldiers(region: Pick<Region, "soldiers" | "training" | "health">, arriving: number, order: Pick<GameOrder, "training" | "health">): void {
+/** Adds soldiers, averaging their training with that of the soldiers already there. Health is left to addArrivals. */
+export function addSoldiers(region: Pick<Region, "soldiers" | "training">, arriving: number, order: Pick<GameOrder, "training">): void {
   if (arriving <= 0) return
   const existing = region.soldiers
   const total = existing + arriving
   region.training = Math.round((existing * region.training + arriving * order.training) / total)
-  region.health = Math.round((existing * region.health + arriving * order.health) / total)
   region.soldiers = total
+}
+
+/** Those who belong to a region just now: the people there, and those away on a job or a quell there. */
+export function residentsOf(world: World, region: Region): number {
+  let count = populationOf(region)
+  for (const order of world.orders) {
+    if (order.status !== "active" || order.targetRegionId !== region.id || !controls(world, order.nationId, region)) continue
+    if (isWorkOrder(order.type)) count += order.lockedWorkers
+    else if (order.type === "quell" && order.boatId == null) count += order.lockedSoldiers
+  }
+  return count
+}
+
+/**
+ * People arrive in a region or aboard a boat, bringing their health with them: it becomes the average of those who
+ * belonged there and the newcomers, by headcount. Training is averaged over the soldiers alone.
+ * `residents` is the headcount before they arrive.
+ */
+export function addArrivals(
+  place: Pick<Region, "workers" | "soldiers" | "farmers" | "training" | "health">,
+  residents: number,
+  arriving: { workers?: number; soldiers?: number; farmers?: number },
+  from: Pick<GameOrder, "training" | "health">,
+): void {
+  const { workers = 0, soldiers = 0, farmers = 0 } = arriving
+  const total = workers + soldiers + farmers
+  if (total <= 0) return
+  place.health = Math.round((residents * place.health + total * from.health) / (residents + total))
+  place.workers += workers
+  place.farmers += farmers
+  addSoldiers(place, soldiers, from)
 }
 
 export function record(world: World, outcome: Outcome, audience: "public" | string): void {
