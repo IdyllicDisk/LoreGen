@@ -2352,7 +2352,7 @@ test("a wildlife attack hurts one worker, soldier or farmer, picked at random", 
     for (const kind of ["worker", "soldier", "farmer"] as const) hurt[kind] += lost[kind]
     assert.match(world.log[world.log.length - 1]!.text, /injures a (worker|soldier|farmer)\./)
   })
-  assert.ok(attacks > 200 && attacks < 400, `about 5% of 6000 ticks (${attacks})`)
+  assert.ok(attacks > 110 && attacks < 190, `about 2.5% of 6000 ticks (${attacks})`)
   for (const kind of ["worker", "soldier", "farmer"] as const) {
     assert.ok(hurt[kind] > attacks * 0.2, `${kind}s are hurt about a third of the time (${hurt[kind]} of ${attacks})`)
   }
