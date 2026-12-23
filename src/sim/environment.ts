@@ -90,11 +90,12 @@ function driftCondition(world: World, region: Region): void {
 type WildlifeVictim = "worker" | "soldier" | "farmer"
 
 /**
- * In forest and hills, each tick a region has a 2.5% chance of a wildlife attack. It hurts one person, chosen at random
- * from the kinds actually there: a worker, a soldier or a farmer. Workers and soldiers away on orders at the region
- * count as there. If nobody is there, nobody is hurt.
+ * In forest and hills, each tick a claimed region has a 2.5% chance of a wildlife attack. It kills one person, chosen at
+ * random from the kinds actually there: a worker, a soldier or a farmer. Workers and soldiers away on orders at the region
+ * count as there. If nobody is there, nobody is hurt. Unclaimed regions are never attacked.
  */
 export function maybeWildlife(world: World, region: Region): void {
+  if (!region.ownerId) return
   if (region.terrain !== "forest" && region.terrain !== "hills") return
   const roll = hashRandom(world.seed, world.tick, `wild:${region.id}`)
   if (roll >= 0.025) return
@@ -114,15 +115,13 @@ export function maybeWildlife(world: World, region: Region): void {
   } else {
     region.farmers -= 1
   }
-  if (region.ownerId) {
-    region.morale = clamp(region.morale - 2, 0, 100)
-    pushLog(world, {
-      tick: world.tick,
-      audience: region.ownerId,
-      text: `Wildlife in ${region.name} (region ${region.id}) injures a ${victim}.`,
-      numbers: { regionId: region.id, workers: region.workers, soldiers: region.soldiers, farmers: region.farmers },
-    })
-  }
+  region.morale = clamp(region.morale - 2, 0, 100)
+  pushLog(world, {
+    tick: world.tick,
+    audience: region.ownerId,
+    text: `Wildlife in ${region.name} (region ${region.id}) killed a ${victim}.`,
+    numbers: { regionId: region.id, workers: region.workers, soldiers: region.soldiers, farmers: region.farmers },
+  })
 }
 
 export function maybeSpawnThreats(world: World, region: Region): void {

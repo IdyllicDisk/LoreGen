@@ -2350,7 +2350,7 @@ test("a wildlife attack hurts one worker, soldier or farmer, picked at random", 
     const lost = { worker: before.w - region.workers, soldier: before.s - region.soldiers, farmer: before.f - region.farmers }
     assert.equal(lost.worker + lost.soldier + lost.farmer, 1, "exactly one person is hurt")
     for (const kind of ["worker", "soldier", "farmer"] as const) hurt[kind] += lost[kind]
-    assert.match(world.log[world.log.length - 1]!.text, /injures a (worker|soldier|farmer)\./)
+    assert.match(world.log[world.log.length - 1]!.text, /killed a (worker|soldier|farmer)\./)
   })
   assert.ok(attacks > 110 && attacks < 190, `about 2.5% of 6000 ticks (${attacks})`)
   for (const kind of ["worker", "soldier", "farmer"] as const) {
@@ -2368,7 +2368,7 @@ test("wildlife only picks from the people actually there, and does nothing in an
   const morale = region.morale
   const start = region.farmers
   const attacks = wildlifeAttacks(world, region, 2000, () => {
-    assert.match(world.log[world.log.length - 1]!.text, /injures a farmer\./)
+    assert.match(world.log[world.log.length - 1]!.text, /killed a farmer\./)
   })
   assert.ok(attacks > 40)
   assert.equal(region.farmers, start - attacks, "each attack costs one farmer")
@@ -2381,6 +2381,14 @@ test("wildlife only picks from the people actually there, and does nothing in an
   assert.equal(wildlifeAttacks(world, region, 2000, () => {}), 0, "nobody there, nobody hurt, nothing logged")
   assert.equal(world.log.length, logged)
   assert.equal(region.morale, 60)
+})
+
+test("wildlife leaves unclaimed regions alone", () => {
+  const world = quietWorld()
+  const { region } = claim(world)
+  Object.assign(region, { terrain: "forest", ownerId: null, workers: 50, soldiers: 50, farmers: 50 })
+  assert.equal(wildlifeAttacks(world, region, 2000, () => {}), 0)
+  assert.equal(region.workers + region.soldiers + region.farmers, 150, "nobody is killed")
 })
 
 test("wildlife still reaches workers away on an order when none are idle", () => {
