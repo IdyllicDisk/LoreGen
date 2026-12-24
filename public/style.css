@@ -147,6 +147,8 @@ th { color: var(--muted); font-weight: 500; }
 #log li .tick { color: var(--muted); font-size: 12px; margin-right: 6px; }
 #log li.private { color: #f3dca0; }
 #log li em { display: block; color: var(--muted); }
+#log .place { display: inline; padding: 0; border: 0; border-radius: 2px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; }
+#log .place:hover { color: var(--accent); text-decoration-style: solid; }
 
 #help { margin: 6px 0; color: var(--muted); font-size: 13px; }
 #help .help-group { margin: 4px 0; }

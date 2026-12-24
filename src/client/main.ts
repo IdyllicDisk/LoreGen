@@ -2,6 +2,7 @@ import { TERRAIN_FILL, landPatches } from "./landmass.js"
 import type { LandPatch } from "./landmass.js"
 import { placeAll, polygonMask } from "./placement.js"
 import type { Mask, Rect, Request } from "./placement.js"
+import { splitPlaces } from "./places.js"
 import { MODE_TIPS, NATION_TIPS, ORDER_TIPS, REGION_TIPS, TABLE_COLUMNS, boatHover, markHover, orderTipKey, regionHover } from "./tips.js"
 import type { MarkKind, Tip } from "./tips.js"
 
@@ -785,6 +786,7 @@ function sizeMap(): void {
 
 /** Changes zoom while keeping whatever is at the middle of the window in the middle. */
 function setZoom(next: "fit" | number): void {
+  stopGlide()
   const box = els.mapScroll
   const before = scaleNow()
   const centreX = (box.scrollLeft + box.clientWidth / 2) / before + view.x
@@ -797,10 +799,77 @@ function setZoom(next: "fit" | number): void {
 }
 
 function centreOn(region: { x: number; y: number }): void {
-  const scale = scaleNow()
-  els.mapScroll.scrollLeft = (region.x - view.x) * scale - els.mapScroll.clientWidth / 2
-  els.mapScroll.scrollTop = (region.y - view.y) * scale - els.mapScroll.clientHeight / 2
+  stopGlide()
+  lookAt(region)
 }
+function lookAt(point: { x: number; y: number }): void {
+  const scale = scaleNow()
+  els.mapScroll.scrollLeft = (point.x - view.x) * scale - els.mapScroll.clientWidth / 2
+  els.mapScroll.scrollTop = (point.y - view.y) * scale - els.mapScroll.clientHeight / 2
+}
+/** The point of the map at the middle of the window. */
+function lookingAt(): { x: number; y: number } {
+  const box = els.mapScroll
+  const scale = scaleNow()
+  return { x: (box.scrollLeft + box.clientWidth / 2) / scale + view.x, y: (box.scrollTop + box.clientHeight / 2) / scale + view.y }
+}
+
+const GLIDE_MS = 700
+let glideFrame = 0
+function stopGlide(): void {
+  cancelAnimationFrame(glideFrame)
+  glideFrame = 0
+}
+/**
+ * Moves the map smoothly until a region is as near the middle as the map's edges allow. When the whole map is already in
+ * the window there is nowhere to move it, so it zooms in on the region instead. With `showMap`, the page also scrolls just
+ * far enough to bring the map into sight, for links that sit below it.
+ */
+function glideTo(region: { x: number; y: number }, showMap = false): void {
+  stopGlide()
+  const box = els.mapScroll
+  const startZoom = zoom
+  const startScale = scaleNow()
+  const start = { ...lookingAt(), page: window.scrollY }
+  const roomToMove = box.scrollWidth > box.clientWidth + 1 || box.scrollHeight > box.clientHeight + 1
+
+  // Jump to the end to learn exactly where that is, then go back: nothing is drawn in between.
+  const endScale = roomToMove ? startScale : Math.min(2.5, Math.max(startScale * 1.6, 0.5))
+  if (!roomToMove) zoom = endScale
+  sizeMap()
+  lookAt(region)
+  const end = { ...lookingAt(), page: start.page }
+  if (showMap) {
+    const { top, bottom } = box.getBoundingClientRect()
+    if (top < 0 || bottom - top > window.innerHeight) end.page = window.scrollY + top - 8
+    else if (bottom > window.innerHeight) end.page = window.scrollY + bottom - window.innerHeight + 8
+  }
+  const movesPage = Math.abs(end.page - start.page) > 1
+  const show = (share: number): void => {
+    if (!roomToMove) {
+      zoom = startScale * (endScale / startScale) ** share
+      sizeMap()
+    }
+    lookAt({ x: start.x + (end.x - start.x) * share, y: start.y + (end.y - start.y) * share })
+    if (movesPage) window.scrollTo({ top: start.page + (end.page - start.page) * share, behavior: "instant" })
+  }
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return show(1)
+
+  zoom = startZoom
+  sizeMap()
+  lookAt(start)
+  let began: number | null = null
+  const step = (time: number): void => {
+    began ??= time
+    const passed = Math.min(1, (time - began) / GLIDE_MS)
+    // Eases in and out: slow at both ends, quickest in the middle.
+    show(passed < 0.5 ? 4 * passed ** 3 : 1 - (2 - 2 * passed) ** 3 / 2)
+    glideFrame = passed < 1 ? requestAnimationFrame(step) : 0
+  }
+  glideFrame = requestAnimationFrame(step)
+}
+// Anyone who takes hold of the map or scrolls the page takes over from a glide.
+for (const kind of ["pointerdown", "wheel", "touchstart"]) window.addEventListener(kind, stopGlide, { capture: true, passive: true })
 
 /** The land only changes when the map itself does, so it is worked out once and kept. */
 let landKey = ""
@@ -1802,6 +1871,19 @@ function pastItem(past: StatusView["history"][number]): HTMLElement {
   return h("li", { class: "past" }, h("span", { class: "tick" }, `t${past.endedTick}`), body, how)
 }
 
+/** An event's words, with every region named in them turned into a button that brings the map to it. */
+function withPlaces(text: string, current: StateMsg): (string | HTMLElement)[] {
+  return splitPlaces(text, current.map.regions, current.map.nations).map((part) => {
+    if (typeof part === "string") return part
+    const link = h("button", { type: "button", class: "place", title: `Show ${part.name} on the map` }, part.name)
+    link.addEventListener("click", () => {
+      const region = state?.map.regions.find((item) => item.id === part.regionId)
+      if (region) glideTo(region, true)
+    })
+    return link
+  })
+}
+
 function renderLog(current: StateMsg): void {
   const status = current.info?.status ?? null
   // Spectators and players who have not founded a nation have no commands to look back on.
@@ -1816,8 +1898,8 @@ function renderLog(current: StateMsg): void {
     return
   }
   const items = [...current.log].reverse().map((entry) => {
-    const li = h("li", { class: entry.audience === "public" ? "" : "private" }, h("span", { class: "tick" }, `t${entry.tick}`), entry.text)
-    if (entry.narration) li.append(h("em", {}, entry.narration))
+    const li = h("li", { class: entry.audience === "public" ? "" : "private" }, h("span", { class: "tick" }, `t${entry.tick}`), ...withPlaces(entry.text, current))
+    if (entry.narration) li.append(h("em", {}, ...withPlaces(entry.narration, current)))
     return li
   })
   els.log.replaceChildren(...items)
@@ -2253,7 +2335,7 @@ els.zoomFit.addEventListener("click", () => setZoom("fit"))
 els.zoomHome.addEventListener("click", () => {
   const id = state?.info?.ownRegions[0]?.id
   const region = state?.map.regions.find((item) => item.id === id)
-  if (region) centreOn(region)
+  if (region) glideTo(region)
 })
 window.addEventListener("resize", () => {
   if (zoom === "fit") sizeMap()
