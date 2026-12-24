@@ -14,6 +14,17 @@ export interface Ban {
   browsers: string[]
 }
 
+/** One line of the admin's log: a button or map press in a visitor's browser, or an order carried out. */
+export interface ClickEntry {
+  at: number
+  /** The player's nation, if any. */
+  nation?: string
+  /** True when the visitor was signed in as an admin. */
+  admin?: boolean
+  /** A button's label, a region, a field's name, or the order completed. Never anything typed. */
+  what: string
+}
+
 export interface SaveData {
   version: 1
   savedAt: number
@@ -26,6 +37,8 @@ export interface SaveData {
   browsers?: Record<string, string[]>
   /** Banned players. Kept when the world is restarted. */
   bans?: Ban[]
+  /** The newest clicks, oldest first. Kept when the world is restarted. */
+  clicks?: ClickEntry[]
   /** Chat history. Absent in saves written before chat existed. */
   chat?: unknown[]
   /** Lobby, votes and game speed (see flow.ts). Absent in saves written before game modes; those are games under way. */

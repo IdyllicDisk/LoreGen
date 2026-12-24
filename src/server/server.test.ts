@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { cleanEntry } from "./clicks.js"
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
@@ -21,8 +22,8 @@ class Client {
     })
   }
 
-  static async open(port: number): Promise<Client> {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+  static async open(port: number, headers: Record<string, string> = {}): Promise<Client> {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers })
     const client = new Client(ws)
     await new Promise<void>((resolve, reject) => {
       ws.once("open", () => resolve())
@@ -2174,4 +2175,115 @@ test("a player with no browser on record is not banned, and nothing changes", as
   } finally {
     await t.cleanup()
   }
+})
+
+test("the admin password signs a connection in once, and says whether it was accepted, rejected or already given", async () => {
+  const t = await rig()
+  try {
+    const server = await t.start({ adminKey: "open-sesame-123" })
+    const admin = await Client.open(server.port)
+    const login = async (key: string) => {
+      admin.send({ type: "admin", action: "login", key })
+      const reply = await admin.next("admin-auth")
+      return [reply.status, reply.message]
+    }
+    admin.send({ type: "admin", action: "clicks" })
+    assert.equal((await admin.next("admin")).ok, false, "nothing is shown before signing in")
+    assert.deepEqual(await login("guess"), ["rejected", "Password rejected."])
+    assert.deepEqual(await login("open-sesame-123"), ["accepted", "Password accepted."])
+    assert.deepEqual(await login("open-sesame-123"), ["already", "Already signed in."])
+    admin.send({ type: "admin", action: "clicks" })
+    assert.ok(Array.isArray((await admin.next("click-log")).groups), "no password is needed once signed in")
+
+    const stranger = await Client.open(server.port)
+    stranger.send({ type: "admin", action: "clicks" })
+    assert.equal((await stranger.next("admin")).ok, false, "signing in covers only that connection")
+    await stranger.close()
+    await admin.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("the log records every button press and completed order by nation, holds no addresses, and only admins see it", async () => {
+  const t = await rig()
+  const key = "open-sesame-123"
+  try {
+    const server = await t.start({ adminKey: key })
+    const first = await Client.open(server.port, { "x-forwarded-for": "198.51.100.7" })
+    const second = await Client.open(server.port)
+    const admin = await Client.open(server.port)
+    admin.send({ type: "admin", action: "login", key })
+    await admin.next("admin-auth")
+
+    first.send({ type: "claim", name: "Clicking Realm" })
+    await first.next("claimed")
+    // More presses than the limit on ordinary messages: the connection stays open and every one is kept.
+    for (let i = 0; i < 100; i++) first.send({ type: "click", what: `button: ${i}` })
+    second.send({ type: "click", what: "button: Fit" })
+    second.send({ type: "click", what: 42 })
+    admin.send({ type: "click", what: "button: Admin" })
+    for (const client of [first, second]) {
+      client.send({ type: "hello" })
+      await client.next("hello")
+    }
+
+    type Groups = { nation: string | null; entries: { at: number; admin?: boolean; what: string }[] }[]
+    const read = async (client: Client): Promise<Groups> => {
+      client.send({ type: "admin", action: "clicks", key })
+      return (await client.next("click-log")).groups as Groups
+    }
+    const groups = await read(admin)
+    assert.deepEqual(groups.map((group) => group.nation), ["Clicking Realm", null])
+    assert.equal(groups[0]!.entries.length, 100)
+    assert.equal(groups[0]!.entries[0]!.what, "button: 99", "newest first")
+    assert.ok(Number.isFinite(groups[0]!.entries[0]!.at))
+    assert.deepEqual(groups[1]!.entries.map((entry) => [entry.what, entry.admin]), [["button: Admin", true], ["button: Fit", undefined]])
+    assert.doesNotMatch(JSON.stringify(groups), /198\.51\.100\.7|127\.0\.0\.1/)
+
+    for (const client of [first, second, admin]) await client.close()
+    await server.close()
+    const again = await t.start({ adminKey: key })
+    const back = await Client.open(again.port)
+    assert.equal((await read(back)).length, 2, "the log is saved with the game")
+    await back.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("an order is logged when it is carried out, not when it is given", async () => {
+  const t = await rig()
+  const key = "open-sesame-123"
+  try {
+    const server = await t.start({ adminKey: key })
+    const { client, token } = await join(server, "Working Realm")
+    const completed = async (): Promise<string[]> => {
+      client.send({ type: "admin", action: "clicks", key })
+      const groups = (await client.next("click-log")).groups as { nation: string | null; entries: { what: string }[] }[]
+      return groups.flatMap((group) => group.entries.map((entry) => `${group.nation}: ${entry.what}`))
+    }
+    client.send({ type: "hello", token: token })
+    const home = ((await client.next("state", (state) => Boolean(state.info))).info as { ownRegions: { id: number }[] }).ownRegions[0]!
+    client.send({ type: "order", draft: { type: "develop", targetRegionId: home.id, workers: 5, focus: "farm" } })
+    assert.equal((await client.next("result")).ok, true)
+    assert.deepEqual(await completed(), [], "giving an order completes nothing")
+    let entries: string[] = []
+    for (let i = 0; i < 40 && !entries.length; i++) {
+      await server.tickNow()
+      entries = await completed()
+    }
+    assert.equal(entries.length, 1)
+    assert.match(entries[0]!, /^Working Realm: order completed: develop farm at .+ with 5 workers$/)
+    await server.tickNow()
+    assert.equal((await completed()).length, 1, "each order is logged once")
+    await client.close()
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test("addresses saved by an earlier version of the log are dropped", () => {
+  const old = { at: 1, ip: "203.0.113.5", nation: "Ithaca", what: "button: Fit" }
+  assert.deepEqual(cleanEntry(old), { at: 1, nation: "Ithaca", what: "button: Fit" })
 })

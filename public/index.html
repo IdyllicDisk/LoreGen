@@ -134,15 +134,16 @@
         <h2>Admin</h2>
         <p class="hint">Restarting erases this world, every nation and every player, and builds a new map.</p>
         <form id="admin-form" autocomplete="off">
-          <label>Admin key
-            <input id="admin-key" type="password" maxlength="128" autocomplete="off">
+          <label>Admin password (press Enter to sign in)
+            <input id="admin-key" type="password" maxlength="128" autocomplete="off" enterkeyhint="go">
+            <span id="admin-auth-msg" class="msg" role="status"></span>
           </label>
           <label>Tick length, in whole seconds (1 to 86400)
             <input id="admin-seconds" type="number" min="1" max="86400" step="1" inputmode="numeric">
           </label>
           <div class="row">
             <button type="button" id="admin-skip" hidden>Skip to the speed vote</button>
-            <button type="submit" id="admin-speed">Set tick length</button>
+            <button type="button" id="admin-speed">Set tick length</button>
             <button type="button" id="admin-submit">Restart the world</button>
           </div>
           <div id="admin-players" hidden>
@@ -159,6 +160,14 @@
             <h3>Banned players</h3>
             <p id="admin-ban-none" class="hint">No one is banned.</p>
             <ul id="admin-ban-list"></ul>
+          </div>
+          <div id="admin-clicks">
+            <h3>Player click log</h3>
+            <div class="row">
+              <button type="button" id="admin-clicks-show">Show click log</button>
+              <button type="button" id="admin-clicks-hide" hidden>Hide</button>
+            </div>
+            <div id="admin-click-log" hidden></div>
           </div>
         </form>
         <p id="admin-msg" class="msg" role="status"></p>

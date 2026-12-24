@@ -218,6 +218,10 @@ interface ChatMsg {
   toName?: string
   text: string
 }
+interface ClickGroup {
+  nation: string | null
+  entries: { at: number; admin?: boolean; what: string }[]
+}
 type ServerMsg =
   | StateMsg
   | { type: "chat-history"; messages: ChatMsg[] }
@@ -225,6 +229,8 @@ type ServerMsg =
   | { type: "chat-error"; message: string }
   | { type: "config"; inviteRequired: boolean; adminEnabled?: boolean }
   | { type: "admin"; ok: boolean; message: string }
+  | { type: "admin-auth"; status: "accepted" | "rejected" | "already"; message: string }
+  | { type: "click-log"; groups: ClickGroup[] }
   | { type: "reset" }
   | { type: "removed"; banned: boolean }
   | { type: "hello"; loggedIn: boolean; nationId: string | null }
@@ -478,6 +484,11 @@ const els = {
   adminBan: $<HTMLButtonElement>("admin-ban"),
   adminBanNone: $("admin-ban-none"),
   adminBanList: $("admin-ban-list"),
+  adminAuthMsg: $("admin-auth-msg"),
+  adminSpeed: $<HTMLButtonElement>("admin-speed"),
+  adminClicksShow: $<HTMLButtonElement>("admin-clicks-show"),
+  adminClicksHide: $<HTMLButtonElement>("admin-clicks-hide"),
+  adminClickLog: $("admin-click-log"),
   adminSeconds: $<HTMLInputElement>("admin-seconds"),
   adminMsg: $("admin-msg"),
   tabEvents: $<HTMLButtonElement>("tab-events"),
@@ -517,6 +528,8 @@ function connect(): void {
     retryMs = 1000
     setConn("Connected", "ok")
     send({ type: "hello", token: loadToken(), voter: VOTER })
+    // A dropped connection ends the admin's session: sign in again without making them retype.
+    if (adminPassword !== null) send({ type: "admin", action: "login", key: adminPassword })
   })
   ws.addEventListener("message", (event) => {
     let message: ServerMsg
@@ -528,6 +541,8 @@ function connect(): void {
     handle(message)
   })
   ws.addEventListener("close", () => {
+    adminSignedIn = false
+    hideClickLog()
     setConn("Disconnected. Retrying…", "bad")
     window.setTimeout(connect, retryMs)
     retryMs = Math.min(retryMs * 2, 15000)
@@ -543,10 +558,24 @@ function handle(message: ServerMsg): void {
       els.adminToggle.hidden = !message.adminEnabled
       if (!message.adminEnabled) els.admin.hidden = true
       break
+    case "admin-auth":
+      adminSignedIn = message.status !== "rejected"
+      if (message.status === "accepted") adminPassword = passwordTried ?? adminPassword
+      if (message.status === "rejected") {
+        adminPassword = null
+        hideClickLog()
+      }
+      passwordTried = null
+      els.adminKey.value = ""
+      els.adminMsg.textContent = ""
+      say(els.adminAuthMsg, message.message, adminSignedIn)
+      break
+    case "click-log":
+      renderClickLog(message.groups)
+      break
     case "admin":
       disarmAdmin()
       disarmRemove()
-      els.adminKey.value = ""
       say(els.adminMsg, message.message, message.ok)
       break
     case "reset":
@@ -1944,15 +1973,114 @@ function renderAdminSkip(current: StateMsg): void {
   els.adminSkip.textContent = current.flow.stage === "map" ? "Skip to the speed vote" : "Skip and start the game"
 }
 els.adminSkip.addEventListener("click", () => {
-  if (!state) return
-  if (!els.adminKey.value) {
-    say(els.adminMsg, "Enter the admin key.", false)
-    return
-  }
+  if (!state || !requireSignIn()) return
   disarmAdmin()
   els.adminMsg.textContent = ""
-  send({ type: "admin", action: "skip", stage: state.flow.stage, key: els.adminKey.value })
+  send({ type: "admin", action: "skip", stage: state.flow.stage })
 })
+
+// Admin: sign in once with the password; every other control then works without it.
+let adminSignedIn = false
+/** Held in memory only, never stored, to sign in again after a dropped connection. */
+let adminPassword: string | null = null
+let passwordTried: string | null = null
+function signIn(): void {
+  const given = els.adminKey.value
+  if (adminSignedIn) {
+    els.adminKey.value = ""
+    say(els.adminAuthMsg, "Already signed in.", true)
+    return
+  }
+  if (!given) {
+    say(els.adminAuthMsg, "Password rejected.", false)
+    return
+  }
+  passwordTried = given
+  send({ type: "admin", action: "login", key: given })
+}
+function requireSignIn(): boolean {
+  if (adminSignedIn) return true
+  say(els.adminMsg, "Sign in first: type the password and press Enter.", false)
+  return false
+}
+// Within the admin card Enter does one thing: it submits the password. It never presses a button or sends another field,
+// so a button left in focus cannot be set off again by a stray keypress.
+els.admin.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return
+  event.preventDefault()
+  if (event.target === els.adminKey && !event.repeat && !event.isComposing) signIn()
+})
+
+function hideClickLog(): void {
+  els.adminClickLog.hidden = true
+  els.adminClickLog.replaceChildren()
+  els.adminClicksHide.hidden = true
+  els.adminClicksShow.textContent = "Show click log"
+}
+/** One fold for each nation, in the order the server sorted them; folds left open stay open on a refresh. */
+function renderClickLog(groups: ClickGroup[]): void {
+  const open = new Set(Array.from(els.adminClickLog.querySelectorAll("details[open]")).map((item) => item.getAttribute("data-nation")))
+  const folds = groups.map((group) => {
+    const name = group.nation ?? "No nation"
+    const summary = `${name} · ${group.entries.length} entr${group.entries.length === 1 ? "y" : "ies"}`
+    const rows = group.entries.map((entry) =>
+      h("li", {}, h("time", { datetime: new Date(entry.at).toISOString() }, new Date(entry.at).toLocaleString()), `${entry.what}${entry.admin ? " (admin)" : ""}`),
+    )
+    const fold = h("details", { "data-nation": group.nation ?? "" }, h("summary", {}, summary), h("ol", {}, ...rows))
+    fold.open = open.has(group.nation ?? "")
+    return fold
+  })
+  els.adminClickLog.replaceChildren(...(folds.length ? folds : [h("p", { class: "hint" }, "Nothing has been logged yet.")]))
+  els.adminClickLog.hidden = false
+  els.adminClicksHide.hidden = false
+  els.adminClicksShow.textContent = "Refresh click log"
+}
+els.adminClicksShow.addEventListener("click", () => {
+  if (requireSignIn()) send({ type: "admin", action: "clicks" })
+})
+els.adminClicksHide.addEventListener("click", hideClickLog)
+
+/** What a click landed on, in a few words. Names of controls and places only: never anything a visitor has typed. */
+function clickedThing(target: Element): string | null {
+  const spot = target.closest('[data-tip-kind="region"], [data-tip-kind="boat"]')
+  if (spot?.closest("#map")) {
+    const id = Number(spot.getAttribute("data-tip-key"))
+    if (spot.getAttribute("data-tip-kind") === "boat") return `map: Boat ${id}`
+    return `map: ${state?.map.regions.find((region) => region.id === id)?.name ?? `region ${id}`}`
+  }
+  const field = target.closest("input, select, textarea")
+  if (field) return `field: ${field.getAttribute("aria-label") ?? field.id}`
+  const control = target.closest('button, a, summary, [role="button"]')
+  if (control) {
+    const label = (control.getAttribute("aria-label") ?? control.textContent ?? "").replace(/\s+/g, " ").trim()
+    return `button: ${(label || control.getAttribute("title") || control.id || "unnamed").slice(0, 60)}`
+  }
+  // A click on a label is followed by one on its field, which is the one worth keeping.
+  if (target.closest("label")) return null
+  return `page: ${target.closest("[id]")?.id ?? "background"}`
+}
+function logPress(target: Element): void {
+  const what = clickedThing(target)
+  if (what !== null) send({ type: "click", what })
+}
+// Both are caught on the way down, before any handler redraws the thing that was pressed.
+document.addEventListener(
+  "click",
+  (event) => {
+    // The click that ends a drag of the map picks nothing, so it is not logged.
+    if (!suppressClick && event.target instanceof Element) logPress(event.target)
+  },
+  { capture: true },
+)
+// The map's regions and boats are buttons drawn in the picture: Enter or Space presses them without any click event.
+document.addEventListener(
+  "keydown",
+  (event) => {
+    if ((event.key !== "Enter" && event.key !== " ") || event.repeat || !(event.target instanceof SVGElement)) return
+    if (event.target.getAttribute("role") === "button") logPress(event.target)
+  },
+  { capture: true },
+)
 
 // Admin: removing or banning a player. Both remove a nation, which cannot be undone, so each button is clicked twice.
 let removeArmed: number | null = null
@@ -1982,10 +2110,7 @@ function renderAdminPlayers(current: StateMsg): void {
 // Choosing another nation takes back the first click, so a confirmation never lands on the wrong one.
 els.adminNation.addEventListener("change", disarmRemove)
 function pressNationButton(action: "remove" | "ban"): void {
-  if (!els.adminKey.value) {
-    say(els.adminMsg, "Enter the admin key.", false)
-    return
-  }
+  if (!requireSignIn()) return
   const nationId = els.adminNation.value
   if (!nationId) {
     say(els.adminMsg, `Choose a nation to ${action}.`, false)
@@ -2003,7 +2128,7 @@ function pressNationButton(action: "remove" | "ban"): void {
     return
   }
   disarmRemove()
-  send({ type: "admin", action, nationId, key: els.adminKey.value })
+  send({ type: "admin", action, nationId })
 }
 els.adminRemove.addEventListener("click", () => pressNationButton("remove"))
 els.adminBan.addEventListener("click", () => pressNationButton("ban"))
@@ -2020,12 +2145,9 @@ function renderAdminBans(current: StateMsg): void {
     ...bans.map((ban) => {
       const button = h("button", { type: "button", class: "small" }, "Unban")
       button.addEventListener("click", () => {
-        if (!els.adminKey.value) {
-          say(els.adminMsg, "Enter the admin key.", false)
-          return
-        }
+        if (!requireSignIn()) return
         els.adminMsg.textContent = ""
-        send({ type: "admin", action: "unban", banId: ban.id, key: els.adminKey.value })
+        send({ type: "admin", action: "unban", banId: ban.id })
       })
       return h("li", {}, h("span", {}, ban.name), button)
     }),
@@ -2048,14 +2170,10 @@ els.adminToggle.addEventListener("click", () => {
     els.adminKey.focus()
   }
 })
-els.adminForm.addEventListener("submit", (event) => {
-  event.preventDefault()
-  if (!els.adminKey.value) {
-    say(els.adminMsg, "Enter the admin key.", false)
-    return
-  }
-  // Submitting the form, which is what Enter does, only ever sets the tick length. Restarting is a separate button that is
-  // not a submit button, so no keypress can reach it.
+// The form is never submitted: Enter is handled above, and each control has its own button.
+els.adminForm.addEventListener("submit", (event) => event.preventDefault())
+els.adminSpeed.addEventListener("click", () => {
+  if (!requireSignIn()) return
   disarmAdmin()
   const text = els.adminSeconds.value.trim()
   const seconds = /^\d+$/.test(text) ? Number(text) : Number.NaN
@@ -2064,14 +2182,11 @@ els.adminForm.addEventListener("submit", (event) => {
     return
   }
   els.adminMsg.textContent = ""
-  send({ type: "admin", action: "speed", seconds, key: els.adminKey.value })
+  send({ type: "admin", action: "speed", seconds })
 })
 // The restart button must be clicked twice, because restarting cannot be undone.
 els.adminSubmit.addEventListener("click", () => {
-  if (!els.adminKey.value) {
-    say(els.adminMsg, "Enter the admin key.", false)
-    return
-  }
+  if (!requireSignIn()) return
   if (adminArmed === null) {
     els.adminSubmit.textContent = "Click again to erase everything"
     els.adminSubmit.classList.add("confirm")
@@ -2080,7 +2195,7 @@ els.adminSubmit.addEventListener("click", () => {
     return
   }
   disarmAdmin()
-  send({ type: "admin", action: "reset", key: els.adminKey.value })
+  send({ type: "admin", action: "reset" })
 })
 
 els.cmdForm.addEventListener("submit", (event) => {

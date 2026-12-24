@@ -12,10 +12,11 @@ import type { OrderDraft, World } from "../sim/index.js"
 import { worldGeometry } from "../sim/worldmap.js"
 import type { Outcome } from "../sim/types.js"
 import { ChatLog, cleanChatText } from "./chat.js"
+import { CLICKS_KEPT, cleanEntry, clickLabel, clicksByNation } from "./clicks.js"
 import { CAMPAIGN_STAGES, GAME_MODES, MAP_CHOICES, campaignTickSeconds, castMapVote, castVote, closeMapVote, isMapId, isModeId, lobbyFlow, mapById, mapVoteCounts, modeById, playingFlow, restoreFlow, startMapVote, voteCounts, winningMode } from "./flow.js"
 import type { Flow } from "./flow.js"
 import { Store, hashToken, newToken } from "./store.js"
-import type { Ban, SaveData, SaveStore } from "./store.js"
+import type { Ban, ClickEntry, SaveData, SaveStore } from "./store.js"
 
 export interface ServerOptions {
   port: number
@@ -72,6 +73,10 @@ interface Conn {
   voterId: string | null
   stamps: number[]
   alive: boolean
+  /** Clicks have a budget of their own, so that busy clicking never counts against a player's orders. */
+  clickStamps: number[]
+  /** True once this connection has given the admin password. */
+  isAdmin: boolean
 }
 
 /** The world map's outlines, as JSON. Built on first request, then kept: they are the same for every world-map game. */
@@ -83,6 +88,9 @@ function worldGeometryJson(): string {
 
 const RATE_WINDOW_MS = 10_000
 const RATE_MAX_MESSAGES = 40
+/** Clicks logged per connection in one rate window; any more are dropped, and a flood ends the connection. */
+const CLICK_MAX_LOGGED = 200
+const CLICK_FLOOD = 400
 /** The tick lengths an admin may set, in whole seconds. */
 /** Browsers remembered for one player, so that a flood of made-up ids cannot grow the save without end. */
 const MAX_BROWSERS_PER_PLAYER = 10
@@ -144,6 +152,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   // There are no accounts, so for a ban a player is known by the random id their browser keeps.
   const browsers = new Map<string, Set<string>>() // nation id -> sha256(browser id) of each browser used for it
   let bans: Ban[] = [] // outlives the world: restarting does not lift a ban
+  let clicks: ClickEntry[] = [] // newest last; also outlives the world
 
   const saved = await store.load()
   const chat = new ChatLog(saved?.chat)
@@ -154,6 +163,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     for (const [hash, nationId] of Object.entries(saved.players)) players.set(hash, nationId)
     for (const [nationId, known] of Object.entries(saved.browsers ?? {})) browsers.set(nationId, new Set(known))
     bans = saved.bans ?? []
+    clicks = (saved.clicks ?? []).map(cleanEntry)
     // A save from before game modes was a game already under way.
     flow = restoreFlow(saved.flow) ?? playingFlow(baseTickMs)
     tickMs = flow.tickMs
@@ -171,7 +181,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     const missed = Math.floor((now() - lastTickAt) / tickMs)
     if (missed > 0) {
       const replay = Math.min(missed, maxCatchup)
-      for (let i = 0; i < replay; i++) advanceTick(world)
+      for (let i = 0; i < replay; i++) advanceAndLog()
       lastTickAt += missed * tickMs
       log(`Downtime: replayed ${replay} of ${missed} missed tick(s).`)
     }
@@ -190,7 +200,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
   }
 
   function saveNow(urgent = false): Promise<void> {
-    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, chat: chat.snapshot(), flow }, { urgent })
+    return store.save({ version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, clicks, chat: chat.snapshot(), flow }, { urgent })
   }
 
   function requestSave(): void {
@@ -370,7 +380,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (ticking || flow.phase !== "playing") return
     ticking = true
     try {
-      const report = advanceTick(world)
+      const report = advanceAndLog()
       lastTickAt += tickMs
       adjustCampaignSpeed()
       if (world.gameOver && flow.endedAt === null) {
@@ -492,7 +502,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       await new Promise((resolve) => setTimeout(resolve, 20))
     }
     // Everything from here to the swap is synchronous, so no tick can start halfway through it.
-    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, chat: chat.snapshot(), flow }
+    const before: SaveData = { version: 1, savedAt: now(), lastTickAt, world, players: Object.fromEntries(players), browsers: browsersByNation(), bans, clicks, chat: chat.snapshot(), flow }
     const discarded = players.size
     const seed = randomInt(1, 2_147_483_647)
     world = createWorld({ seed })
@@ -633,18 +643,42 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     return [true, `The player of ${ban.name} may found a nation again.`]
   }
 
-  async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
-    const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
-    if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
+  /** Checks an admin password. Returns why it was refused, or null when it is right. */
+  function adminKeyRefusal(given: unknown): string | null {
     const t = now()
     adminFailures = adminFailures.filter((stamp) => t - stamp < ADMIN_FAIL_WINDOW_MS)
-    if (adminFailures.length >= ADMIN_FAIL_LIMIT) return reply(false, "Too many wrong keys. Try again in a few minutes.")
-    if (!adminKeyOk(message.key)) {
+    if (adminFailures.length >= ADMIN_FAIL_LIMIT) return "Too many wrong keys. Try again in a few minutes."
+    if (!adminKeyOk(given)) {
       adminFailures.push(t)
       log("Admin: a wrong key was entered.")
-      return reply(false, "That key is not valid.")
+      return "That key is not valid."
     }
     adminFailures = []
+    return null
+  }
+
+  /** Signs this connection in as an admin, for as long as it stays open. */
+  function adminLogin(conn: Conn, given: unknown): void {
+    const answer = (status: "accepted" | "rejected" | "already", message: string) => send(conn.ws, { type: "admin-auth", status, message })
+    if (!opts.adminKey) return answer("rejected", "Password rejected: admin tools are not enabled on this server.")
+    if (conn.isAdmin) return answer("already", "Already signed in.")
+    const refusal = adminKeyRefusal(given)
+    if (refusal) return answer("rejected", adminFailures.length >= ADMIN_FAIL_LIMIT ? "Password rejected: too many wrong tries. Wait a few minutes." : "Password rejected.")
+    conn.isAdmin = true
+    answer("accepted", "Password accepted.")
+  }
+
+  async function handleAdmin(conn: Conn, message: Record<string, unknown>): Promise<void> {
+    if (message.action === "login") return adminLogin(conn, message.key)
+    const reply = (ok: boolean, text: string) => send(conn.ws, { type: "admin", ok, message: text })
+    if (!opts.adminKey) return reply(false, "Admin tools are not enabled on this server.")
+    // A signed-in connection needs no password again; any other must send the right one with the action.
+    if (!conn.isAdmin) {
+      const refusal = adminKeyRefusal(message.key)
+      if (refusal) return reply(false, refusal)
+    }
+    // The log goes to the admin who asked and nobody else.
+    if (message.action === "clicks") return send(conn.ws, { type: "click-log", groups: clicksByNation(clicks) })
     if (message.action === "speed") return reply(...setTickSeconds(message.seconds))
     if (message.action === "skip") return reply(...skipLobbyStage(message.stage))
     if (message.action === "remove") return reply(...(await removePlayer(message.nationId)))
@@ -768,6 +802,37 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
     if (!conn.voterId) return "Your browser could not be identified. Reload the page and try again."
     const hash = hashToken(conn.voterId)
     return bans.some((ban) => ban.browsers.includes(hash)) ? "You have been banned from founding nations." : null
+  }
+
+  /**
+   * Adds to the click log. It is written out with the next save of the game, and on shutdown: an entry forces no save.
+   * With no admin key nobody could read the log, so none is kept.
+   */
+  function addToLog(entry: ClickEntry): void {
+    if (!opts.adminKey) return
+    clicks.push(cleanEntry(entry))
+    if (clicks.length > CLICKS_KEPT) clicks.splice(0, clicks.length - CLICKS_KEPT)
+  }
+
+  function recordClick(conn: Conn, raw: unknown, t: number): void {
+    const what = clickLabel(raw)
+    if (what === null) return
+    const nation = conn.nationId ? world.nations.find((item) => item.id === conn.nationId)?.name : undefined
+    addToLog({ at: t, nation, admin: conn.isAdmin, what })
+  }
+
+  /** Moves the world on one tick, and logs each player's order that was carried out on it. Bots are not players. */
+  function advanceAndLog(): ReturnType<typeof advanceTick> {
+    const names = new Map(world.nations.filter((nation) => !nation.isBot).map((nation) => [nation.id, nation.name]))
+    const pending = world.orders.filter((order) => order.status === "active" && names.has(order.nationId))
+    const report = advanceTick(world)
+    for (const order of pending) {
+      // Orders that were cancelled or broken off end as "interrupted": they were never completed.
+      if (order.status !== "resolved") continue
+      const failed = report.outcomes.some((outcome) => outcome.orderId === order.id && !outcome.success)
+      addToLog({ at: now(), nation: names.get(order.nationId), what: `order completed: ${order.line ?? order.type}${failed ? " (unsuccessful)" : ""}` })
+    }
+    return report
   }
 
   function handleMessage(conn: Conn, message: Record<string, unknown>): void {
@@ -922,7 +987,7 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       ws.close(1013, "Server is full")
       return
     }
-    const conn: Conn = { ws, nationId: null, voterId: null, stamps: [], alive: true }
+    const conn: Conn = { ws, nationId: null, voterId: null, stamps: [], alive: true, clickStamps: [], isAdmin: false }
     conns.add(conn)
     ws.on("error", () => undefined)
     ws.on("pong", () => {
@@ -935,18 +1000,26 @@ export async function createGameServer(opts: ServerOptions): Promise<GameServer>
       conn.alive = true
       const t = now()
       conn.stamps = conn.stamps.filter((stamp) => t - stamp < RATE_WINDOW_MS)
+      let parsed: unknown
+      try {
+        if (!isBinary) parsed = JSON.parse(data.toString())
+      } catch {
+        parsed = undefined
+      }
+      if ((parsed as { type?: unknown } | null | undefined)?.type === "click") {
+        conn.clickStamps = conn.clickStamps.filter((stamp) => t - stamp < RATE_WINDOW_MS)
+        if (conn.clickStamps.length >= CLICK_FLOOD) return ws.close(1008, "Too many messages")
+        conn.clickStamps.push(t)
+        if (conn.clickStamps.length <= CLICK_MAX_LOGGED) recordClick(conn, (parsed as { what?: unknown }).what, t)
+        return
+      }
       if (conn.stamps.length >= RATE_MAX_MESSAGES) {
         ws.close(1008, "Too many messages")
         return
       }
       conn.stamps.push(t)
       if (isBinary) return send(ws, { type: "error", message: "Text only." })
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(data.toString())
-      } catch {
-        return send(ws, { type: "error", message: "Invalid JSON." })
-      }
+      if (parsed === undefined) return send(ws, { type: "error", message: "Invalid JSON." })
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return send(ws, { type: "error", message: "Invalid message." })
       }
